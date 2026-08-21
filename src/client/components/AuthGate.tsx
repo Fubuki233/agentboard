@@ -103,26 +103,12 @@ export default function AuthGate() {
       </div>
 
       <section className="w-full max-w-[420px] border border-border bg-elevated shadow-2xl shadow-black/30" aria-labelledby="auth-title">
-        <div className="flex items-center justify-between border-b border-border px-5 py-3">
-          <span className="text-[11px] font-semibold tracking-[0.18em] text-secondary">AGENTBOARD</span>
-          <span className="flex items-center gap-2 text-[10px] uppercase tracking-[0.14em] text-muted">
-            <span className={`h-1.5 w-1.5 ${gateState === 'error' ? 'bg-danger' : gateState === 'loading' ? 'bg-approval' : 'bg-working'}`} />
-            {gateState === 'loading' ? 'checking' : gateState === 'error' ? 'offline' : 'secured'}
-          </span>
+        <div className="flex min-h-[37px] items-center justify-end border-b border-border px-5 py-3" aria-hidden="true">
+          <span className={`h-1.5 w-1.5 ${gateState === 'error' ? 'bg-danger' : gateState === 'loading' ? 'bg-approval' : 'bg-working'}`} />
         </div>
 
         <div className="px-5 py-7 sm:px-8 sm:py-9">
-          <p className="mb-2 text-[10px] uppercase tracking-[0.16em] text-accent">Remote console / auth gate</p>
-          <h1 id="auth-title" className="text-xl font-semibold tracking-tight text-primary">
-            {gateState === 'error' ? 'Connection unavailable' : gateState === 'loading' ? 'Verifying session' : 'Sign in to continue'}
-          </h1>
-          <p className="mt-2 text-xs leading-5 text-muted">
-            {gateState === 'error'
-              ? 'The server did not answer the authentication check.'
-              : gateState === 'loading'
-                ? 'Checking this device for an active session.'
-                : 'Terminal access is protected. Your credentials stay on this server.'}
-          </p>
+          <h1 id="auth-title" className="text-xl font-semibold tracking-tight text-primary">Login</h1>
 
           {gateState === 'loading' && (
             <div className="mt-8 h-px w-full overflow-hidden bg-border" role="status" aria-label="Checking authentication">
@@ -179,16 +165,13 @@ export default function AuthGate() {
               )}
 
               <button type="submit" className="btn btn-primary h-[44px] w-full text-sm" disabled={submitting}>
-                {submitting ? 'Authenticating…' : 'Open console'}
+                {submitting ? 'Logging in…' : 'Login'}
               </button>
             </form>
           )}
         </div>
 
-        <div className="flex items-center justify-between border-t border-border px-5 py-3 text-[10px] uppercase tracking-[0.12em] text-muted">
-          <span>Session cookie</span>
-          <span>HttpOnly · SameSite</span>
-        </div>
+        <div className="min-h-[37px] border-t border-border" aria-hidden="true" />
       </section>
     </main>
   )
