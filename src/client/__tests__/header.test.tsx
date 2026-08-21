@@ -14,6 +14,27 @@ afterEach(() => {
 })
 
 describe('Header', () => {
+  test('shows and triggers sign out for authenticated sessions', () => {
+    let signedOut = 0
+    const renderer = TestRenderer.create(
+      <Header
+        connectionStatus="connected"
+        onNewSession={() => {}}
+        onOpenSettings={() => {}}
+        tailscaleIp={null}
+        authUsername="operator"
+        onSignOut={() => { signedOut += 1 }}
+      />
+    )
+    const button = renderer.root.findAllByType('button').find(
+      (candidate) => candidate.props.title === 'Signed in as operator',
+    )
+    expect(button).toBeDefined()
+    act(() => button?.props.onClick())
+    expect(signedOut).toBe(1)
+    act(() => renderer.unmount())
+  })
+
   test('renders status dot and triggers new session', () => {
     globalAny.navigator = {
       platform: 'Win32',

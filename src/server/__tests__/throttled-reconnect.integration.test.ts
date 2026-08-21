@@ -32,6 +32,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import net from 'node:net'
+import { createBrowserWebSocket } from './websocketTestClient'
 import path from 'node:path'
 import os from 'node:os'
 import {
@@ -353,7 +354,7 @@ if (!tmuxAvailable || !localhostBindable) {
       ws: WebSocket
       messages: Array<{ type: string; sessionId?: string; data?: string }>
     }> {
-      const ws = new WebSocket(`ws://${testHost}:${proxyPort}/ws`)
+      const ws = createBrowserWebSocket(`ws://${testHost}:${proxyPort}/ws`)
       await waitForOpen(ws)
 
       const messages: Array<{

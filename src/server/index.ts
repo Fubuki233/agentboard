@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline'
 import { Hono, type Context } from 'hono'
 import { serveStatic } from 'hono/bun'
 import { config, isValidHostname } from './config'
+import { AuthManager } from './auth'
 import { ensureTmux } from './prerequisites'
 import { SessionManager } from './SessionManager'
 import { SessionRegistry } from './SessionRegistry'
@@ -474,6 +475,17 @@ function createConnectionId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 }
 
+const auth = new AuthManager({
+  username: config.authUsername,
+  passwordHash: config.authPasswordHash,
+  sessionTtlMs: config.authSessionTtlMs,
+  secureCookie: config.authSecureCookie,
+  allowedHosts: config.authAllowedHosts,
+  allowedOrigins: config.authAllowedOrigins,
+  bindHostname: config.hostname,
+})
+auth.assertSafeDeployment(config.hostname)
+
 checkPortAvailable(config.port)
 ensureTmux()
 const resolvedTerminalMode = resolveTerminalMode()
@@ -483,6 +495,39 @@ logger.info('terminal_mode_resolved', {
 })
 
 const app = new Hono()
+const requestClientKeys = new WeakMap<Request, string>()
+
+app.use('*', async (c, next) => {
+  await next()
+  c.header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
+  c.header('Referrer-Policy', 'no-referrer')
+  c.header('X-Content-Type-Options', 'nosniff')
+  c.header('X-Frame-Options', 'DENY')
+  if (config.tlsCert && config.tlsKey) {
+    c.header('Strict-Transport-Security', 'max-age=31536000')
+  }
+})
+
+app.use('/api/*', async (c, next) => {
+  const pathname = new URL(c.req.url).pathname
+  const isPublic = pathname === '/api/health' ||
+    pathname === '/api/auth/status' ||
+    pathname === '/api/auth/login' ||
+    pathname === '/api/auth/logout'
+
+  if (auth.required && !['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) {
+    if (!auth.isOriginAllowed(c.req.raw)) {
+      return c.json({ error: 'Request origin is not allowed.' }, 403)
+    }
+  }
+
+  if (!isPublic && !auth.authenticate(c.req.raw).authenticated) {
+    c.header('Cache-Control', 'no-store')
+    return c.json({ error: 'Authentication required.' }, 401)
+  }
+  await next()
+  if (auth.required) c.header('Cache-Control', 'no-store')
+})
 const db = initDatabase()
 
 // Read mouse mode setting from DB (default: true)
@@ -586,6 +631,7 @@ interface WSData {
   // (baseline read, in-flight poll) captures the generation at launch and bails
   // if it no longer matches, so a stale completion can't mutate a newer watch.
   clipboardWatchGen: number
+  authSessionId: string | null
 }
 
 const sockets = new Set<ServerWebSocket<WSData>>()
@@ -1388,6 +1434,81 @@ registry.on('agent-sessions-active', (active) => {
   broadcast({ type: 'agent-sessions-active', active })
 })
 
+app.get('/api/auth/status', (c) => {
+  const identity = auth.authenticate(c.req.raw)
+  c.header('Cache-Control', 'no-store')
+  c.header('Vary', 'Cookie')
+  return c.json({
+    required: auth.required,
+    authenticated: identity.authenticated,
+    ...(identity.authenticated && identity.username
+      ? { username: identity.username }
+      : {}),
+  })
+})
+
+app.post('/api/auth/login', async (c) => {
+  c.header('Cache-Control', 'no-store')
+  const contentLength = Number(c.req.header('content-length') ?? '0')
+  if (Number.isFinite(contentLength) && contentLength > 4096) {
+    return c.json({ error: 'Request body is too large.' }, 413)
+  }
+
+  let body: { username?: unknown; password?: unknown }
+  try {
+    const rawBody = await c.req.text()
+    if (rawBody.length > 4096) {
+      return c.json({ error: 'Request body is too large.' }, 413)
+    }
+    body = JSON.parse(rawBody) as { username?: unknown; password?: unknown }
+  } catch {
+    return c.json({ error: 'Invalid request body.' }, 400)
+  }
+
+  if (
+    typeof body.username !== 'string' ||
+    typeof body.password !== 'string' ||
+    body.username.length > 128 ||
+    body.password.length > 1024
+  ) {
+    return c.json({ error: 'Username and password are required.' }, 400)
+  }
+
+  const clientKey = requestClientKeys.get(c.req.raw) ?? 'unknown'
+  const result = await auth.login(body.username, body.password, clientKey)
+  if (!result.ok) {
+    if (result.status === 429) {
+      c.header('Retry-After', String(result.retryAfterSeconds))
+      return c.json({
+        error: result.error,
+        retryAfterSeconds: result.retryAfterSeconds,
+      }, 429)
+    }
+    return c.json({ error: result.error }, 401)
+  }
+
+  if (auth.required) c.header('Set-Cookie', auth.sessionCookie(result.token))
+  return c.json({
+    required: auth.required,
+    authenticated: true,
+    username: result.username,
+  })
+})
+
+app.post('/api/auth/logout', (c) => {
+  const sessionId = auth.logout(c.req.raw)
+  if (sessionId) {
+    for (const socket of sockets) {
+      if (socket.data.authSessionId === sessionId) {
+        socket.close(4401, 'Signed out')
+      }
+    }
+  }
+  c.header('Cache-Control', 'no-store')
+  c.header('Set-Cookie', auth.clearSessionCookie())
+  return c.json({ ok: true })
+})
+
 app.post('/api/client-log', async (c) => {
   try {
     const body = await c.req.json() as { level?: string; event: string; data?: Record<string, unknown> }
@@ -1612,7 +1733,10 @@ app.get('/api/directories', async (c) => {
 app.get('/api/server-info', (c) => {
   // For 0.0.0.0, detect Tailscale IP for display (already listening on all interfaces).
   // For localhost, only report if we successfully bound to the Tailscale IP.
-  const tsIp = config.hostname === '0.0.0.0' ? getTailscaleIp() : boundTailscaleIp
+  const detectedIp = config.hostname === '0.0.0.0' ? getTailscaleIp() : null
+  const tsIp = boundTailscaleIp ?? (
+    detectedIp && auth.isHostAllowedValue(detectedIp) ? detectedIp : null
+  )
   return c.json({
     port: config.port,
     tailscaleIp: tsIp,
@@ -1954,11 +2078,37 @@ const tlsOptions = tlsEnabled
   ? { tls: { cert: Bun.file(config.tlsCert), key: Bun.file(config.tlsKey) } }
   : {}
 
+function securityError(message: string, status: 401 | 403 | 421): Response {
+  return new Response(message, {
+    status,
+    headers: {
+      'Cache-Control': 'no-store',
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+    },
+  })
+}
+
 function serverFetch(req: Request, server: Server<WSData>) {
   const url = new URL(req.url)
+  if (!auth.isHostAllowed(req)) {
+    return securityError('Misdirected request', 421)
+  }
+
+  const requestIp =
+    typeof server.requestIP === 'function' ? server.requestIP(req) : null
+  requestClientKeys.set(req, requestIp?.address ?? 'unknown')
+
   if (url.pathname === '/ws') {
-    const requestIp =
-      typeof server.requestIP === 'function' ? server.requestIP(req) : null
+    if (!auth.isOriginAllowed(req)) {
+      return securityError('WebSocket origin is not allowed', 403)
+    }
+    const identity = auth.authenticate(req)
+    if (!identity.authenticated) {
+      return securityError('Authentication required', 401)
+    }
     if (
       server.upgrade(req, {
         data: {
@@ -1978,6 +2128,7 @@ function serverFetch(req: Request, server: Server<WSData>) {
           clipboardBufferArmedUntil: 0,
           clipboardArmedAtSec: 0,
           clipboardWatchGen: 0,
+          authSessionId: identity.sessionId,
         },
       })
     ) {
@@ -2015,12 +2166,26 @@ const websocketHandlers = {
     initializePersistentTerminal(ws)
   },
   message(ws: ServerWebSocket<WSData>, message: string | BufferSource) {
+    if (!auth.isSessionValid(ws.data.authSessionId)) {
+      ws.close(4401, 'Authentication expired')
+      return
+    }
     handleMessage(ws, message)
   },
   close(ws: ServerWebSocket<WSData>) {
     cleanupTerminals(ws)
     sockets.delete(ws)
   },
+}
+
+if (auth.required) {
+  setInterval(() => {
+    for (const socket of sockets) {
+      if (!auth.isSessionValid(socket.data.authSessionId)) {
+        socket.close(4401, 'Authentication expired')
+      }
+    }
+  }, 60_000)
 }
 
 Bun.serve<WSData>({
@@ -2032,12 +2197,18 @@ Bun.serve<WSData>({
 })
 
 // When bound to localhost, also listen on the Tailscale interface if available.
-// This allows remote access over Tailscale without exposing the LAN interface.
+// Remote terminal access is only enabled when authentication is configured.
 let boundTailscaleIp: string | null = null
 if (config.hostname === '127.0.0.1') {
   const detectedIp = getTailscaleIp()
-  if (detectedIp) {
+  if (detectedIp && !auth.required) {
+    logger.warn('tailscale_bind_skipped', {
+      ip: detectedIp,
+      reason: 'authentication_required',
+    })
+  } else if (detectedIp) {
     try {
+      auth.addAllowedHost(detectedIp)
       Bun.serve<WSData>({
         port: config.port,
         hostname: detectedIp,
@@ -2062,7 +2233,8 @@ logger.info('server_started', {
   tailscaleUrl: (() => {
     // For 0.0.0.0, detect Tailscale for display only (already listening on all interfaces).
     // For localhost, only show if we successfully bound to the Tailscale IP.
-    const tsIp = boundTailscaleIp ?? (config.hostname === '0.0.0.0' ? getTailscaleIp() : null)
+    const detectedIp = config.hostname === '0.0.0.0' ? getTailscaleIp() : null
+    const tsIp = boundTailscaleIp ?? (detectedIp && auth.isHostAllowedValue(detectedIp) ? detectedIp : null)
     return tsIp ? `${protocol}://${tsIp}:${config.port}` : null
   })(),
 })

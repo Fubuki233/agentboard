@@ -44,7 +44,12 @@ function filterAgentSessions(
   return next
 }
 
-export default function App() {
+interface AppProps {
+  authUsername?: string
+  onSignOut?: () => void
+}
+
+export default function App({ authUsername, onSignOut }: AppProps = {}) {
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [newSessionInitialHost, setNewSessionInitialHost] = useState<string | undefined>(undefined)
   const [newSessionInitialPath, setNewSessionInitialPath] = useState<string | undefined>(undefined)
@@ -944,6 +949,8 @@ export default function App() {
           onNewSession={handleNewSession}
           onOpenSettings={handleOpenSettings}
           tailscaleIp={serverInfo?.tailscaleIp ?? null}
+          authUsername={authUsername}
+          onSignOut={onSignOut}
         />
         <SessionList
           sessions={sessions}
@@ -988,6 +995,8 @@ export default function App() {
         onKillSession={handleKillSession}
         onRenameSession={handleRenameSession}
         onOpenSettings={handleOpenSettings}
+        authUsername={authUsername}
+        onSignOut={onSignOut}
         onResumeSession={handleResumeSession}
         onHibernateSession={handleHibernateSession}
         onMoveToHistory={handleMoveToHistory}

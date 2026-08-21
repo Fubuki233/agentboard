@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import net from 'node:net'
+import { createBrowserWebSocket } from './websocketTestClient'
 import path from 'node:path'
 import os from 'node:os'
 import { initDatabase } from '../db'
@@ -178,7 +179,7 @@ if (!tmuxAvailable || !localhostBindable) {
 
         await startServer()
 
-        const ws = new WebSocket(`ws://${testHost}:${port}/ws`)
+        const ws = createBrowserWebSocket(`ws://${testHost}:${port}/ws`)
         const payloadPromise = waitForAgentSessionsContaining(
           ws,
           'hibernating',
@@ -205,7 +206,7 @@ if (!tmuxAvailable || !localhostBindable) {
 
     test('move-to-history via websocket clears the hibernation marker', async () => {
       await ensureHarnessReady()
-      const ws = new WebSocket(`ws://${testHost}:${port}/ws`)
+      const ws = createBrowserWebSocket(`ws://${testHost}:${port}/ws`)
       await waitForOpen(ws)
 
       ws.send(

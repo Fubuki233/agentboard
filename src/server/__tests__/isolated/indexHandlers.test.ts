@@ -56,7 +56,7 @@ let dbState: {
 
 const defaultConfig = {
   port: 4040,
-  hostname: '0.0.0.0',
+  hostname: '127.0.0.1',
   hostLabel: 'test-host',
   refreshIntervalMs: 1000,
   tmuxSession: 'agentboard',
@@ -83,6 +83,12 @@ const defaultConfig = {
   tmuxTimeoutMs: 3000,
   tmuxMutationTimeoutMs: 15000,
   pasteImageMaxBytes: 40 * 1024 * 1024,
+  authUsername: 'agentboard',
+  authPasswordHash: '',
+  authSessionTtlMs: 12 * 60 * 60 * 1000,
+  authSecureCookie: false,
+  authAllowedHosts: [] as string[],
+  authAllowedOrigins: [] as string[],
 }
 
 const configState = { ...defaultConfig }
@@ -594,6 +600,7 @@ function createWs() {
       clipboardBufferArmedUntil: 0,
       clipboardArmedAtSec: 0,
       clipboardWatchGen: 0,
+      authSessionId: null as string | null,
     },
     send: (payload: string) => {
       sent.push(JSON.parse(payload) as ServerMessage)
@@ -4602,7 +4609,111 @@ describe('server signal handlers', () => {
 })
 
 describe('server fetch handlers', () => {
-  test('server-info returns tailscale ip when available', async () => {
+  test('protects API routes and issues a usable login session', async () => {
+    configState.authPasswordHash = await Bun.password.hash('correct horse battery staple', {
+      algorithm: 'argon2id',
+    })
+    const { serveOptions, registryInstance } = await loadIndex()
+    const fetchHandler = serveOptions.fetch
+    if (!fetchHandler) throw new Error('Fetch handler not configured')
+    let upgradedAuthSessionId: string | null | undefined
+    const server = {
+      requestIP: () => ({ address: '127.0.0.1', port: 1234, family: 'IPv4' }),
+      upgrade: (_request: Request, options?: { data?: { authSessionId?: string | null } }) => {
+        upgradedAuthSessionId = options?.data?.authSessionId
+        return true
+      },
+    } as unknown as Bun.Server<unknown>
+    registryInstance.sessions = [baseSession]
+
+    const denied = await fetchHandler.call(
+      server,
+      new Request('http://localhost/api/sessions'),
+      server,
+    )
+    expect(denied?.status).toBe(401)
+
+    const status = await fetchHandler.call(
+      server,
+      new Request('http://localhost/api/auth/status'),
+      server,
+    )
+    expect(await status?.json()).toEqual({ required: true, authenticated: false })
+
+    const loginResponse = await fetchHandler.call(
+      server,
+      new Request('http://localhost/api/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Origin: 'http://localhost',
+        },
+        body: JSON.stringify({
+          username: 'agentboard',
+          password: 'correct horse battery staple',
+        }),
+      }),
+      server,
+    )
+    expect(loginResponse?.status).toBe(200)
+    const cookie = loginResponse?.headers.get('set-cookie')?.split(';')[0]
+    expect(cookie).toStartWith('agentboard_session=')
+
+    const allowed = await fetchHandler.call(
+      server,
+      new Request('http://localhost/api/sessions', {
+        headers: { Cookie: cookie ?? '' },
+      }),
+      server,
+    )
+    expect(allowed?.status).toBe(200)
+    expect((await allowed?.json()) as Session[]).toHaveLength(1)
+
+    const upgraded = await fetchHandler.call(
+      server,
+      new Request('http://localhost/ws', {
+        headers: {
+          Cookie: cookie ?? '',
+          Origin: 'http://localhost',
+        },
+      }),
+      server,
+    )
+    expect(upgraded).toBeUndefined()
+    expect(typeof upgradedAuthSessionId).toBe('string')
+  })
+
+  test('rejects untrusted Host headers before routing', async () => {
+    const { serveOptions } = await loadIndex()
+    const fetchHandler = serveOptions.fetch
+    if (!fetchHandler) throw new Error('Fetch handler not configured')
+    const server = {} as Bun.Server<unknown>
+    const response = await fetchHandler.call(
+      server,
+      new Request('http://localhost/api/health', {
+        headers: { Host: 'attacker.example' },
+      }),
+      server,
+    )
+    expect(response?.status).toBe(421)
+  })
+
+  test('rejects websocket upgrades without a same-origin Origin header', async () => {
+    const { serveOptions } = await loadIndex()
+    const fetchHandler = serveOptions.fetch
+    if (!fetchHandler) throw new Error('Fetch handler not configured')
+    const server = {
+      upgrade: () => true,
+    } as unknown as Bun.Server<unknown>
+    const response = await fetchHandler.call(
+      server,
+      new Request('http://localhost/ws'),
+      server,
+    )
+    expect(response?.status).toBe(403)
+  })
+
+  test('server-info hides tailscale ip when authentication is disabled', async () => {
     spawnSyncImpl = ((...args: Parameters<typeof Bun.spawnSync>) => {
       const command = Array.isArray(args[0]) ? args[0] : [String(args[0])]
       if (command[0] === 'tailscale') {
@@ -4642,7 +4753,7 @@ describe('server fetch handlers', () => {
     }
     expect(payload.port).toBe(4040)
     expect(payload.protocol).toBe('http')
-    expect(payload.tailscaleIp).toBe('100.64.0.42')
+    expect(payload.tailscaleIp).toBeNull()
   })
 
   test('tmux mouse mode timeout returns 504 and does not persist the setting', async () => {
@@ -4916,7 +5027,7 @@ describe('server fetch handlers', () => {
 
     const response = await fetchHandler.call(
       server,
-      new Request('http://localhost/ws'),
+      new Request('http://localhost/ws', { headers: { Origin: 'http://localhost' } }),
       server
     )
 
@@ -4940,7 +5051,7 @@ describe('server fetch handlers', () => {
 
     const response = await fetchHandler.call(
       server,
-      new Request('http://localhost/ws'),
+      new Request('http://localhost/ws', { headers: { Origin: 'http://localhost' } }),
       server
     )
 

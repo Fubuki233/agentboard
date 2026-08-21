@@ -81,7 +81,7 @@ Or run directly:
 npx @gbasin/agentboard
 ```
 
-Then open `http://localhost:4040` (or `http://<your-machine>:4040` from another device).
+Then open `http://localhost:4040`. Remote-device access requires the authentication setup below.
 
 For persistent deployment, see [systemd/README.md](systemd/README.md) (Linux) or [launchd/README.md](launchd/README.md) (macOS).
 
@@ -171,11 +171,47 @@ AGENTBOARD_REMOTE_ALLOW_ATTACH=false
 AGENTBOARD_REMOTE_ALLOW_CONTROL=false
 AGENTBOARD_LOG_WATCH_MODE=watch
 AGENTBOARD_PASTE_IMAGE_MAX_BYTES=41943040
+AGENTBOARD_AUTH_USERNAME=agentboard
+AGENTBOARD_AUTH_PASSWORD_HASH=<argon2id-or-bcrypt-hash>
+AGENTBOARD_AUTH_SESSION_HOURS=12
+AGENTBOARD_ALLOWED_HOSTS=console.example.com,100.64.0.4
+AGENTBOARD_ALLOWED_ORIGINS=https://console.example.com
+AGENTBOARD_AUTH_SECURE_COOKIE=true
 ```
 
-`HOSTNAME` controls which interfaces the server binds to (default `127.0.0.1` for localhost-only). With the default localhost binding, if Tailscale is detected the server also binds to your Tailscale IP automatically. Set to `0.0.0.0` to listen on all interfaces. A `HOSTNAME` that merely equals the machine hostname is treated as auto-exported by the environment (containers and some CI images do this) and ignored with a warning, keeping the localhost default.
+`HOSTNAME` controls which interfaces the server binds to (default `127.0.0.1` for localhost-only). When authentication is configured and Tailscale is detected, the default localhost binding also listens on the detected Tailscale IP. Set `HOSTNAME=0.0.0.0` to listen on all interfaces. A `HOSTNAME` that merely equals the machine hostname is treated as auto-exported by the environment (containers and some CI images do this) and ignored with a warning, keeping the localhost default.
 
-> **Security note:** Agentboard has no built-in authentication. Anyone who can reach the server has full access to your terminal sessions, including the ability to run commands as your user. The default localhost binding is safe. Tailscale provides network-level auth for remote access. Avoid setting `HOSTNAME=0.0.0.0` on untrusted networks (public WiFi, shared LANs) without an additional access control layer.
+### Authentication and remote access
+
+Agentboard grants shell access as the account running the server. It therefore refuses non-loopback bindings unless password authentication and an explicit Host allowlist are configured; external Host allowlist entries also require authentication when the server itself binds to loopback behind a proxy. With no password hash, it remains usable at `127.0.0.1` but will not create its automatic Tailscale listener.
+
+Generate an Argon2id password hash without putting the password in shell history:
+
+```bash
+read -rsp "Agentboard password: " AGENTBOARD_PASSWORD; echo
+printf '%s' "$AGENTBOARD_PASSWORD" | bun run auth:hash
+unset AGENTBOARD_PASSWORD
+```
+
+Set the printed value as `AGENTBOARD_AUTH_PASSWORD_HASH`; plaintext password configuration is deliberately unsupported. For example, direct Tailscale access can use:
+
+```bash
+AGENTBOARD_AUTH_USERNAME=agentboard
+AGENTBOARD_AUTH_PASSWORD_HASH='$argon2id$...'
+```
+
+The detected Tailscale IP is added to the Host allowlist automatically. For a LAN bind or public reverse proxy, also set:
+
+```bash
+HOSTNAME=0.0.0.0
+AGENTBOARD_ALLOWED_HOSTS=console.example.com,192.0.2.10
+AGENTBOARD_ALLOWED_ORIGINS=https://console.example.com
+AGENTBOARD_AUTH_SECURE_COOKIE=true
+```
+
+`AGENTBOARD_ALLOWED_HOSTS` contains hostnames or IP addresses without ports. `AGENTBOARD_ALLOWED_ORIGINS` contains complete origins and is normally only needed behind a reverse proxy. `AGENTBOARD_AUTH_SECURE_COOKIE` defaults to `true` when Agentboard's built-in TLS is configured; set it explicitly when TLS terminates at a reverse proxy. Login sessions are HttpOnly, SameSite=Strict, stored only in server memory, and default to 12 hours (`AGENTBOARD_AUTH_SESSION_HOURS`, range 0.25–168). Restarting Agentboard signs all devices out.
+
+For direct public-internet exposure, put Agentboard behind HTTPS, restrict inbound traffic where possible, and use a strong unique password. Authentication reduces exposure but does not turn a full shell into a low-risk public service.
 
 `DISCOVER_PREFIXES` lets you discover and control windows from other tmux sessions. If unset, all sessions except the managed one are discovered.
 

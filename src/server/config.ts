@@ -168,6 +168,25 @@ const pasteImageMaxBytes = Number.isFinite(pasteImageMaxBytesRaw) && pasteImageM
   ? Math.floor(pasteImageMaxBytesRaw)
   : 40 * 1024 * 1024
 
+const tlsCert = process.env.TLS_CERT || ''
+const tlsKey = process.env.TLS_KEY || ''
+const authSessionHoursRaw = Number(process.env.AGENTBOARD_AUTH_SESSION_HOURS)
+const authSessionHours = Number.isFinite(authSessionHoursRaw) && authSessionHoursRaw >= 0.25
+  ? Math.min(authSessionHoursRaw, 168)
+  : 12
+const authSecureCookieRaw = process.env.AGENTBOARD_AUTH_SECURE_COOKIE
+const authSecureCookie = authSecureCookieRaw === undefined
+  ? Boolean(tlsCert && tlsKey)
+  : authSecureCookieRaw === 'true' || authSecureCookieRaw === '1'
+const authAllowedHosts = (process.env.AGENTBOARD_ALLOWED_HOSTS || '')
+  .split(',')
+  .map((value) => value.trim())
+  .filter(Boolean)
+const authAllowedOrigins = (process.env.AGENTBOARD_ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((value) => value.trim())
+  .filter(Boolean)
+
 export const config = {
   port: Number(process.env.PORT) || 4040,
   hostname: resolveBindHostname(),
@@ -199,8 +218,14 @@ export const config = {
   // Allow killing external (discovered) sessions from UI
   allowKillExternal: process.env.ALLOW_KILL_EXTERNAL === 'true',
   // TLS config - set both to enable HTTPS
-  tlsCert: process.env.TLS_CERT || '',
-  tlsKey: process.env.TLS_KEY || '',
+  tlsCert,
+  tlsKey,
+  authUsername: process.env.AGENTBOARD_AUTH_USERNAME?.trim() || 'agentboard',
+  authPasswordHash: process.env.AGENTBOARD_AUTH_PASSWORD_HASH?.trim() || '',
+  authSessionTtlMs: authSessionHours * 60 * 60 * 1000,
+  authSecureCookie,
+  authAllowedHosts,
+  authAllowedOrigins,
   logPollIntervalMs,
   logPollMax,
   rgThreads,

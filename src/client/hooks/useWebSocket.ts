@@ -34,6 +34,7 @@ import type { ClientMessage, SendClientMessage, ServerMessage, ServerMessageWith
 import type { ConnectionStatus } from '../stores/sessionStore'
 import { useSessionStore } from '../stores/sessionStore'
 import { clientLog } from '../utils/clientLog'
+import { notifyAuthRequired } from '../lib/auth'
 
 type MessageListener = (message: ServerMessage) => void
 
@@ -276,6 +277,12 @@ export class WebSocketManager {
       this.cancelVerify()
       this.consecutiveFailures += 1
       this.ws = null
+      if (e.code === 4401) {
+        this.manualClose = true
+        this.setStatus('disconnected', 'Authentication required')
+        notifyAuthRequired()
+        return
+      }
       if (!this.manualClose) {
         this.scheduleReconnect()
       } else {
@@ -713,6 +720,10 @@ export class WebSocketManager {
 }
 
 const manager = new WebSocketManager()
+
+export function disconnectWebSocket() {
+  manager.disconnect()
+}
 
 export function useWebSocket() {
   const setConnectionState = useSessionStore(
