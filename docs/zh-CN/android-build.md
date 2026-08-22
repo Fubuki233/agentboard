@@ -19,7 +19,14 @@ cd apps/mobile
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-构建时设置 `AGENTBOARD_DEFAULT_URL` 可以预填首次启动的服务器地址；用户仍可在应用中切换并保存地址。
+构建时通过 `AGENTBOARD_DEFAULT_URLS` 内置一个或多个以逗号分隔的服务器地址：
+
+```bash
+AGENTBOARD_DEFAULT_URLS='http://192.168.1.20:4040,https://agentboard.example.com' \
+./gradlew assembleDebug
+```
+
+应用启动时会并行请求各地址的 `/api/health`，并自动打开响应最快的可用服务器。用户手动输入的地址会覆盖自动选择并保存在设备中；点击“自动选择最快地址”可恢复使用内置候选地址。原有的单地址变量 `AGENTBOARD_DEFAULT_URL` 继续兼容。
 
 ## 签名的正式 APK
 
@@ -47,4 +54,4 @@ ANDROID_KEY_PASSWORD='<key-password>' \
 - `ANDROID_KEY_ALIAS`；
 - `ANDROID_KEY_PASSWORD`。
 
-可选 repository variable `AGENTBOARD_DEFAULT_URL` 用于预填服务器地址。整个构建不需要 Expo 或 EAS 凭据。
+可选 repository variable `AGENTBOARD_DEFAULT_URLS` 用于内置自动测速的候选地址，`AGENTBOARD_DEFAULT_URL` 可继续作为单地址回退。整个构建不需要 Expo 或 EAS 凭据。

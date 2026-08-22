@@ -94,10 +94,11 @@ AGENTBOARD_SYSTEM_USER_SSH_PORT=22
 
 ## Android APK
 
-`apps/mobile` 中的原生 Kotlin 客户端通过同源 WebView 复用现有 Agentboard 界面，并把工作完成事件转成 Android 系统通知。
+`apps/mobile` 中的原生 Kotlin 客户端通过同源 WebView 复用现有 Agentboard 界面，把工作完成事件转成 Android 系统通知，并可并行测试多个内置服务器地址，自动打开响应最快的可用地址。
 
 ```bash
 cd apps/mobile
+AGENTBOARD_DEFAULT_URLS='http://lan-host:4040,https://agentboard.example.com' \
 ./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 

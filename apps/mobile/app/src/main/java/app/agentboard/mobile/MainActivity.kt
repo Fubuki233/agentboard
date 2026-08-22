@@ -25,24 +25,41 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
+import android.widget.ProgressBar
 import android.widget.TextView
+import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
   private val preferences by lazy { getSharedPreferences(PREFERENCES_NAME, MODE_PRIVATE) }
+  private val configuredServerUrls by lazy {
+    parseServerUrls(BuildConfig.DEFAULT_SERVER_URLS, BuildConfig.DEFAULT_SERVER_URL)
+  }
+  private val serverSelectionExecutor = Executors.newSingleThreadExecutor()
   private var webView: WebView? = null
   private var activeServerUrl: String? = null
+  private var selectionGeneration = 0
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
     createCompletionNotificationChannel(this)
     requestNotificationPermission()
 
-    val stored = preferences.getString(SERVER_URL_KEY, null)
-    val initial = normalizeServerUrl(stored ?: BuildConfig.DEFAULT_SERVER_URL)
-    if (initial == null) showSetup() else showBrowser(initial)
+    val stored = normalizeServerUrl(preferences.getString(SERVER_URL_KEY, null).orEmpty())
+    val manualSelection = if (preferences.contains(MANUAL_SERVER_KEY)) {
+      preferences.getBoolean(MANUAL_SERVER_KEY, false)
+    } else {
+      stored != null
+    }
+    when {
+      manualSelection && stored != null -> showBrowser(stored)
+      configuredServerUrls.isNotEmpty() -> selectConfiguredServer()
+      else -> showSetup()
+    }
   }
 
   override fun onDestroy() {
+    selectionGeneration += 1
+    serverSelectionExecutor.shutdownNow()
     destroyWebView()
     super.onDestroy()
   }
@@ -63,7 +80,8 @@ class MainActivity : Activity() {
     }
   }
 
-  private fun showSetup(previousValue: String = BuildConfig.DEFAULT_SERVER_URL) {
+  private fun showSetup(previousValue: String = configuredServerUrls.firstOrNull().orEmpty()) {
+    selectionGeneration += 1
     activeServerUrl = null
     destroyWebView()
 
@@ -115,6 +133,75 @@ class MainActivity : Activity() {
       }
     }
     content.addView(connect, matchWidth(fixedHeight(48)))
+    if (configuredServerUrls.size > 1) {
+      content.addView(Button(this).apply {
+        text = getString(R.string.select_automatically)
+        isAllCaps = false
+        textSize = 14f
+        setTextColor(BLUE_LIGHT)
+        setBackgroundColor(Color.TRANSPARENT)
+        setOnClickListener { selectConfiguredServer() }
+      }, matchWidth(fixedHeight(48)).withTopMargin(dp(8)))
+    }
+    setRootContent(content)
+  }
+
+  private fun selectConfiguredServer() {
+    if (configuredServerUrls.isEmpty()) {
+      showSetup()
+      return
+    }
+
+    val generation = ++selectionGeneration
+    activeServerUrl = null
+    destroyWebView()
+    showSelectingServer()
+    serverSelectionExecutor.execute {
+      val selected = selectFastestServer(configuredServerUrls)
+      runOnUiThread {
+        if (isFinishing || isDestroyed || generation != selectionGeneration) return@runOnUiThread
+        if (selected == null) {
+          showSetup()
+          AlertDialog.Builder(this)
+            .setTitle(R.string.server_title)
+            .setMessage(R.string.no_server_available)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
+        } else {
+          preferences.edit()
+            .putString(SERVER_URL_KEY, selected)
+            .putBoolean(MANUAL_SERVER_KEY, false)
+            .apply()
+          showBrowser(selected)
+        }
+      }
+    }
+  }
+
+  private fun showSelectingServer() {
+    val content = LinearLayout(this).apply {
+      orientation = LinearLayout.VERTICAL
+      gravity = Gravity.CENTER
+      setPadding(dp(24), dp(24), dp(24), dp(24))
+      setBackgroundColor(BACKGROUND)
+    }
+    content.addView(ProgressBar(this), wrapWidth(wrapHeight()).withBottomMargin(dp(18)))
+    content.addView(TextView(this).apply {
+      text = getString(R.string.selecting_fastest_server)
+      textSize = 16f
+      gravity = Gravity.CENTER
+      setTextColor(TEXT_PRIMARY)
+    }, matchWidth(wrapHeight()).withBottomMargin(dp(8)))
+    content.addView(TextView(this).apply {
+      text = resources.getQuantityString(
+        R.plurals.server_candidates,
+        configuredServerUrls.size,
+        configuredServerUrls.size,
+      )
+      textSize = 12f
+      gravity = Gravity.CENTER
+      setTextColor(TEXT_SECONDARY)
+    }, matchWidth(wrapHeight()))
     setRootContent(content)
   }
 
@@ -128,7 +215,10 @@ class MainActivity : Activity() {
         .show()
       return
     }
-    preferences.edit().putString(SERVER_URL_KEY, normalized).apply()
+    preferences.edit()
+      .putString(SERVER_URL_KEY, normalized)
+      .putBoolean(MANUAL_SERVER_KEY, true)
+      .apply()
     (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
       .hideSoftInputFromWindow(input.windowToken, 0)
     showBrowser(normalized)
@@ -136,6 +226,7 @@ class MainActivity : Activity() {
 
   @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
   private fun showBrowser(serverUrl: String) {
+    selectionGeneration += 1
     activeServerUrl = serverUrl
     destroyWebView()
     val root = browserRoot(serverUrl)
@@ -286,10 +377,12 @@ class MainActivity : Activity() {
   )
   private fun weightedWidth(weight: Float, height: Int) = LinearLayout.LayoutParams(0, height, weight)
   private fun LinearLayout.LayoutParams.withBottomMargin(value: Int) = apply { bottomMargin = value }
+  private fun LinearLayout.LayoutParams.withTopMargin(value: Int) = apply { topMargin = value }
 
   companion object {
     private const val PREFERENCES_NAME = "agentboard-mobile"
     private const val SERVER_URL_KEY = "agentboard.server-url"
+    private const val MANUAL_SERVER_KEY = "agentboard.manual-server"
     private const val NOTIFICATION_PERMISSION_REQUEST = 1001
     private val BACKGROUND = Color.rgb(15, 23, 42)
     private val SURFACE = Color.rgb(17, 24, 39)

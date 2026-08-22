@@ -19,7 +19,14 @@ The installable test APK is written to `app/build/outputs/apk/debug/app-debug.ap
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Set `AGENTBOARD_DEFAULT_URL` while building to prefill the first-launch server field. Users can still change and persist the server address in the app.
+Set `AGENTBOARD_DEFAULT_URLS` while building to embed one or more comma-separated server addresses:
+
+```bash
+AGENTBOARD_DEFAULT_URLS='http://192.168.1.20:4040,https://agentboard.example.com' \
+./gradlew assembleDebug
+```
+
+On startup, the app probes every built-in address through `/api/health` in parallel and opens the fastest reachable server. A manually entered address overrides automatic selection and is stored on the device; **Select fastest automatically** switches back to the built-in candidates. The singular `AGENTBOARD_DEFAULT_URL` remains supported for existing build configurations.
 
 ## Signed release APK
 
@@ -47,4 +54,4 @@ Without signing secrets, the workflow uploads `agentboard-android-debug`. To pro
 - `ANDROID_KEY_ALIAS`;
 - `ANDROID_KEY_PASSWORD`.
 
-The optional repository variable `AGENTBOARD_DEFAULT_URL` prefills the server address. Expo and EAS credentials are not required.
+The optional repository variable `AGENTBOARD_DEFAULT_URLS` embeds comma-separated candidates for automatic selection. `AGENTBOARD_DEFAULT_URL` remains available as a single-address fallback. Expo and EAS credentials are not required.

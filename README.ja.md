@@ -95,10 +95,11 @@ Agentboard のサービスアカウントから各ユーザーへ、localhost �
 
 ## Android APK
 
-`apps/mobile` のネイティブ Kotlin クライアントは、同一オリジンの WebView で既存 UI を利用し、作業完了イベントを Android のシステム通知へ転送します。
+`apps/mobile` のネイティブ Kotlin クライアントは、同一オリジンの WebView で既存 UI を利用し、作業完了イベントを Android のシステム通知へ転送します。複数の組み込みサーバーアドレスを並行して確認し、応答が最も速い利用可能なサーバーを自動的に開くこともできます。
 
 ```bash
 cd apps/mobile
+AGENTBOARD_DEFAULT_URLS='http://lan-host:4040,https://agentboard.example.com' \
 ./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 

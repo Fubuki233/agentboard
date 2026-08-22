@@ -98,10 +98,11 @@ The Agentboard service account needs passwordless localhost SSH access to each l
 
 ## Android APK
 
-The native Kotlin client in `apps/mobile` hosts the existing Agentboard UI in a same-origin WebView and forwards completion events to Android system notifications.
+The native Kotlin client in `apps/mobile` hosts the existing Agentboard UI in a same-origin WebView, forwards completion events to Android system notifications, and can probe multiple built-in server addresses in parallel to open the fastest reachable one.
 
 ```bash
 cd apps/mobile
+AGENTBOARD_DEFAULT_URLS='http://lan-host:4040,https://agentboard.example.com' \
 ./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 

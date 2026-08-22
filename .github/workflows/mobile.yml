@@ -24,6 +24,7 @@ jobs:
       run:
         working-directory: apps/mobile
     env:
+      AGENTBOARD_DEFAULT_URLS: ${{ vars.AGENTBOARD_DEFAULT_URLS }}
       AGENTBOARD_DEFAULT_URL: ${{ vars.AGENTBOARD_DEFAULT_URL }}
       ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
       ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}

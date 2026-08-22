@@ -11,6 +11,7 @@ fun String.asBuildConfigString(): String =
     .replace("\t", "\\t") + "\""
 
 val defaultServerUrl = providers.environmentVariable("AGENTBOARD_DEFAULT_URL").orElse("")
+val defaultServerUrls = providers.environmentVariable("AGENTBOARD_DEFAULT_URLS").orElse(defaultServerUrl)
 val keystorePath = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
 val keystorePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").orNull
 val keyAliasValue = providers.environmentVariable("ANDROID_KEY_ALIAS").orNull
@@ -33,6 +34,7 @@ android {
     versionCode = 1
     versionName = "0.1.0"
     buildConfigField("String", "DEFAULT_SERVER_URL", defaultServerUrl.get().asBuildConfigString())
+    buildConfigField("String", "DEFAULT_SERVER_URLS", defaultServerUrls.get().asBuildConfigString())
   }
 
   signingConfigs {

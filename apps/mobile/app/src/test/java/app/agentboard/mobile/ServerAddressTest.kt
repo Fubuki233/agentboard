@@ -29,4 +29,18 @@ class ServerAddressTest {
     assertFalse(hasSameOrigin("https://other.example.com", "https://example.com"))
     assertFalse(hasSameOrigin("http://example.com", "https://example.com"))
   }
+
+  @Test
+  fun parsesDistinctConfiguredServerUrls() {
+    assertEquals(
+      listOf(
+        "http://192.0.2.10:4040",
+        "https://agentboard.example.com",
+      ),
+      parseServerUrls(
+        " http://192.0.2.10:4040, https://agentboard.example.com/ ",
+        "https://agentboard.example.com;invalid",
+      ),
+    )
+  }
 }

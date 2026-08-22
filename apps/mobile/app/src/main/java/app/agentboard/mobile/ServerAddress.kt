@@ -2,6 +2,14 @@ package app.agentboard.mobile
 
 import java.net.URI
 
+internal fun parseServerUrls(vararg rawValues: String): List<String> = rawValues
+  .asSequence()
+  .flatMap { it.split(',', ';', '\n').asSequence() }
+  .mapNotNull(::normalizeServerUrl)
+  .distinct()
+  .take(MAX_CONFIGURED_SERVERS)
+  .toList()
+
 internal fun normalizeServerUrl(rawValue: String): String? {
   val raw = rawValue.trim()
   if (raw.isEmpty()) return null
@@ -49,3 +57,5 @@ private fun effectivePort(uri: URI): Int = when {
   uri.scheme.equals("https", ignoreCase = true) -> 443
   else -> -1
 }
+
+private const val MAX_CONFIGURED_SERVERS = 8
