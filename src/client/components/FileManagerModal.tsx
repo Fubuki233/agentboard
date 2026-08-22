@@ -6,19 +6,18 @@ import enUS from '@uppy/locales/lib/en_US'
 import zhCN from '@uppy/locales/lib/zh_CN'
 import {
   ArrowLeftIcon,
-  DownloadIcon,
-  EditIcon,
-  FileIcon,
   FolderIcon,
   FolderPlusIcon,
   RefreshIcon,
-  TrashIcon,
   UploadIcon,
   XCloseIcon,
 } from './LocalIcons'
 import type { ManagedFileEntry, ManagedFileListing, Session } from '@shared/types'
 import { useThemeStore } from '../stores/themeStore'
 import { useAppTranslation } from '../i18n/useAppTranslation'
+import FileManagerEntries from './FileManagerEntries'
+
+export { formatFileSize } from '../lib/fileManagerFormat'
 
 interface UploadMeta extends Record<string, unknown> {
   sessionId: string
@@ -44,14 +43,6 @@ type FileDialog =
   | { type: 'rename'; entry: ManagedFileEntry; value: string }
   | { type: 'delete'; entry: ManagedFileEntry }
   | null
-
-export function formatFileSize(bytes: number): string {
-  if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
-  const units = ['B', 'KB', 'MB', 'GB', 'TB']
-  const unitIndex = Math.min(Math.floor(Math.log(bytes) / Math.log(1024)), units.length - 1)
-  const value = bytes / 1024 ** unitIndex
-  return `${value >= 10 || unitIndex === 0 ? value.toFixed(0) : value.toFixed(1)} ${units[unitIndex]}`
-}
 
 function apiQuery(sessionId: string, systemUser: string, path?: string): string {
   const params = new URLSearchParams({ sessionId, systemUser })
@@ -253,7 +244,7 @@ export default function FileManagerModal({ session, systemUser, onClose }: FileM
               <ArrowLeftIcon width={14} height={14} />
               <span className="hidden sm:inline">{t('files.up')}</span>
             </button>
-            <div className="flex min-w-[8rem] flex-1 items-center gap-1 overflow-x-auto whitespace-nowrap text-xs text-secondary">
+            <div className="order-last flex min-w-0 basis-full items-center gap-1 overflow-x-auto whitespace-nowrap text-xs text-secondary sm:order-none sm:min-w-[8rem] sm:flex-1 sm:basis-auto">
               {breadcrumbs.map((crumb, index) => (
                 <span key={crumb.path} className="flex items-center gap-1">
                   {index > 0 && <span className="text-muted">/</span>}
@@ -305,7 +296,7 @@ export default function FileManagerModal({ session, systemUser, onClose }: FileM
             </div>
           )}
 
-          <div className="min-h-0 flex-1 overflow-auto">
+          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
             {loading && !listing ? (
               <div className="flex h-full items-center justify-center text-sm text-muted">{t('files.loading')}</div>
             ) : listing?.entries.length === 0 ? (
@@ -314,73 +305,14 @@ export default function FileManagerModal({ session, systemUser, onClose }: FileM
                 {t('files.empty')}
               </div>
             ) : (
-              <table className="w-full min-w-[620px] text-left text-xs">
-                <thead className="sticky top-0 z-10 bg-elevated text-[10px] uppercase tracking-wider text-muted">
-                  <tr className="border-b border-border">
-                    <th className="px-4 py-2 font-medium">{t('files.name')}</th>
-                    <th className="w-24 px-3 py-2 font-medium">{t('files.size')}</th>
-                    <th className="w-40 px-3 py-2 font-medium">{t('files.modified')}</th>
-                    <th className="w-36 px-3 py-2 text-right font-medium">{t('files.actions')}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {listing?.entries.map((entry) => (
-                    <tr key={entry.path} className="border-b border-border/60 text-secondary hover:bg-hover/70">
-                      <td className="px-4 py-2">
-                        <button
-                          type="button"
-                          className={`flex max-w-full items-center gap-2 text-left ${entry.kind === 'directory' ? 'hover:text-accent' : 'cursor-default'}`}
-                          onClick={() => entry.kind === 'directory' && void loadFiles(entry.path)}
-                          title={entry.path}
-                        >
-                          {entry.kind === 'directory'
-                            ? <FolderIcon width={16} height={16} className="shrink-0 text-accent" />
-                            : <FileIcon width={16} height={16} className="shrink-0 text-muted" />}
-                          <span className="truncate text-primary">{entry.name}</span>
-                        </button>
-                      </td>
-                      <td className="px-3 py-2 tabular-nums text-muted">
-                        {entry.kind === 'directory' ? '—' : formatFileSize(entry.size)}
-                      </td>
-                      <td className="px-3 py-2 tabular-nums text-muted">
-                        {new Date(entry.modifiedAt).toLocaleString(i18n.language, { dateStyle: 'short', timeStyle: 'short' })}
-                      </td>
-                      <td className="px-3 py-2">
-                        <div className="flex items-center justify-end gap-1">
-                          {entry.kind === 'file' && (
-                            <a
-                              className="btn flex h-8 w-8 items-center justify-center p-0"
-                              href={`/api/files/download?${apiQuery(session.id, systemUser, entry.path)}`}
-                              title={t('files.download')}
-                              aria-label={`${t('files.download')} ${entry.name}`}
-                            >
-                              <DownloadIcon width={13} height={13} />
-                            </a>
-                          )}
-                          <button
-                            type="button"
-                            className="btn h-8 w-8 p-0"
-                            onClick={() => setDialog({ type: 'rename', entry, value: entry.name })}
-                            title={t('files.rename')}
-                            aria-label={`${t('files.rename')} ${entry.name}`}
-                          >
-                            <EditIcon width={13} height={13} />
-                          </button>
-                          <button
-                            type="button"
-                            className="flex h-8 w-8 items-center justify-center rounded border border-danger/30 text-danger hover:bg-danger/10"
-                            onClick={() => setDialog({ type: 'delete', entry })}
-                            title={t('files.delete')}
-                            aria-label={`${t('files.delete')} ${entry.name}`}
-                          >
-                            <TrashIcon width={13} height={13} />
-                          </button>
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <FileManagerEntries
+                entries={listing?.entries ?? []}
+                sessionId={session.id}
+                systemUser={systemUser}
+                onOpenDirectory={(path) => void loadFiles(path)}
+                onRename={(entry) => setDialog({ type: 'rename', entry, value: entry.name })}
+                onDelete={(entry) => setDialog({ type: 'delete', entry })}
+              />
             )}
           </div>
           {listing?.truncated && (

@@ -3,11 +3,14 @@ package app.agentboard.mobile
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.DownloadManager
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.os.Environment
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
@@ -18,10 +21,12 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.webkit.URLUtil
 import android.widget.Button
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
+import android.widget.Toast
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
@@ -32,6 +37,7 @@ class MainActivity : Activity() {
   private var webView: WebView? = null
   private var activeServerUrl: String? = null
   private var selectionGeneration = 0
+  private var pendingDownload: WebDownload? = null
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -61,6 +67,22 @@ class MainActivity : Activity() {
       checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
     ) {
       requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFICATION_PERMISSION_REQUEST)
+    }
+  }
+
+  override fun onRequestPermissionsResult(
+    requestCode: Int,
+    permissions: Array<out String>,
+    grantResults: IntArray,
+  ) {
+    super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    if (requestCode != STORAGE_PERMISSION_REQUEST) return
+    val download = pendingDownload
+    pendingDownload = null
+    if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED && download != null) {
+      enqueueDownload(download)
+    } else {
+      Toast.makeText(this, R.string.storage_permission_required, Toast.LENGTH_LONG).show()
     }
   }
 
@@ -197,6 +219,28 @@ class MainActivity : Activity() {
         }
       }
       if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
+      setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
+        val download = WebDownload(
+          url = url.orEmpty(),
+          userAgent = userAgent.orEmpty(),
+          contentDisposition = contentDisposition.orEmpty(),
+          mimeType = mimeType.orEmpty(),
+        )
+        if (configuredServerUrls.none { hasSameOrigin(download.url, it) }) {
+          Toast.makeText(this@MainActivity, R.string.download_failed, Toast.LENGTH_LONG).show()
+        } else if (
+          Build.VERSION.SDK_INT <= Build.VERSION_CODES.P &&
+          checkSelfPermission(Manifest.permission.WRITE_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED
+        ) {
+          pendingDownload = download
+          requestPermissions(
+            arrayOf(Manifest.permission.WRITE_EXTERNAL_STORAGE),
+            STORAGE_PERMISSION_REQUEST,
+          )
+        } else {
+          enqueueDownload(download)
+        }
+      }
       loadUrl(serverUrl)
     }
     webView = browser
@@ -250,6 +294,33 @@ class MainActivity : Activity() {
     webView = null
   }
 
+  private fun enqueueDownload(download: WebDownload) {
+    try {
+      val uri = Uri.parse(download.url)
+      if (uri.scheme != "http" && uri.scheme != "https") throw IllegalArgumentException()
+      val fileName = URLUtil.guessFileName(
+        download.url,
+        download.contentDisposition,
+        download.mimeType,
+      )
+      val request = DownloadManager.Request(uri)
+        .setTitle(fileName)
+        .setMimeType(download.mimeType.ifBlank { "application/octet-stream" })
+        .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
+        .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, fileName)
+        .setAllowedOverMetered(true)
+        .setAllowedOverRoaming(false)
+      if (download.userAgent.isNotBlank()) request.addRequestHeader("User-Agent", download.userAgent)
+      CookieManager.getInstance().getCookie(download.url)?.takeIf { it.isNotBlank() }?.let {
+        request.addRequestHeader("Cookie", it)
+      }
+      getSystemService(DownloadManager::class.java).enqueue(request)
+      Toast.makeText(this, R.string.download_started, Toast.LENGTH_SHORT).show()
+    } catch (_: Exception) {
+      Toast.makeText(this, R.string.download_failed, Toast.LENGTH_LONG).show()
+    }
+  }
+
   private fun setRootContent(root: View) {
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.VANILLA_ICE_CREAM) {
       val initialLeft = root.paddingLeft
@@ -290,6 +361,7 @@ class MainActivity : Activity() {
 
   companion object {
     private const val NOTIFICATION_PERMISSION_REQUEST = 1001
+    private const val STORAGE_PERMISSION_REQUEST = 1002
     private val BACKGROUND = Color.rgb(15, 23, 42)
     private val TEXT_PRIMARY = Color.rgb(248, 250, 252)
     private val TEXT_SECONDARY = Color.rgb(148, 163, 184)
@@ -297,3 +369,10 @@ class MainActivity : Activity() {
     private val ERROR = Color.rgb(252, 165, 165)
   }
 }
+
+private data class WebDownload(
+  val url: String,
+  val userAgent: String,
+  val contentDisposition: String,
+  val mimeType: String,
+)

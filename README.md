@@ -103,7 +103,7 @@ Open an active session, select the three-dot menu in the terminal header, then c
 
 ## Android APK
 
-The native Kotlin client in `apps/mobile` hosts the existing Agentboard UI in a WebView and forwards completion events to Android system notifications. Address 1 and Address 2 are fixed at build time: their measured latency appears in Settings, and Login automatically opens the fastest reachable one. There is no native address bar or free-form address input.
+The native Kotlin client in `apps/mobile` hosts the existing Agentboard UI in a WebView and forwards completion events to Android system notifications. Address 1 and Address 2 are fixed at build time: their measured latency appears in Settings, and Login automatically opens the fastest reachable one. There is no native address bar or free-form address input. Optional saved-login credentials are encrypted with Android Keystore, and file downloads are saved through Android's system Download Manager.
 
 ```bash
 cd apps/mobile

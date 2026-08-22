@@ -1,6 +1,6 @@
 # Android 构建
 
-Agentboard 在 `apps/mobile` 提供原生 Kotlin Android 客户端。应用通过同源 WebView 打开服务器界面，在设备本地保存所选服务器地址，支持英文和简体中文，并将 Agent 工作完成事件转换为 Android 系统通知。
+Agentboard 在 `apps/mobile` 提供原生 Kotlin Android 客户端。应用通过同源 WebView 打开服务器界面，支持英文和简体中文，并将 Agent 工作完成事件转换为 Android 系统通知。
 
 应用支持 `http://` 和 `https://` 服务器地址。HTTP 适合受信任的局域网或 Tailscale 环境；公网部署应使用 HTTPS。
 
@@ -27,6 +27,10 @@ AGENTBOARD_DEFAULT_URLS='http://192.168.1.20:4040,https://agentboard.example.com
 ```
 
 应用启动时会通过 `/api/health` 并行测试两个内置地址，并自动打开延迟最低的可用服务器。手机和电脑端的网页设置页都会以固定的“地址 1 / 地址 2”展示测速延迟，界面不允许编辑地址；点击登录时会再次测速，并把登录安全地提交到最快地址后跳转。请在每个后端使用 `AGENTBOARD_SERVER_URLS` 配置相同的两个地址，供桌面浏览器发现地址并校验跨地址登录来源。原有的单地址变量 `AGENTBOARD_DEFAULT_URL` 继续兼容移动端构建。
+
+可选的“保存密码并自动登录”开关会把 Android 登录信息保存为 AES-GCM 密文，加密密钥始终保留在 Android Keystore 中；退出登录会清除已保存的登录信息。电脑端在浏览器支持时使用其原生凭据管理器，密码不会写入 Web Storage。
+
+响应式文件管理器会在手机上使用紧凑列表。从任一内置后端下载文件时，应用会交给 Android 系统下载管理器并保存到公共“下载”目录。Android 8 和 9 会在首次下载时请求旧版存储权限，新版本无需该权限。
 
 ## 签名的正式 APK
 

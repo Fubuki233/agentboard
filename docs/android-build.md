@@ -1,6 +1,6 @@
 # Android build
 
-Agentboard includes a native Kotlin Android client in `apps/mobile`. It opens the hosted Agentboard UI in a same-origin WebView, stores the selected server address on the device, supports English and Simplified Chinese, and converts agent-completion events into Android system notifications.
+Agentboard includes a native Kotlin Android client in `apps/mobile`. It opens the hosted Agentboard UI in a same-origin WebView, supports English and Simplified Chinese, and converts agent-completion events into Android system notifications.
 
 The app accepts both `http://` and `https://` server addresses. HTTP is intended for trusted LAN or Tailscale deployments; public deployments should use HTTPS.
 
@@ -27,6 +27,10 @@ AGENTBOARD_DEFAULT_URLS='http://192.168.1.20:4040,https://agentboard.example.com
 ```
 
 On startup, the app probes both built-in addresses through `/api/health` in parallel and opens the fastest reachable server. The same fixed Address 1 / Address 2 choices and their measured latency appear in the web Settings screen on mobile and desktop. Addresses cannot be edited in the UI; Login probes again and securely posts the sign-in to the fastest server before redirecting there. Set the same pair through `AGENTBOARD_SERVER_URLS` on each backend so desktop clients can discover them and cross-address login origins can be verified. The singular `AGENTBOARD_DEFAULT_URL` remains supported for existing mobile builds.
+
+The optional **Save password and sign in automatically** control stores Android credentials as AES-GCM ciphertext whose key remains in Android Keystore. Signing out clears the saved credential. Desktop browsers use their native credential manager when supported; the password is never written to web storage.
+
+The responsive file manager uses a compact list on phones. Downloads from either configured backend are handed to Android's system Download Manager and saved in the public **Downloads** folder. Android 8 and 9 request the legacy storage permission when the first download starts; newer Android versions do not require it.
 
 ## Signed release APK
 

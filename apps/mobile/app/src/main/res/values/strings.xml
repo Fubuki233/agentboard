@@ -9,6 +9,9 @@
     <item quantity="other">Testing %d addresses in parallel</item>
   </plurals>
   <string name="retry">Retry</string>
+  <string name="download_started">Download started</string>
+  <string name="download_failed">Unable to download this file</string>
+  <string name="storage_permission_required">Storage permission is required to download files</string>
   <string name="no_server_available">Neither built-in server address is reachable. Check the network and retry.</string>
   <string name="load_failed">Unable to load Agentboard. Check the address and network.</string>
   <string name="notification_channel_name">Agent completions</string>

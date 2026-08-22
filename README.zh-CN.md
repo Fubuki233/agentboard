@@ -99,7 +99,7 @@ AGENTBOARD_SYSTEM_USER_SSH_PORT=22
 
 ## Android APK
 
-`apps/mobile` 中的原生 Kotlin 客户端通过 WebView 复用现有 Agentboard 界面，并把工作完成事件转成 Android 系统通知。地址 1 和地址 2 在构建时固定：设置页展示测速延迟，点击登录时自动打开延迟最低的可用地址；原生顶部地址栏和自由输入框已移除。
+`apps/mobile` 中的原生 Kotlin 客户端通过 WebView 复用现有 Agentboard 界面，并把工作完成事件转成 Android 系统通知。地址 1 和地址 2 在构建时固定：设置页展示测速延迟，点击登录时自动打开延迟最低的可用地址；原生顶部地址栏和自由输入框已移除。可选的登录信息使用 Android Keystore 加密保存，文件下载则交由 Android 系统下载管理器写入“下载”目录。
 
 ```bash
 cd apps/mobile
