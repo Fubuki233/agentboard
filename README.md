@@ -18,7 +18,7 @@ Agentboard is a web workspace for `tmux`, optimized for Claude Code, Codex, Pi, 
 - **Useful session titles** — reuse Codex CLI's generated title or explicit `/rename` name instead of an arbitrary session number when its local index is available.
 - **Shared login, isolated Unix users** — one Agentboard web account can serve several people while each browser selects its own non-root server user. Home directories, tmux servers, sessions, directory browsing, and new-session paths stay isolated.
 - **Persistent organization** — pin active sessions or move running work into a collapsible Hidden section. The choice survives refresh and sign-in and is stored per selected Unix user in that browser.
-- **Completion notifications** — when an agent finishes a work cycle, send a system notification with the session title and a cleaned summary of the latest terminal output.
+- **Completion notifications** — when an agent finishes a work cycle, send a native Windows taskbar notification from WSL with the session title and a cleaned output summary; browser/PWA and Android notifications remain available as fallbacks.
 - **Desktop and mobile controls** — keyboard shortcuts, touch-friendly quick keys, image paste, terminal mouse mode, touchpad/wheel forwarding, and a mobile session drawer.
 - **Session file manager** — open the terminal's three-dot menu to upload, download, browse, rename, or delete files without leaving the current session.
 - **English and Simplified Chinese UI** — choose the interface language on the Login or Settings screen; the browser remembers it locally.

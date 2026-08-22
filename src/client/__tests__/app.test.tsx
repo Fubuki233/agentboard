@@ -1655,6 +1655,7 @@ describe('App', () => {
       type: 'agentboard:completion',
       payload: {
         sessionId: baseSession.id,
+        systemUser: '',
         title: 'Localized mobile notifications',
         body: 'Added language selection and Android APK packaging.',
       },

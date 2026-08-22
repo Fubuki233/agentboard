@@ -157,8 +157,13 @@ export default function App({
   const notifyCompletion = useCallback((session: Session) => {
     const title = session.agentSessionName?.trim() || session.name.trim() || 'Agentboard'
     const body = session.activitySummary?.trim() || t('settings.completionFallback')
-    void sendCompletionNotification({ sessionId: session.id, title, body })
-  }, [t])
+    void sendCompletionNotification({
+      sessionId: session.id,
+      systemUser: session.systemUser || systemUser || '',
+      title,
+      body,
+    })
+  }, [systemUser, t])
 
   const connectionEpoch = useSessionStore((state) => state.connectionEpoch)
   const { sendMessage, subscribe, getConnectionEpoch } = useWebSocket()

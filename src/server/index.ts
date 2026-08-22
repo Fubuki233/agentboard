@@ -87,6 +87,7 @@ import {
   REMOTE_SYSTEM_USER_PATH_RESOLVE_SCRIPT,
 } from './systemUserPaths'
 import { registerFileManagerRoutes } from './fileManager'
+import { WindowsNotificationService } from './windowsNotification'
 
 function checkPortAvailable(port: number): void {
   let result: ReturnType<typeof Bun.spawnSync>
@@ -541,6 +542,7 @@ app.use('/api/*', async (c, next) => {
   if (auth.required) c.header('Cache-Control', 'no-store')
 })
 const db = initDatabase()
+const windowsNotifications = new WindowsNotificationService()
 
 // Read mouse mode setting from DB (default: true)
 const TMUX_MOUSE_MODE_KEY = 'tmux_mouse_mode'
@@ -1657,6 +1659,50 @@ app.post('/api/client-log', async (c) => {
 })
 
 app.get('/api/health', (c) => c.json({ ok: true }))
+app.get('/api/notifications/windows/status', (c) => c.json({
+  available: windowsNotifications.isAvailable(),
+}))
+
+app.post('/api/notifications/completion', async (c) => {
+  let body: { sessionId?: unknown; systemUser?: unknown }
+  try {
+    body = await c.req.json()
+  } catch {
+    return c.json({ error: 'Invalid request body.' }, 400)
+  }
+  if (typeof body.sessionId !== 'string' || !isValidSessionId(body.sessionId)) {
+    return c.json({ error: 'Invalid session id.' }, 400)
+  }
+  const session = registry.get(body.sessionId)
+  if (!session) return c.json({ error: 'Session not found.' }, 404)
+  const owner = getSessionSystemUser(session, config.localSystemUser)
+  if (typeof body.systemUser !== 'string' || body.systemUser !== owner) {
+    return c.json({ error: 'System user does not own this session.' }, 403)
+  }
+  const title = session.agentSessionName?.trim() || session.name.trim() || 'Agentboard'
+  const summary = session.activitySummary?.trim() || 'The agent finished its current work cycle.'
+  return c.json({
+    channel: 'windows-native',
+    ...windowsNotifications.send(`completion:${session.id}`, title, summary),
+  })
+})
+
+app.post('/api/notifications/windows/test', async (c) => {
+  let language = 'en'
+  try {
+    const body = await c.req.json<{ language?: unknown }>()
+    if (body.language === 'zh-CN') language = 'zh-CN'
+  } catch {
+    // The test notification has no required request fields.
+  }
+  const summary = language === 'zh-CN'
+    ? 'Windows 原生通知工作正常。'
+    : 'Windows native notifications are working.'
+  return c.json({
+    channel: 'windows-native',
+    ...windowsNotifications.send('test', 'Agentboard', summary),
+  })
+})
 app.get('/api/sessions', (c) => {
   const systemUser = resolveAllowedSystemUser(c.req.query('systemUser'))
   if (!systemUser) return c.json({ error: 'System user is not allowed' }, 403)

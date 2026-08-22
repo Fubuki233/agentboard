@@ -19,7 +19,10 @@ import { Switch } from './Switch'
 import { playPermissionSound, playIdleSound, primeAudio } from '../utils/sound'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import LanguageSelect from './LanguageSelect'
-import { requestCompletionNotificationPermission } from '../utils/completionNotification'
+import {
+  requestCompletionNotificationPermission,
+  sendWindowsNotificationTest,
+} from '../utils/completionNotification'
 
 interface SettingsChangeFlags {
   webglChanged: boolean
@@ -42,7 +45,7 @@ export default function SettingsModal({
   systemUser,
   onSystemUserChange,
 }: SettingsModalProps) {
-  const { t } = useAppTranslation()
+  const { t, i18n } = useAppTranslation()
   const selectedSystemUser = useSettingsStore((state) => state.selectedSystemUser)
   const setSelectedSystemUser = useSettingsStore((state) => state.setSelectedSystemUser)
   const legacyDefaultProjectDir = useSettingsStore((state) => state.defaultProjectDir)
@@ -147,6 +150,9 @@ export default function SettingsModal({
   const [draftSoundOnPermission, setDraftSoundOnPermission] = useState(soundOnPermission)
   const [draftSoundOnIdle, setDraftSoundOnIdle] = useState(soundOnIdle)
   const [draftNotifyOnCompletion, setDraftNotifyOnCompletion] = useState(notifyOnCompletion)
+  const [notificationTestStatus, setNotificationTestStatus] = useState<
+    'idle' | 'sending' | 'sent' | 'unavailable'
+  >('idle')
   const [draftSystemUser, setDraftSystemUser] = useState(
     selectedSystemUser ?? systemUser ?? ''
   )
@@ -197,6 +203,7 @@ export default function SettingsModal({
       setDraftSoundOnPermission(soundOnPermission)
       setDraftSoundOnIdle(soundOnIdle)
       setDraftNotifyOnCompletion(notifyOnCompletion)
+      setNotificationTestStatus('idle')
       setShowAddForm(false)
       setNewLabel('')
       setNewCommand('')
@@ -794,14 +801,43 @@ export default function SettingsModal({
                   {t('settings.completionNotificationHelp')}
                 </div>
               </div>
-              <Switch
-                checked={draftNotifyOnCompletion}
-                onCheckedChange={(checked) => {
-                  setDraftNotifyOnCompletion(checked)
-                  if (checked) void requestCompletionNotificationPermission()
-                }}
-              />
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={notificationTestStatus === 'sending'}
+                  onClick={() => {
+                    setNotificationTestStatus('sending')
+                    void sendWindowsNotificationTest(i18n.language).then((sent) => {
+                      setNotificationTestStatus(sent ? 'sent' : 'unavailable')
+                    })
+                  }}
+                  className="btn text-xs px-2 py-1"
+                >
+                  {notificationTestStatus === 'sending'
+                    ? t('settings.notificationTestSending')
+                    : t('settings.test')}
+                </button>
+                <Switch
+                  checked={draftNotifyOnCompletion}
+                  onCheckedChange={(checked) => {
+                    setDraftNotifyOnCompletion(checked)
+                    if (checked) void requestCompletionNotificationPermission()
+                  }}
+                />
+              </div>
             </div>
+            {notificationTestStatus !== 'idle' && notificationTestStatus !== 'sending' && (
+              <p
+                role="status"
+                className={`text-[10px] ${
+                  notificationTestStatus === 'sent' ? 'text-working' : 'text-approval'
+                }`}
+              >
+                {t(`settings.notificationTest${
+                  notificationTestStatus === 'sent' ? 'Sent' : 'Unavailable'
+                }`)}
+              </p>
+            )}
             <div className="flex items-center justify-between">
               <div className="flex-1">
                 <div className="text-sm text-primary">{t('settings.permissionSound')}</div>

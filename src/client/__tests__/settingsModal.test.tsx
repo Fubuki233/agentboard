@@ -391,4 +391,47 @@ describe('SettingsModal', () => {
       renderer.unmount()
     })
   })
+
+  test('sends and confirms a native Windows test notification', async () => {
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const payload = url.includes('/api/notifications/windows/test')
+        ? { delivered: true }
+        : url.includes('history-max-age-hours')
+          ? { hours: 24 }
+          : { enabled: true }
+      return new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }) as typeof fetch
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    try {
+      await act(async () => {
+        renderer = TestRenderer.create(
+          <SettingsModal isOpen onClose={() => {}} />
+        )
+      })
+
+      const testButton = renderer.root
+        .findAllByType('button')
+        .find((button) => button.props.children === 'Test')
+      if (!testButton) throw new Error('Expected notification test button')
+
+      await act(async () => {
+        testButton.props.onClick()
+        await Promise.resolve()
+      })
+
+      const status = renderer.root.findByProps({ role: 'status' })
+      expect(status.props.children).toBe('Windows notification sent.')
+    } finally {
+      globalThis.fetch = originalFetch
+      if (renderer) {
+        act(() => renderer.unmount())
+      }
+    }
+  })
 })

@@ -47,6 +47,28 @@ test('session menu opens the file manager as a modal without navigation', async 
   await expect(dialog).toBeHidden()
 })
 
+test('settings can send a native Windows test notification', async ({ page }) => {
+  let testRequests = 0
+  await page.route('**/api/notifications/windows/test', async (route) => {
+    testRequests += 1
+    await route.fulfill({
+      status: 200,
+      contentType: 'application/json',
+      body: JSON.stringify({ delivered: true, channel: 'windows-native' }),
+    })
+  })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const notificationLabel = page.getByText('Completion Notification', { exact: true })
+  await expect(notificationLabel).toBeVisible()
+  const notificationRow = notificationLabel.locator('..').locator('..')
+  await notificationRow.getByRole('button', { name: 'Test', exact: true }).click()
+
+  await expect(page.getByText('Windows notification sent.', { exact: true })).toBeVisible()
+  expect(testRequests).toBe(1)
+})
+
 test('digit shortcut switches sessions while the terminal has focus', async ({ page }) => {
   const session = process.env.E2E_TMUX_SESSION
   if (!session) throw new Error('E2E_TMUX_SESSION is not set')
