@@ -1,7 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
-import { describeFilePreview } from '@shared/filePreview'
+import { describeFilePreview, isMarkdownFileName } from '@shared/filePreview'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import { DownloadIcon, FileIcon, XCloseIcon } from './LocalIcons'
+import MarkdownContent from './MarkdownContent'
 
 interface FilePreviewModalProps {
   sessionId: string
@@ -25,6 +26,35 @@ function pathName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).at(-1) || path
 }
 
+export function resolveMarkdownAssetPath(documentPath: string, source: string): string | null {
+  const trimmed = source.trim()
+  if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('//')) return null
+  if (/^[a-z][a-z\d+.-]*:/i.test(trimmed)) return null
+
+  const withoutSuffix = trimmed.split(/[?#]/, 1)[0] ?? ''
+  let decoded = withoutSuffix
+  try {
+    decoded = decodeURIComponent(withoutSuffix)
+  } catch {
+    // Keep the literal path when it contains an invalid percent escape.
+  }
+  decoded = decoded.replace(/\\/g, '/')
+
+  const normalizedDocumentPath = documentPath.replace(/\\/g, '/')
+  const absolute = decoded.startsWith('/')
+  const segments = absolute
+    ? []
+    : normalizedDocumentPath.split('/').slice(0, -1).filter(Boolean)
+  for (const segment of decoded.split('/')) {
+    if (!segment || segment === '.') continue
+    if (segment === '..') segments.pop()
+    else segments.push(segment)
+  }
+  if (segments.length === 0) return null
+  const leadingSlash = absolute || normalizedDocumentPath.startsWith('/') ? '/' : ''
+  return `${leadingSlash}${segments.join('/')}`
+}
+
 export default function FilePreviewModal({
   sessionId,
   systemUser,
@@ -34,6 +64,7 @@ export default function FilePreviewModal({
 }: FilePreviewModalProps) {
   const { t } = useAppTranslation()
   const descriptor = useMemo(() => describeFilePreview(name), [name])
+  const markdown = useMemo(() => isMarkdownFileName(name), [name])
   const previewUrl = useMemo(
     () => fileUrl('preview', sessionId, systemUser, path),
     [path, sessionId, systemUser]
@@ -42,10 +73,22 @@ export default function FilePreviewModal({
     () => fileUrl('download', sessionId, systemUser, path),
     [path, sessionId, systemUser]
   )
+  const resolveMarkdownImageUrl = useMemo(
+    () => (source: string) => {
+      const assetPath = resolveMarkdownAssetPath(path, source)
+      return assetPath ? fileUrl('preview', sessionId, systemUser, assetPath) : null
+    },
+    [path, sessionId, systemUser]
+  )
   const [textContent, setTextContent] = useState('')
   const [loading, setLoading] = useState(descriptor.kind !== 'unsupported')
   const [truncated, setTruncated] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [markdownView, setMarkdownView] = useState<'reader' | 'source'>('reader')
+
+  useEffect(() => {
+    setMarkdownView('reader')
+  }, [path])
 
   useEffect(() => {
     if (descriptor.kind !== 'text') {
@@ -130,11 +173,48 @@ export default function FilePreviewModal({
           </button>
         </div>
 
+        {markdown && (
+          <div
+            className="flex shrink-0 items-center justify-end border-b border-border bg-surface/40 px-3 py-2 md:px-4"
+            role="toolbar"
+            aria-label={t('files.markdownView')}
+          >
+            <div className="flex rounded-md border border-border bg-base p-0.5">
+              <button
+                type="button"
+                className={`rounded px-3 py-1 text-xs transition-colors ${markdownView === 'reader' ? 'bg-accent text-white' : 'text-muted hover:text-primary'}`}
+                onClick={() => setMarkdownView('reader')}
+                aria-pressed={markdownView === 'reader'}
+              >
+                {t('files.reader')}
+              </button>
+              <button
+                type="button"
+                className={`rounded px-3 py-1 text-xs transition-colors ${markdownView === 'source' ? 'bg-accent text-white' : 'text-muted hover:text-primary'}`}
+                onClick={() => setMarkdownView('source')}
+                aria-pressed={markdownView === 'source'}
+              >
+                {t('files.source')}
+              </button>
+            </div>
+          </div>
+        )}
+
         <div className="relative min-h-0 min-w-0 flex-1 overflow-auto bg-base/70">
-          {descriptor.kind === 'text' && !error && (
+          {descriptor.kind === 'text' && !error && (!markdown || markdownView === 'source') && (
             <pre className="min-h-full whitespace-pre-wrap break-words p-4 font-mono text-xs leading-5 text-primary md:p-5">
               {textContent}
             </pre>
+          )}
+          {descriptor.kind === 'text' && markdown && markdownView === 'reader' && !error && (
+            <article className="min-h-full p-4 md:p-8" data-testid="markdown-reader">
+              <MarkdownContent
+                content={textContent}
+                variant="document"
+                className="mx-auto max-w-3xl"
+                resolveImageUrl={resolveMarkdownImageUrl}
+              />
+            </article>
           )}
           {descriptor.kind === 'image' && !error && (
             <div className="flex min-h-full items-center justify-center p-3 md:p-6">

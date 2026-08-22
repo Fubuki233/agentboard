@@ -10,8 +10,11 @@ const TEXT_EXTENSIONS = new Set([
   '.h', '.hpp', '.html', '.ini', '.java', '.js', '.json', '.jsonl', '.jsx',
   '.kt', '.kts', '.less', '.log', '.lua', '.md', '.mdx', '.mjs', '.php',
   '.properties', '.py', '.rb', '.rs', '.scss', '.sh', '.sql', '.svelte', '.swift',
-  '.toml', '.ts', '.tsx', '.txt', '.vue', '.xml', '.yaml', '.yml', '.zsh',
+  '.markdown', '.mdown', '.mkd', '.toml', '.ts', '.tsx', '.txt', '.vue', '.xml',
+  '.yaml', '.yml', '.zsh',
 ])
+
+const MARKDOWN_EXTENSIONS = new Set(['.md', '.mdx', '.markdown', '.mdown', '.mkd'])
 
 const TEXT_FILE_NAMES = new Set([
   'dockerfile', 'gemfile', 'license', 'makefile', 'procfile', 'readme',
@@ -32,6 +35,10 @@ function fileExtension(fileName: string): string {
   const baseName = fileName.split(/[\\/]/).at(-1)?.toLowerCase() ?? ''
   const dot = baseName.lastIndexOf('.')
   return dot > 0 ? baseName.slice(dot) : ''
+}
+
+export function isMarkdownFileName(fileName: string): boolean {
+  return MARKDOWN_EXTENSIONS.has(fileExtension(fileName))
 }
 
 export function describeFilePreview(fileName: string): FilePreviewDescriptor {

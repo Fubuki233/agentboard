@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { detectFilePaths, normalizeDetectedFilePath } from '../lib/filePathDetection'
-import { describeFilePreview } from '@shared/filePreview'
+import { describeFilePreview, isMarkdownFileName } from '@shared/filePreview'
 
 describe('file path detection', () => {
   test('detects project file paths and removes source locations and sentence punctuation', () => {
@@ -46,5 +46,13 @@ describe('file path detection', () => {
     expect(describeFilePreview('report.pdf').kind).toBe('pdf')
     expect(describeFilePreview('page.html')).toEqual({ kind: 'text', contentType: 'text/plain; charset=utf-8' })
     expect(describeFilePreview('image.svg').kind).toBe('unsupported')
+  })
+
+  test('recognizes Markdown document extensions for reader mode', () => {
+    expect(isMarkdownFileName('README.md')).toBe(true)
+    expect(isMarkdownFileName('/project/guide.markdown')).toBe(true)
+    expect(isMarkdownFileName('component.mdx')).toBe(true)
+    expect(isMarkdownFileName('notes.txt')).toBe(false)
+    expect(describeFilePreview('guide.markdown').kind).toBe('text')
   })
 })

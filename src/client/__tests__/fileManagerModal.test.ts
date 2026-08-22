@@ -3,7 +3,8 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { formatFileSize } from '../components/FileManagerModal'
 import FileManagerEntries from '../components/FileManagerEntries'
-import FilePreviewModal from '../components/FilePreviewModal'
+import FilePreviewModal, { resolveMarkdownAssetPath } from '../components/FilePreviewModal'
+import MarkdownContent from '../components/MarkdownContent'
 
 describe('file manager formatting', () => {
   test('formats byte sizes for the file table', () => {
@@ -49,5 +50,28 @@ describe('file manager formatting', () => {
     expect(html).toContain('Preview is not available for this file type')
     expect(html).toContain('download="archive.zip"')
     expect(html).toContain('/api/files/download?')
+  })
+
+  test('renders Markdown documents as a readable GFM document', () => {
+    const html = renderToStaticMarkup(createElement(MarkdownContent, {
+      content: '# Guide\n\nSome **bold** text.\n\n| Name | Value |\n| --- | --- |\n| A | 1 |',
+      variant: 'document',
+    }))
+
+    expect(html).toContain('<h1')
+    expect(html).toContain('<strong')
+    expect(html).toContain('<table')
+    expect(html).not.toContain('**bold**')
+  })
+
+  test('resolves local Markdown images without allowing external image requests', () => {
+    expect(resolveMarkdownAssetPath('/project/docs/guide.md', '../images/demo.png'))
+      .toBe('/project/images/demo.png')
+    expect(resolveMarkdownAssetPath('/project/README.md', 'assets/hero%20image.png'))
+      .toBe('/project/assets/hero image.png')
+    expect(resolveMarkdownAssetPath('/project/README.md', 'https://example.com/badge.svg'))
+      .toBeNull()
+    expect(resolveMarkdownAssetPath('/project/README.md', 'data:image/png;base64,abc'))
+      .toBeNull()
   })
 })
