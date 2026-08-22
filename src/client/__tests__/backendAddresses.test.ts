@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import {
+  BACKEND_PROBE_TIMEOUT_MS,
   fastestBackend,
   getBackendAddresses,
   normalizeBackendAddresses,
@@ -14,6 +15,10 @@ afterEach(() => {
 })
 
 describe('backend addresses', () => {
+  test('allows enough time for public HTTPS probes', () => {
+    expect(BACKEND_PROBE_TIMEOUT_MS).toBe(8_000)
+  })
+
   test('normalizes, deduplicates, and limits configured addresses to two', () => {
     expect(normalizeBackendAddresses([
       ' https://one.example/ ',

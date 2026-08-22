@@ -6,6 +6,21 @@ import org.junit.Test
 
 class ServerSelectorTest {
   @Test
+  fun usesMobileSafeDefaultProbeTimeout() {
+    var observedTimeoutMs: Int? = null
+
+    selectFastestServer(
+      listOf("https://agentboard.example"),
+      probe = { _, timeoutMs ->
+        observedTimeoutMs = timeoutMs
+        1L
+      },
+    )
+
+    assertEquals(8_000, observedTimeoutMs)
+  }
+
+  @Test
   fun selectsTheFastestReachableServer() {
     val selected = selectFastestServer(
       listOf("http://lan:4040", "https://tailscale.example", "https://offline.example"),

@@ -57,4 +57,6 @@ private data class ServerLatency(
   val latencyNanos: Long,
 )
 
-internal const val SERVER_PROBE_TIMEOUT_MS = 2_500
+// Leave room for mobile DNS, TLS, and reverse-proxy latency before declaring
+// an otherwise healthy public endpoint unavailable.
+internal const val SERVER_PROBE_TIMEOUT_MS = 8_000

@@ -1,5 +1,7 @@
 export const MAX_BACKEND_ADDRESSES = 2
-export const BACKEND_PROBE_TIMEOUT_MS = 2_500
+// Public HTTPS endpoints can spend several seconds on DNS, TLS, and a reverse proxy
+// before the health response arrives, especially on mobile networks.
+export const BACKEND_PROBE_TIMEOUT_MS = 8_000
 
 export interface BackendProbeResult {
   address: string
