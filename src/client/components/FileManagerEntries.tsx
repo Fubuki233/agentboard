@@ -8,6 +8,7 @@ import {
   TrashIcon,
 } from './LocalIcons'
 import { formatFileSize } from '../lib/fileManagerFormat'
+import { appPath } from '../lib/basePath'
 
 interface FileManagerEntriesProps {
   entries: ManagedFileEntry[]
@@ -21,7 +22,7 @@ interface FileManagerEntriesProps {
 
 function downloadUrl(sessionId: string, systemUser: string, path: string): string {
   const params = new URLSearchParams({ sessionId, systemUser, path })
-  return `/api/files/download?${params.toString()}`
+  return appPath(`/api/files/download?${params.toString()}`)
 }
 
 function EntryIcon({ entry }: { entry: ManagedFileEntry }) {

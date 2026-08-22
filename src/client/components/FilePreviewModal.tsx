@@ -3,6 +3,7 @@ import { describeFilePreview, isMarkdownFileName } from '@shared/filePreview'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import { DownloadIcon, FileIcon, XCloseIcon } from './LocalIcons'
 import MarkdownDocumentContent from './MarkdownDocumentContent'
+import { appPath } from '../lib/basePath'
 
 interface FilePreviewModalProps {
   sessionId: string
@@ -19,7 +20,7 @@ export function fileUrl(
   path: string
 ): string {
   const params = new URLSearchParams({ sessionId, systemUser, path })
-  return `/api/files/${action}?${params.toString()}`
+  return appPath(`/api/files/${action}?${params.toString()}`)
 }
 
 function pathName(path: string): string {

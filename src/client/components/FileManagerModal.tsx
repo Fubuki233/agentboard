@@ -17,6 +17,7 @@ import { useThemeStore } from '../stores/themeStore'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import FileManagerEntries from './FileManagerEntries'
 import FilePreviewModal from './FilePreviewModal'
+import { appPath } from '../lib/basePath'
 
 export { formatFileSize } from '../lib/fileManagerFormat'
 
@@ -87,7 +88,7 @@ export default function FileManagerModal({
     restrictions: { maxFileSize: 200 * 1024 * 1024 },
     meta: { sessionId: session.id, systemUser, path: session.projectPath },
   }).use(XHRUpload, {
-    endpoint: '/api/files/upload',
+    endpoint: appPath('/api/files/upload'),
     fieldName: 'file',
     formData: true,
     allowedMetaFields: ['sessionId', 'systemUser', 'path'],

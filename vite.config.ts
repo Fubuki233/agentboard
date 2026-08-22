@@ -24,12 +24,18 @@ function isConnRefused(err: unknown): boolean {
 
 export default defineConfig(({ mode }) => {
   const env = loadEnv(mode, process.cwd(), '')
+  const configuredBasePath = `/${(env.VITE_BASE_PATH || '').replace(/^\/+|\/+$/g, '')}`
+  const basePath = configuredBasePath === '/' ? '' : configuredBasePath
+  // Keep the default bundle relocatable so the same build can be served both
+  // from `/` and from a reverse-proxy prefix such as `/agentboard/`.
+  const base = basePath ? `${basePath}/` : './'
   const allowedHosts = env.VITE_ALLOWED_HOSTS
     ? env.VITE_ALLOWED_HOSTS.split(',').map((h) => h.trim())
     : []
   const backendPort = env.PORT || '4040'
 
   return {
+    base,
     plugins: [
       react(),
       VitePWA({
@@ -42,20 +48,20 @@ export default defineConfig(({ mode }) => {
           background_color: '#0f172a',
           display: 'standalone',
           orientation: 'any',
-          start_url: '/',
+          start_url: base,
           icons: [
             {
-              src: '/icons/pwa-192x192.png',
+              src: `${base}icons/pwa-192x192.png`,
               sizes: '192x192',
               type: 'image/png',
             },
             {
-              src: '/icons/pwa-512x512.png',
+              src: `${base}icons/pwa-512x512.png`,
               sizes: '512x512',
               type: 'image/png',
             },
             {
-              src: '/icons/pwa-512x512.png',
+              src: `${base}icons/pwa-512x512.png`,
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any maskable',
@@ -64,8 +70,11 @@ export default defineConfig(({ mode }) => {
         },
         workbox: {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
-          navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api(?:\/|$)/, /^\/ws(?:\/|$)/],
+          navigateFallback: basePath ? `${base}index.html` : 'index.html',
+          navigateFallbackDenylist: [
+            /\/api(?:\/|$)/,
+            /\/ws(?:\/|$)/,
+          ],
         },
       }),
     ],

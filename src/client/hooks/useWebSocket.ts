@@ -36,6 +36,7 @@ import { useSessionStore } from '../stores/sessionStore'
 import { clientLog } from '../utils/clientLog'
 import { notifyAuthRequired } from '../lib/auth'
 import { useSettingsStore } from '../stores/settingsStore'
+import { appPath } from '../lib/basePath'
 
 type MessageListener = (message: ServerMessage) => void
 
@@ -180,7 +181,7 @@ export class WebSocketManager {
     const systemUserQuery = selectedSystemUser
       ? `?systemUser=${encodeURIComponent(selectedSystemUser)}`
       : ''
-    const wsUrl = `${scheme}://${window.location.host}/ws${systemUserQuery}`
+    const wsUrl = `${scheme}://${window.location.host}${appPath('/ws')}${systemUserQuery}`
     clientLog('ws_connect', { url: wsUrl, resume: this.isResumeAttempt, ...this.wsSnap() }, 'info')
 
     const ws = new WebSocket(wsUrl)

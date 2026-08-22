@@ -30,6 +30,7 @@
     "dev:server": "bun scripts/dev-server.ts",
     "dev:client": "vite --host",
     "build": "vite build",
+    "build:gateway": "VITE_BASE_PATH=/agentboard vite build",
     "start": "bun src/server/index.ts",
     "lint": "oxlint .",
     "typecheck": "tsc --noEmit",

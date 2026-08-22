@@ -8,6 +8,9 @@ import '@uppy/dashboard/css/style.min.css'
 import { isIOSDevice, isIOSPWA } from './utils/device'
 import { registerSW } from 'virtual:pwa-register'
 import './i18n'
+import { installBasePathFetch } from './lib/basePath'
+
+installBasePathFetch()
 
 // Add class for iOS safe area handling
 if (isIOSDevice()) {
