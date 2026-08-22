@@ -58,4 +58,4 @@ private fun effectivePort(uri: URI): Int = when {
   else -> -1
 }
 
-private const val MAX_CONFIGURED_SERVERS = 8
+private const val MAX_CONFIGURED_SERVERS = 2

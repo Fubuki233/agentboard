@@ -19,14 +19,14 @@ cd apps/mobile
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-构建时通过 `AGENTBOARD_DEFAULT_URLS` 内置一个或多个以逗号分隔的服务器地址：
+构建时通过 `AGENTBOARD_DEFAULT_URLS` 内置最多两个以逗号分隔的服务器地址：
 
 ```bash
 AGENTBOARD_DEFAULT_URLS='http://192.168.1.20:4040,https://agentboard.example.com' \
 ./gradlew assembleDebug
 ```
 
-应用启动时会并行请求各地址的 `/api/health`，并自动打开响应最快的可用服务器。用户手动输入的地址会覆盖自动选择并保存在设备中；点击“自动选择最快地址”可恢复使用内置候选地址。原有的单地址变量 `AGENTBOARD_DEFAULT_URL` 继续兼容。
+应用启动时会通过 `/api/health` 并行测试两个内置地址，并自动打开延迟最低的可用服务器。手机和电脑端的网页设置页都会以固定的“地址 1 / 地址 2”展示测速延迟，界面不允许编辑地址；点击登录时会再次测速，并把登录安全地提交到最快地址后跳转。请在每个后端使用 `AGENTBOARD_SERVER_URLS` 配置相同的两个地址，供桌面浏览器发现地址并校验跨地址登录来源。原有的单地址变量 `AGENTBOARD_DEFAULT_URL` 继续兼容移动端构建。
 
 ## 签名的正式 APK
 
@@ -54,4 +54,4 @@ ANDROID_KEY_PASSWORD='<key-password>' \
 - `ANDROID_KEY_ALIAS`；
 - `ANDROID_KEY_PASSWORD`。
 
-可选 repository variable `AGENTBOARD_DEFAULT_URLS` 用于内置自动测速的候选地址，`AGENTBOARD_DEFAULT_URL` 可继续作为单地址回退。整个构建不需要 Expo 或 EAS 凭据。
+可选 repository variable `AGENTBOARD_DEFAULT_URLS` 用于内置最多两个自动测速候选地址，`AGENTBOARD_DEFAULT_URL` 可继续作为单地址回退。整个构建不需要 Expo 或 EAS 凭据。

@@ -12,6 +12,12 @@ import { disconnectWebSocket } from '../hooks/useWebSocket'
 import { useSettingsStore } from '../stores/settingsStore'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import LanguageSelect from './LanguageSelect'
+import ConnectionSettingsModal from './ConnectionSettingsModal'
+import {
+  isCurrentBackend,
+  selectFastestBackend,
+  submitLoginToBackend,
+} from '../lib/backendAddresses'
 
 type GateState = 'loading' | 'authenticated' | 'unauthenticated' | 'error'
 
@@ -25,6 +31,8 @@ export default function AuthGate() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const [selectingBackend, setSelectingBackend] = useState(false)
+  const [settingsOpen, setSettingsOpen] = useState(false)
   const selectedSystemUser = useSettingsStore((state) => state.selectedSystemUser)
   const setSelectedSystemUser = useSettingsStore((state) => state.setSelectedSystemUser)
 
@@ -45,6 +53,18 @@ export default function AuthGate() {
       applyAvailableSystemUser(nextStatus)
       setStatus(nextStatus)
       setGateState(nextStatus.authenticated ? 'authenticated' : 'unauthenticated')
+      if (!nextStatus.authenticated && typeof window !== 'undefined') {
+        const loginError = new URLSearchParams(window.location.search).get('loginError')
+        if (loginError) {
+          setError(loginError === 'rate-limited'
+            ? translationRef.current('auth.rateLimited')
+            : translationRef.current('auth.signInFailed'))
+          if (window.history?.replaceState) {
+            const nextUrl = `${window.location.pathname}${window.location.hash}`
+            window.history.replaceState({}, '', nextUrl)
+          }
+        }
+      }
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : translationRef.current('auth.unreachable'))
       setGateState('error')
@@ -70,8 +90,18 @@ export default function AuthGate() {
     event.preventDefault()
     if (submitting) return
     setSubmitting(true)
+    setSelectingBackend(true)
     setError(null)
     try {
+      const selectedBackend = await selectFastestBackend()
+      if (!selectedBackend) {
+        throw new Error(t('auth.noBackendAvailable'))
+      }
+      if (!isCurrentBackend(selectedBackend.address)) {
+        submitLoginToBackend(selectedBackend.address, { username, password })
+        return
+      }
+      setSelectingBackend(false)
       const nextStatus = await login({ username, password })
       applyAvailableSystemUser(nextStatus)
       setStatus(nextStatus)
@@ -80,6 +110,7 @@ export default function AuthGate() {
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('auth.signInFailed'))
     } finally {
+      setSelectingBackend(false)
       setSubmitting(false)
     }
   }
@@ -133,8 +164,15 @@ export default function AuthGate() {
       </div>
 
       <section className="w-full max-w-[420px] border border-border bg-elevated shadow-2xl shadow-black/30" aria-labelledby="auth-title">
-        <div className="flex min-h-[37px] items-center justify-end border-b border-border px-5 py-3" aria-hidden="true">
+        <div className="flex min-h-[47px] items-center justify-between border-b border-border px-5 py-2.5">
           <span className={`h-1.5 w-1.5 ${gateState === 'error' ? 'bg-danger' : gateState === 'loading' ? 'bg-approval' : 'bg-working'}`} />
+          <button
+            type="button"
+            className="btn px-2.5 py-1 text-[10px] uppercase tracking-[0.08em]"
+            onClick={() => setSettingsOpen(true)}
+          >
+            {t('settings.title')}
+          </button>
         </div>
 
         <div className="px-5 py-7 sm:px-8 sm:py-9">
@@ -218,7 +256,11 @@ export default function AuthGate() {
               )}
 
               <button type="submit" className="btn btn-primary h-[44px] w-full text-sm" disabled={submitting}>
-                {submitting ? t('auth.loggingIn') : t('auth.title')}
+                {selectingBackend
+                  ? t('auth.selectingBackend')
+                  : submitting
+                    ? t('auth.loggingIn')
+                    : t('auth.title')}
               </button>
             </form>
           )}
@@ -226,6 +268,10 @@ export default function AuthGate() {
 
         <div className="min-h-[37px] border-t border-border" aria-hidden="true" />
       </section>
+      <ConnectionSettingsModal
+        isOpen={settingsOpen}
+        onClose={() => setSettingsOpen(false)}
+      />
     </main>
   )
 }

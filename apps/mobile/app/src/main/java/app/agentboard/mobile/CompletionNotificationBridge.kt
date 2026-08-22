@@ -11,11 +11,16 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Build
 import android.webkit.JavascriptInterface
+import org.json.JSONArray
 import org.json.JSONObject
 
 internal class CompletionNotificationBridge(
   private val activity: Activity,
+  private val serverAddresses: List<String>,
 ) {
+  @JavascriptInterface
+  fun getServerAddresses(): String = JSONArray(serverAddresses).toString()
+
   @JavascriptInterface
   fun postMessage(rawMessage: String) {
     val message = parseCompletionMessage(rawMessage) ?: return

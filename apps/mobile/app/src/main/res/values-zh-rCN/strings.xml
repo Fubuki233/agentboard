@@ -2,18 +2,13 @@
 <resources>
   <string name="app_name">Agentboard</string>
   <string name="server_title">Agentboard 服务器</string>
-  <string name="server_prompt">输入此设备能够访问的 Agentboard 地址。</string>
-  <string name="server_placeholder">http://100.x.x.x:4040</string>
-  <string name="connect">连接</string>
-  <string name="change_server">切换服务器</string>
-  <string name="select_automatically">自动选择最快地址</string>
+  <string name="server_not_configured">未配置内置服务器地址，请使用地址 1 和地址 2 重新构建应用。</string>
   <string name="selecting_fastest_server">正在选择最快的 Agentboard 服务器…</string>
   <plurals name="server_candidates">
     <item quantity="other">正在并行测试 %d 个地址</item>
   </plurals>
   <string name="retry">重试</string>
-  <string name="invalid_server">请输入有效的 http:// 或 https:// 地址。</string>
-  <string name="no_server_available">内置服务器地址均无法访问，请检查网络或手动输入地址。</string>
+  <string name="no_server_available">两个内置服务器地址均无法访问，请检查网络后重试。</string>
   <string name="load_failed">无法加载 Agentboard，请检查地址和网络。</string>
   <string name="notification_channel_name">Agent 工作完成</string>
   <string name="notification_channel_description">Agent 每次结束一轮工作时发送通知</string>

@@ -43,4 +43,14 @@ class ServerAddressTest {
       ),
     )
   }
+
+  @Test
+  fun exposesOnlyAddressOneAndAddressTwo() {
+    assertEquals(
+      listOf("https://one.example", "https://two.example"),
+      parseServerUrls(
+        "https://one.example,https://two.example,https://three.example",
+      ),
+    )
+  }
 }

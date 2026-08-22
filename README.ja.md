@@ -100,7 +100,7 @@ Agentboard のサービスアカウントから各ユーザーへ、localhost �
 
 ## Android APK
 
-`apps/mobile` のネイティブ Kotlin クライアントは、同一オリジンの WebView で既存 UI を利用し、作業完了イベントを Android のシステム通知へ転送します。複数の組み込みサーバーアドレスを並行して確認し、応答が最も速い利用可能なサーバーを自動的に開くこともできます。
+`apps/mobile` のネイティブ Kotlin クライアントは WebView で既存 UI を利用し、作業完了イベントを Android のシステム通知へ転送します。アドレス 1 とアドレス 2 はビルド時に固定され、設定画面に測定遅延を表示し、ログイン時に最も速い利用可能なアドレスを自動的に開きます。ネイティブ上部のアドレスバーと自由入力欄はありません。
 
 ```bash
 cd apps/mobile
@@ -117,6 +117,7 @@ AGENTBOARD_DEFAULT_URLS='http://lan-host:4040,https://agentboard.example.com' \
 | `PORT`、`HOSTNAME` | HTTP ポートと bind アドレス。既定値は `4040` と localhost |
 | `TMUX_SESSION` | Agentboard が管理する tmux セッション名 |
 | `AGENTBOARD_SYSTEM_USERS` | 選択を許可する root 以外の Unix ユーザー |
+| `AGENTBOARD_SERVER_URLS` | Web 設定で表示・測定する最大 2 件の固定バックエンドアドレス |
 | `DISCOVER_PREFIXES` | 外部 tmux セッションを接頭辞で絞り込み |
 | `ALLOW_KILL_EXTERNAL_PREFIXES` | 一致するローカル外部セッションの終了を UI で許可 |
 | `AGENTBOARD_PREFER_WINDOW_NAME=true` | 外部セッションで明示的な tmux ウィンドウ名を優先 |

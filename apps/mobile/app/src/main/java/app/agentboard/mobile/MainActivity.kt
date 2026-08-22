@@ -3,8 +3,6 @@ package app.agentboard.mobile
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
-import android.app.AlertDialog
-import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -14,8 +12,6 @@ import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
-import android.view.inputmethod.EditorInfo
-import android.view.inputmethod.InputMethodManager
 import android.webkit.CookieManager
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
@@ -23,14 +19,12 @@ import android.webkit.WebResourceResponse
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.Button
-import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.TextView
 import java.util.concurrent.Executors
 
 class MainActivity : Activity() {
-  private val preferences by lazy { getSharedPreferences(PREFERENCES_NAME, MODE_PRIVATE) }
   private val configuredServerUrls by lazy {
     parseServerUrls(BuildConfig.DEFAULT_SERVER_URLS, BuildConfig.DEFAULT_SERVER_URL)
   }
@@ -44,17 +38,7 @@ class MainActivity : Activity() {
     createCompletionNotificationChannel(this)
     requestNotificationPermission()
 
-    val stored = normalizeServerUrl(preferences.getString(SERVER_URL_KEY, null).orEmpty())
-    val manualSelection = if (preferences.contains(MANUAL_SERVER_KEY)) {
-      preferences.getBoolean(MANUAL_SERVER_KEY, false)
-    } else {
-      stored != null
-    }
-    when {
-      manualSelection && stored != null -> showBrowser(stored)
-      configuredServerUrls.isNotEmpty() -> selectConfiguredServer()
-      else -> showSetup()
-    }
+    if (configuredServerUrls.isNotEmpty()) selectConfiguredServer() else showSetup()
   }
 
   override fun onDestroy() {
@@ -80,7 +64,7 @@ class MainActivity : Activity() {
     }
   }
 
-  private fun showSetup(previousValue: String = configuredServerUrls.firstOrNull().orEmpty()) {
+  private fun showSetup(messageRes: Int = R.string.server_not_configured) {
     selectionGeneration += 1
     activeServerUrl = null
     destroyWebView()
@@ -98,50 +82,19 @@ class MainActivity : Activity() {
       setTypeface(typeface, android.graphics.Typeface.BOLD)
     }, matchWidth(wrapHeight()).withBottomMargin(dp(10)))
     content.addView(TextView(this).apply {
-      text = getString(R.string.server_prompt)
+      text = getString(messageRes)
       textSize = 14f
       setTextColor(TEXT_SECONDARY)
-    }, matchWidth(wrapHeight()).withBottomMargin(dp(14)))
-
-    val input = EditText(this).apply {
-      setText(previousValue)
-      hint = getString(R.string.server_placeholder)
-      setHintTextColor(TEXT_MUTED)
-      setTextColor(TEXT_PRIMARY)
-      setSingleLine(true)
-      inputType = android.text.InputType.TYPE_CLASS_TEXT or android.text.InputType.TYPE_TEXT_VARIATION_URI
-      imeOptions = EditorInfo.IME_ACTION_GO
-      setPadding(dp(14), 0, dp(14), 0)
-      background = roundedBackground(SURFACE, BORDER, 6f)
-    }
-    content.addView(input, matchWidth(fixedHeight(50)).withBottomMargin(dp(14)))
-
-    val connect = Button(this).apply {
-      text = getString(R.string.connect)
-      isAllCaps = false
-      textSize = 15f
-      setTextColor(Color.WHITE)
-      background = roundedBackground(BLUE, BLUE, 6f)
-      setOnClickListener { connect(input) }
-    }
-    input.setOnEditorActionListener { _, actionId, _ ->
-      if (actionId == EditorInfo.IME_ACTION_GO) {
-        connect(input)
-        true
-      } else {
-        false
-      }
-    }
-    content.addView(connect, matchWidth(fixedHeight(48)))
-    if (configuredServerUrls.size > 1) {
+    }, matchWidth(wrapHeight()).withBottomMargin(dp(18)))
+    if (configuredServerUrls.isNotEmpty()) {
       content.addView(Button(this).apply {
-        text = getString(R.string.select_automatically)
+        text = getString(R.string.retry)
         isAllCaps = false
-        textSize = 14f
-        setTextColor(BLUE_LIGHT)
-        setBackgroundColor(Color.TRANSPARENT)
+        textSize = 15f
+        setTextColor(Color.WHITE)
+        background = roundedBackground(BLUE, BLUE, 6f)
         setOnClickListener { selectConfiguredServer() }
-      }, matchWidth(fixedHeight(48)).withTopMargin(dp(8)))
+      }, matchWidth(fixedHeight(48)))
     }
     setRootContent(content)
   }
@@ -161,17 +114,8 @@ class MainActivity : Activity() {
       runOnUiThread {
         if (isFinishing || isDestroyed || generation != selectionGeneration) return@runOnUiThread
         if (selected == null) {
-          showSetup()
-          AlertDialog.Builder(this)
-            .setTitle(R.string.server_title)
-            .setMessage(R.string.no_server_available)
-            .setPositiveButton(android.R.string.ok, null)
-            .show()
+          showSetup(R.string.no_server_available)
         } else {
-          preferences.edit()
-            .putString(SERVER_URL_KEY, selected)
-            .putBoolean(MANUAL_SERVER_KEY, false)
-            .apply()
           showBrowser(selected)
         }
       }
@@ -205,31 +149,12 @@ class MainActivity : Activity() {
     setRootContent(content)
   }
 
-  private fun connect(input: EditText) {
-    val normalized = normalizeServerUrl(input.text.toString())
-    if (normalized == null) {
-      AlertDialog.Builder(this)
-        .setTitle(R.string.server_title)
-        .setMessage(R.string.invalid_server)
-        .setPositiveButton(android.R.string.ok, null)
-        .show()
-      return
-    }
-    preferences.edit()
-      .putString(SERVER_URL_KEY, normalized)
-      .putBoolean(MANUAL_SERVER_KEY, true)
-      .apply()
-    (getSystemService(Context.INPUT_METHOD_SERVICE) as InputMethodManager)
-      .hideSoftInputFromWindow(input.windowToken, 0)
-    showBrowser(normalized)
-  }
-
   @SuppressLint("SetJavaScriptEnabled", "AddJavascriptInterface")
   private fun showBrowser(serverUrl: String) {
     selectionGeneration += 1
     activeServerUrl = serverUrl
     destroyWebView()
-    val root = browserRoot(serverUrl)
+    val root = browserRoot()
     val browser = WebView(this).apply {
       setBackgroundColor(BACKGROUND)
       settings.javaScriptEnabled = true
@@ -238,10 +163,19 @@ class MainActivity : Activity() {
       settings.userAgentString = "${settings.userAgentString} AgentboardAndroid/${BuildConfig.VERSION_NAME}"
       CookieManager.getInstance().setAcceptCookie(true)
       CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
-      addJavascriptInterface(CompletionNotificationBridge(this@MainActivity), "ReactNativeWebView")
+      addJavascriptInterface(
+        CompletionNotificationBridge(this@MainActivity, configuredServerUrls),
+        "ReactNativeWebView",
+      )
       webViewClient = object : WebViewClient() {
         override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
-          return !hasSameOrigin(request.url.toString(), serverUrl)
+          val target = request.url.toString()
+          val configuredTarget = configuredServerUrls.firstOrNull { hasSameOrigin(target, it) }
+          if (configuredTarget != null) {
+            activeServerUrl = configuredTarget
+            return false
+          }
+          return !hasSameOrigin(target, activeServerUrl ?: serverUrl)
         }
 
         override fun onReceivedError(
@@ -249,7 +183,7 @@ class MainActivity : Activity() {
           request: WebResourceRequest,
           error: WebResourceError,
         ) {
-          if (request.isForMainFrame) showLoadError(serverUrl)
+          if (request.isForMainFrame) showLoadError(activeServerUrl ?: serverUrl)
         }
 
         override fun onReceivedHttpError(
@@ -257,7 +191,9 @@ class MainActivity : Activity() {
           request: WebResourceRequest,
           errorResponse: WebResourceResponse,
         ) {
-          if (request.isForMainFrame && errorResponse.statusCode >= 500) showLoadError(serverUrl)
+          if (request.isForMainFrame && errorResponse.statusCode >= 500) {
+            showLoadError(activeServerUrl ?: serverUrl)
+          }
         }
       }
       if (BuildConfig.DEBUG) WebView.setWebContentsDebuggingEnabled(true)
@@ -272,7 +208,7 @@ class MainActivity : Activity() {
     if (activeServerUrl != serverUrl) return
     runOnUiThread {
       destroyWebView()
-      val root = browserRoot(serverUrl)
+      val root = browserRoot()
       val error = LinearLayout(this).apply {
         orientation = LinearLayout.VERTICAL
         gravity = Gravity.CENTER
@@ -297,34 +233,10 @@ class MainActivity : Activity() {
     }
   }
 
-  private fun browserRoot(serverUrl: String): LinearLayout {
+  private fun browserRoot(): LinearLayout {
     return LinearLayout(this).apply {
       orientation = LinearLayout.VERTICAL
       setBackgroundColor(BACKGROUND)
-      addView(LinearLayout(this@MainActivity).apply {
-        orientation = LinearLayout.HORIZONTAL
-        gravity = Gravity.CENTER_VERTICAL
-        setPadding(dp(12), 0, dp(8), 0)
-        setBackgroundColor(BACKGROUND)
-        addView(TextView(this@MainActivity).apply {
-          text = serverUrl
-          textSize = 11f
-          maxLines = 1
-          setTextColor(TEXT_SECONDARY)
-        }, weightedWidth(1f, matchHeight()))
-        addView(Button(this@MainActivity).apply {
-          text = getString(R.string.change_server)
-          isAllCaps = false
-          textSize = 12f
-          setTextColor(BLUE_LIGHT)
-          setBackgroundColor(Color.TRANSPARENT)
-          minWidth = 0
-          minimumWidth = 0
-          setPadding(dp(10), 0, dp(4), 0)
-          setOnClickListener { showSetup(serverUrl) }
-        }, wrapWidth(matchHeight()))
-      }, matchWidth(fixedHeight(42)))
-      addView(View(this@MainActivity).apply { setBackgroundColor(BORDER) }, matchWidth(fixedHeight(1)))
     }
   }
 
@@ -369,29 +281,19 @@ class MainActivity : Activity() {
   private fun wrapWidth(height: Int) = LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, height)
   private fun fixedHeight(value: Int) = dp(value)
   private fun wrapHeight() = ViewGroup.LayoutParams.WRAP_CONTENT
-  private fun matchHeight() = ViewGroup.LayoutParams.MATCH_PARENT
   private fun weightedHeight(weight: Float) = LinearLayout.LayoutParams(
     ViewGroup.LayoutParams.MATCH_PARENT,
     0,
     weight,
   )
-  private fun weightedWidth(weight: Float, height: Int) = LinearLayout.LayoutParams(0, height, weight)
   private fun LinearLayout.LayoutParams.withBottomMargin(value: Int) = apply { bottomMargin = value }
-  private fun LinearLayout.LayoutParams.withTopMargin(value: Int) = apply { topMargin = value }
 
   companion object {
-    private const val PREFERENCES_NAME = "agentboard-mobile"
-    private const val SERVER_URL_KEY = "agentboard.server-url"
-    private const val MANUAL_SERVER_KEY = "agentboard.manual-server"
     private const val NOTIFICATION_PERMISSION_REQUEST = 1001
     private val BACKGROUND = Color.rgb(15, 23, 42)
-    private val SURFACE = Color.rgb(17, 24, 39)
-    private val BORDER = Color.rgb(51, 65, 85)
     private val TEXT_PRIMARY = Color.rgb(248, 250, 252)
     private val TEXT_SECONDARY = Color.rgb(148, 163, 184)
-    private val TEXT_MUTED = Color.rgb(100, 116, 139)
     private val BLUE = Color.rgb(37, 99, 235)
-    private val BLUE_LIGHT = Color.rgb(96, 165, 250)
     private val ERROR = Color.rgb(252, 165, 165)
   }
 }

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import BackendAddressSettings from './BackendAddressSettings'
 import {
   DEFAULT_PROJECT_DIR,
   DEFAULT_SYSTEM_USER_PROJECT_DIR,
@@ -474,6 +475,9 @@ export default function SettingsModal({
             <p className="mt-1.5 text-[10px] leading-4 text-muted">
               {t('settings.languageHelp')}
             </p>
+          </div>
+          <div className="border-b border-border pb-4">
+            <BackendAddressSettings enabled={isOpen} />
           </div>
           {systemUsers.length > 0 && (
             <div className="border-b border-border pb-4">

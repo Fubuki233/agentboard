@@ -19,14 +19,14 @@ The installable test APK is written to `app/build/outputs/apk/debug/app-debug.ap
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 ```
 
-Set `AGENTBOARD_DEFAULT_URLS` while building to embed one or more comma-separated server addresses:
+Set `AGENTBOARD_DEFAULT_URLS` while building to embed up to two comma-separated server addresses:
 
 ```bash
 AGENTBOARD_DEFAULT_URLS='http://192.168.1.20:4040,https://agentboard.example.com' \
 ./gradlew assembleDebug
 ```
 
-On startup, the app probes every built-in address through `/api/health` in parallel and opens the fastest reachable server. A manually entered address overrides automatic selection and is stored on the device; **Select fastest automatically** switches back to the built-in candidates. The singular `AGENTBOARD_DEFAULT_URL` remains supported for existing build configurations.
+On startup, the app probes both built-in addresses through `/api/health` in parallel and opens the fastest reachable server. The same fixed Address 1 / Address 2 choices and their measured latency appear in the web Settings screen on mobile and desktop. Addresses cannot be edited in the UI; Login probes again and securely posts the sign-in to the fastest server before redirecting there. Set the same pair through `AGENTBOARD_SERVER_URLS` on each backend so desktop clients can discover them and cross-address login origins can be verified. The singular `AGENTBOARD_DEFAULT_URL` remains supported for existing mobile builds.
 
 ## Signed release APK
 
@@ -54,4 +54,4 @@ Without signing secrets, the workflow uploads `agentboard-android-debug`. To pro
 - `ANDROID_KEY_ALIAS`;
 - `ANDROID_KEY_PASSWORD`.
 
-The optional repository variable `AGENTBOARD_DEFAULT_URLS` embeds comma-separated candidates for automatic selection. `AGENTBOARD_DEFAULT_URL` remains available as a single-address fallback. Expo and EAS credentials are not required.
+The optional repository variable `AGENTBOARD_DEFAULT_URLS` embeds up to two candidates for automatic selection. `AGENTBOARD_DEFAULT_URL` remains available as a single-address fallback. Expo and EAS credentials are not required.

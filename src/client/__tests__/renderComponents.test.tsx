@@ -205,7 +205,7 @@ mock.module('../hooks/useWebSocket', () => ({
   }),
 }))
 
-const [{ default: App }, { default: AuthGate }, { default: Header }, { default: SessionList }, { default: Terminal }, { default: TerminalControls }, { default: NewSessionModal }, { default: SettingsModal }, { default: DPad }, { default: NumPad }, { useSessionStore }] =
+const [{ default: App }, { default: AuthGate }, { default: Header }, { default: SessionList }, { default: Terminal }, { default: TerminalControls }, { default: NewSessionModal }, { default: SettingsModal }, { default: BackendAddressSettings }, { default: DPad }, { default: NumPad }, { useSessionStore }] =
   await Promise.all([
     import('../App'),
     import('../components/AuthGate'),
@@ -215,6 +215,7 @@ const [{ default: App }, { default: AuthGate }, { default: Header }, { default: 
     import('../components/TerminalControls'),
     import('../components/NewSessionModal'),
     import('../components/SettingsModal'),
+    import('../components/BackendAddressSettings'),
     import('../components/DPad'),
     import('../components/NumPad'),
     import('../stores/sessionStore'),
@@ -264,6 +265,18 @@ describe('component rendering', () => {
     expect(html).toContain('border-b')
     expect(html).toContain('border-t')
     expect(html).toContain('bg-approval')
+    expect(html).toContain('Settings')
+  })
+
+  test('renders two read-only backend choices without exposing their URLs', () => {
+    const html = renderToStaticMarkup(<BackendAddressSettings enabled={false} />)
+
+    expect(html).toContain('Address 1')
+    expect(html).toContain('Address 2')
+    expect(html).toContain('Not configured')
+    expect(html).not.toContain('<input')
+    expect(html).not.toContain('http://')
+    expect(html).not.toContain('https://')
   })
 
   test('renders app shell', () => {

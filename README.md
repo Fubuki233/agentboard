@@ -103,7 +103,7 @@ Open an active session, select the three-dot menu in the terminal header, then c
 
 ## Android APK
 
-The native Kotlin client in `apps/mobile` hosts the existing Agentboard UI in a same-origin WebView, forwards completion events to Android system notifications, and can probe multiple built-in server addresses in parallel to open the fastest reachable one.
+The native Kotlin client in `apps/mobile` hosts the existing Agentboard UI in a WebView and forwards completion events to Android system notifications. Address 1 and Address 2 are fixed at build time: their measured latency appears in Settings, and Login automatically opens the fastest reachable one. There is no native address bar or free-form address input.
 
 ```bash
 cd apps/mobile
@@ -120,6 +120,7 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. GitHub 
 | `PORT`, `HOSTNAME` | HTTP port and bind address; defaults to `4040` and localhost |
 | `TMUX_SESSION` | Managed tmux session name; defaults to `agentboard` |
 | `AGENTBOARD_SYSTEM_USERS` | Comma-separated non-root Unix user allowlist |
+| `AGENTBOARD_SERVER_URLS` | Up to two fixed backend addresses shown and tested by the web UI |
 | `DISCOVER_PREFIXES` | Limit discovered external tmux sessions by prefix |
 | `ALLOW_KILL_EXTERNAL_PREFIXES` | Allow ending matching external local sessions from the UI |
 | `AGENTBOARD_PREFER_WINDOW_NAME=true` | Prefer explicit tmux window names for external sessions |

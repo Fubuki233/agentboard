@@ -43,6 +43,8 @@ const ORIGINAL_ENV = {
   AGENTBOARD_AUTH_SECURE_COOKIE: process.env.AGENTBOARD_AUTH_SECURE_COOKIE,
   AGENTBOARD_ALLOWED_HOSTS: process.env.AGENTBOARD_ALLOWED_HOSTS,
   AGENTBOARD_ALLOWED_ORIGINS: process.env.AGENTBOARD_ALLOWED_ORIGINS,
+  AGENTBOARD_SERVER_URLS: process.env.AGENTBOARD_SERVER_URLS,
+  AGENTBOARD_DEFAULT_URLS: process.env.AGENTBOARD_DEFAULT_URLS,
 }
 
 const ENV_KEYS = Object.keys(ORIGINAL_ENV) as Array<keyof typeof ORIGINAL_ENV>
@@ -105,6 +107,7 @@ async function loadConfig(tag: string) {
     authSecureCookie: boolean
     authAllowedHosts: string[]
     authAllowedOrigins: string[]
+    backendServerUrls: string[]
   }
 }
 
@@ -160,6 +163,7 @@ describe('config', () => {
     expect(config.authSecureCookie).toBe(false)
     expect(config.authAllowedHosts).toEqual([])
     expect(config.authAllowedOrigins).toEqual([])
+    expect(config.backendServerUrls).toEqual([])
   })
 
   test('parses env overrides and trims discover prefixes', async () => {
@@ -204,6 +208,7 @@ describe('config', () => {
     process.env.AGENTBOARD_AUTH_SECURE_COOKIE = 'true'
     process.env.AGENTBOARD_ALLOWED_HOSTS = 'console.example.com, 100.64.0.4 '
     process.env.AGENTBOARD_ALLOWED_ORIGINS = 'https://console.example.com, https://console-alt.example.com '
+    process.env.AGENTBOARD_SERVER_URLS = ' https://console.example.com/, http://192.0.2.10:4040/path/, invalid, https://ignored.example '
 
     const config = await loadConfig('overrides')
     expect(config.port).toBe(9090)
@@ -249,6 +254,10 @@ describe('config', () => {
     expect(config.authAllowedOrigins).toEqual([
       'https://console.example.com',
       'https://console-alt.example.com',
+    ])
+    expect(config.backendServerUrls).toEqual([
+      'https://console.example.com',
+      'http://192.0.2.10:4040/path',
     ])
   })
 

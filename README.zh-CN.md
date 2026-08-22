@@ -99,7 +99,7 @@ AGENTBOARD_SYSTEM_USER_SSH_PORT=22
 
 ## Android APK
 
-`apps/mobile` 中的原生 Kotlin 客户端通过同源 WebView 复用现有 Agentboard 界面，把工作完成事件转成 Android 系统通知，并可并行测试多个内置服务器地址，自动打开响应最快的可用地址。
+`apps/mobile` 中的原生 Kotlin 客户端通过 WebView 复用现有 Agentboard 界面，并把工作完成事件转成 Android 系统通知。地址 1 和地址 2 在构建时固定：设置页展示测速延迟，点击登录时自动打开延迟最低的可用地址；原生顶部地址栏和自由输入框已移除。
 
 ```bash
 cd apps/mobile
@@ -116,6 +116,7 @@ AGENTBOARD_DEFAULT_URLS='http://lan-host:4040,https://agentboard.example.com' \
 | `PORT`、`HOSTNAME` | HTTP 端口和监听地址；默认 `4040` 和本机 |
 | `TMUX_SESSION` | Agentboard 管理的 tmux 会话名；默认 `agentboard` |
 | `AGENTBOARD_SYSTEM_USERS` | 允许选择的非 root Unix 用户列表 |
+| `AGENTBOARD_SERVER_URLS` | 网页设置中展示并测速的最多两个固定后端地址 |
 | `DISCOVER_PREFIXES` | 按前缀限制发现的外部 tmux 会话 |
 | `ALLOW_KILL_EXTERNAL_PREFIXES` | 允许在网页中结束匹配前缀的本机外部会话 |
 | `AGENTBOARD_PREFER_WINDOW_NAME=true` | 外部会话优先使用明确的 tmux 窗口名 |

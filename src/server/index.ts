@@ -511,7 +511,7 @@ const requestClientKeys = new WeakMap<Request, string>()
 
 app.use('*', async (c, next) => {
   await next()
-  c.header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
+  c.header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' http: https: ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' http: https:")
   c.header('Referrer-Policy', 'no-referrer')
   c.header('X-Content-Type-Options', 'nosniff')
   c.header('X-Frame-Options', 'DENY')
@@ -523,12 +523,27 @@ app.use('*', async (c, next) => {
 app.use('/api/*', async (c, next) => {
   const pathname = new URL(c.req.url).pathname
   const isPublic = pathname === '/api/health' ||
+    pathname === '/api/backend-addresses' ||
     pathname === '/api/auth/status' ||
     pathname === '/api/auth/login' ||
     pathname === '/api/auth/logout'
 
   if (auth.required && !['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) {
-    if (!auth.isOriginAllowed(c.req.raw)) {
+    const isBackendRedirectLogin = pathname === '/api/auth/login' &&
+      c.req.header('content-type')?.toLowerCase().startsWith('application/x-www-form-urlencoded')
+    const requestOrigin = c.req.header('origin')
+    const isConfiguredBackendOrigin = Boolean(
+      isBackendRedirectLogin &&
+      requestOrigin &&
+      config.backendServerUrls.some((address) => {
+        try {
+          return new URL(address).origin === new URL(requestOrigin).origin
+        } catch {
+          return false
+        }
+      })
+    )
+    if (!auth.isOriginAllowed(c.req.raw) && !isConfiguredBackendOrigin) {
       return c.json({ error: 'Request origin is not allowed.' }, 403)
     }
   }
@@ -1583,6 +1598,9 @@ app.get('/api/auth/status', (c) => {
 
 app.post('/api/auth/login', async (c) => {
   c.header('Cache-Control', 'no-store')
+  const isRedirectLogin = c.req.header('content-type')
+    ?.toLowerCase()
+    .startsWith('application/x-www-form-urlencoded') === true
   const contentLength = Number(c.req.header('content-length') ?? '0')
   if (Number.isFinite(contentLength) && contentLength > 4096) {
     return c.json({ error: 'Request body is too large.' }, 413)
@@ -1594,8 +1612,11 @@ app.post('/api/auth/login', async (c) => {
     if (rawBody.length > 4096) {
       return c.json({ error: 'Request body is too large.' }, 413)
     }
-    body = JSON.parse(rawBody) as { username?: unknown; password?: unknown }
+    body = isRedirectLogin
+      ? Object.fromEntries(new URLSearchParams(rawBody))
+      : JSON.parse(rawBody) as { username?: unknown; password?: unknown }
   } catch {
+    if (isRedirectLogin) return c.redirect('/?loginError=invalid', 303)
     return c.json({ error: 'Invalid request body.' }, 400)
   }
 
@@ -1605,12 +1626,19 @@ app.post('/api/auth/login', async (c) => {
     body.username.length > 128 ||
     body.password.length > 1024
   ) {
+    if (isRedirectLogin) return c.redirect('/?loginError=invalid', 303)
     return c.json({ error: 'Username and password are required.' }, 400)
   }
 
   const clientKey = requestClientKeys.get(c.req.raw) ?? 'unknown'
   const result = await auth.login(body.username, body.password, clientKey)
   if (!result.ok) {
+    if (isRedirectLogin) {
+      return c.redirect(
+        result.status === 429 ? '/?loginError=rate-limited' : '/?loginError=invalid',
+        303,
+      )
+    }
     if (result.status === 429) {
       c.header('Retry-After', String(result.retryAfterSeconds))
       return c.json({
@@ -1622,6 +1650,7 @@ app.post('/api/auth/login', async (c) => {
   }
 
   if (auth.required) c.header('Set-Cookie', auth.sessionCookie(result.token))
+  if (isRedirectLogin) return c.redirect('/', 303)
   return c.json({
     required: auth.required,
     authenticated: true,
@@ -1656,7 +1685,20 @@ app.post('/api/client-log', async (c) => {
   return c.json({ ok: true })
 })
 
-app.get('/api/health', (c) => c.json({ ok: true }))
+app.get('/api/backend-addresses', (c) => {
+  const currentOrigin = new URL(c.req.url).origin
+  return c.json({
+    addresses: config.backendServerUrls.length > 0
+      ? config.backendServerUrls
+      : [currentOrigin],
+  })
+})
+
+app.get('/api/health', (c) => {
+  c.header('Access-Control-Allow-Origin', '*')
+  c.header('Timing-Allow-Origin', '*')
+  return c.json({ ok: true })
+})
 app.get('/api/sessions', (c) => {
   const systemUser = resolveAllowedSystemUser(c.req.query('systemUser'))
   if (!systemUser) return c.json({ error: 'System user is not allowed' }, 403)

@@ -96,6 +96,7 @@ const defaultConfig = {
   authSecureCookie: false,
   authAllowedHosts: [] as string[],
   authAllowedOrigins: [] as string[],
+  backendServerUrls: [] as string[],
 }
 
 const configState = { ...defaultConfig }
@@ -4801,6 +4802,7 @@ describe('server fetch handlers', () => {
     configState.authPasswordHash = await Bun.password.hash('correct horse battery staple', {
       algorithm: 'argon2id',
     })
+    configState.backendServerUrls = ['http://alternate.example']
     const { serveOptions, registryInstance } = await loadIndex()
     const fetchHandler = serveOptions.fetch
     if (!fetchHandler) throw new Error('Fetch handler not configured')
@@ -4861,6 +4863,25 @@ describe('server fetch handlers', () => {
     )
     expect(allowed?.status).toBe(200)
     expect((await allowed?.json()) as Session[]).toHaveLength(1)
+
+    const redirectedLogin = await fetchHandler.call(
+      server,
+      new Request('http://localhost/api/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/x-www-form-urlencoded',
+          Origin: 'http://alternate.example',
+        },
+        body: new URLSearchParams({
+          username: 'agentboard',
+          password: 'correct horse battery staple',
+        }),
+      }),
+      server,
+    )
+    expect(redirectedLogin?.status).toBe(303)
+    expect(redirectedLogin?.headers.get('location')).toBe('/')
+    expect(redirectedLogin?.headers.get('set-cookie')).toStartWith('agentboard_session=')
 
     const upgraded = await fetchHandler.call(
       server,
@@ -5434,6 +5455,17 @@ describe('server fetch handlers', () => {
       throw new Error('Expected response for health request')
     }
     expect((await healthResponse.json()) as { ok: boolean }).toEqual({ ok: true })
+    expect(healthResponse.headers.get('access-control-allow-origin')).toBe('*')
+    expect(healthResponse.headers.get('timing-allow-origin')).toBe('*')
+
+    const addressesResponse = await fetchHandler.call(
+      server,
+      new Request('http://localhost/api/backend-addresses'),
+      server
+    )
+    expect(await addressesResponse?.json()).toEqual({
+      addresses: ['http://localhost'],
+    })
 
     const sessionsResponse = await fetchHandler.call(
       server,

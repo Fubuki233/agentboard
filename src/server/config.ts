@@ -207,6 +207,34 @@ const authAllowedOrigins = (process.env.AGENTBOARD_ALLOWED_ORIGINS || '')
   .map((value) => value.trim())
   .filter(Boolean)
 
+export function parseBackendServerUrls(rawValue: string | undefined): string[] {
+  return (rawValue ?? '')
+    .split(/[;,\n]/)
+    .map((value) => value.trim())
+    .filter(Boolean)
+    .map((value) => {
+      try {
+        const url = new URL(value)
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+        url.username = ''
+        url.password = ''
+        url.search = ''
+        url.hash = ''
+        url.pathname = url.pathname === '/' ? '' : url.pathname.replace(/\/+$/, '')
+        return url.toString().replace(/\/$/, '')
+      } catch {
+        return null
+      }
+    })
+    .filter((value): value is string => value !== null)
+    .filter((value, index, values) => values.indexOf(value) === index)
+    .slice(0, 2)
+}
+
+const backendServerUrls = parseBackendServerUrls(
+  process.env.AGENTBOARD_SERVER_URLS || process.env.AGENTBOARD_DEFAULT_URLS
+)
+
 export const config = {
   port: Number(process.env.PORT) || 4040,
   hostname: resolveBindHostname(),
@@ -257,6 +285,7 @@ export const config = {
   authSecureCookie,
   authAllowedHosts,
   authAllowedOrigins,
+  backendServerUrls,
   logPollIntervalMs,
   logPollMax,
   rgThreads,

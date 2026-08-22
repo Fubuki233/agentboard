@@ -2,19 +2,14 @@
 <resources>
   <string name="app_name">Agentboard</string>
   <string name="server_title">Agentboard server</string>
-  <string name="server_prompt">Enter the Agentboard address reachable from this device.</string>
-  <string name="server_placeholder">http://100.x.x.x:4040</string>
-  <string name="connect">Connect</string>
-  <string name="change_server">Change server</string>
-  <string name="select_automatically">Select fastest automatically</string>
+  <string name="server_not_configured">No built-in server addresses are configured. Rebuild the app with Address 1 and Address 2.</string>
   <string name="selecting_fastest_server">Selecting the fastest Agentboard server…</string>
   <plurals name="server_candidates">
     <item quantity="one">Testing %d address</item>
     <item quantity="other">Testing %d addresses in parallel</item>
   </plurals>
   <string name="retry">Retry</string>
-  <string name="invalid_server">Enter a valid http:// or https:// address.</string>
-  <string name="no_server_available">None of the built-in server addresses is reachable. Check the network or enter an address manually.</string>
+  <string name="no_server_available">Neither built-in server address is reachable. Check the network and retry.</string>
   <string name="load_failed">Unable to load Agentboard. Check the address and network.</string>
   <string name="notification_channel_name">Agent completions</string>
   <string name="notification_channel_description">Notifications when an agent finishes a work cycle</string>
