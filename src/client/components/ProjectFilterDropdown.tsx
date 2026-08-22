@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import ChevronDownIcon from '@untitledui-icons/react/line/esm/ChevronDownIcon'
 import FolderIcon from '@untitledui-icons/react/line/esm/FolderIcon'
 import { getDisambiguatedProjectNames, getPathLeaf } from '../utils/sessionLabel'
+import { useAppTranslation } from '../i18n/useAppTranslation'
 
 interface ProjectFilterDropdownProps {
   projects: string[]
@@ -16,6 +17,7 @@ export default function ProjectFilterDropdown({
   onSelect,
   hasHiddenPermissions,
 }: ProjectFilterDropdownProps) {
+  const { t } = useAppTranslation()
   const [open, setOpen] = useState(false)
   const menuId = useId()
   const containerRef = useRef<HTMLDivElement>(null)
@@ -23,19 +25,19 @@ export default function ProjectFilterDropdown({
   const selectedSet = useMemo(() => new Set(selectedProjects), [selectedProjects])
   const showDot = hasHiddenPermissions && selectedProjects.length > 0
   const selectedTitle = useMemo(() => {
-    if (selectedProjects.length === 0) return 'All Projects'
+    if (selectedProjects.length === 0) return t('filters.allProjects')
     return selectedProjects
       .map((path) => displayNames.get(path) ?? getPathLeaf(path) ?? path)
       .join(', ')
-  }, [displayNames, selectedProjects])
+  }, [displayNames, selectedProjects, t])
   const selectedLabel = useMemo(() => {
-    if (selectedProjects.length === 0) return 'All Projects'
+    if (selectedProjects.length === 0) return t('filters.allProjects')
     if (selectedProjects.length === 1) {
       const path = selectedProjects[0]
       return displayNames.get(path) ?? getPathLeaf(path) ?? path
     }
-    return `${selectedProjects.length} projects`
-  }, [displayNames, selectedProjects])
+    return t('filters.projectCount', { count: selectedProjects.length })
+  }, [displayNames, selectedProjects, t])
 
   useEffect(() => {
     if (!open || typeof document === 'undefined') return
@@ -76,7 +78,7 @@ export default function ProjectFilterDropdown({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={menuId}
-        aria-label="Filter by project"
+        aria-label={t('filters.filterProject')}
         onClick={() => setOpen((value) => !value)}
         className="flex h-6 max-w-[11rem] items-center gap-1.5 rounded border border-border bg-base px-2 text-[11px] text-primary hover:bg-hover focus:border-accent focus:outline-none"
         title={selectedTitle}
@@ -98,11 +100,11 @@ export default function ProjectFilterDropdown({
               onChange={() => onSelect([])}
               className="h-3.5 w-3.5 accent-approval"
             />
-            <span>All Projects</span>
+            <span>{t('filters.allProjects')}</span>
           </label>
           <div className="my-2 h-px bg-border" />
           {projects.length === 0 ? (
-            <div className="px-2 py-1 text-muted">No projects</div>
+            <div className="px-2 py-1 text-muted">{t('filters.noProjects')}</div>
           ) : (
             <div className="max-h-48 overflow-y-auto pr-1">
               {projects.map((path) => {
@@ -131,14 +133,14 @@ export default function ProjectFilterDropdown({
         <button
           type="button"
           className="absolute -right-1 -top-1 h-2 w-2 rounded-full bg-approval pulse-approval ring-2 ring-elevated"
-          title="Hidden sessions need attention"
-          aria-label="Clear project filters"
+          title={t('filters.hiddenAttention')}
+          aria-label={t('filters.clearProjects')}
           onClick={(event) => {
             event.stopPropagation()
             onSelect([])
           }}
         >
-          <span className="sr-only">Clear project filters</span>
+          <span className="sr-only">{t('filters.clearProjects')}</span>
         </button>
       )}
     </div>

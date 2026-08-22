@@ -12,6 +12,7 @@ import DPad from './DPad'
 import NumPad from './NumPad'
 import { isIOSDevice } from '../utils/device'
 import { imagePathInput } from '../utils/paste'
+import { useAppTranslation } from '../i18n/useAppTranslation'
 
 interface SessionInfo {
   id: string
@@ -166,6 +167,7 @@ export default function TerminalControls({
   isKeyboardVisible,
   onEnterTextMode,
 }: TerminalControlsProps) {
+  const { t } = useAppTranslation()
   const [showPasteInput, setShowPasteInput] = useState(false)
   const [pasteValue, setPasteValue] = useState('')
   const [pasteError, setPasteError] = useState<string | null>(null)
@@ -554,7 +556,7 @@ export default function TerminalControls({
           <button
             key={`right-${i}`}
             type="button"
-            aria-label={control.ariaLabel}
+            aria-label={control.ariaLabel === 'Delete word' ? t('terminal.deleteWord') : t('terminal.enter')}
             className={`
               terminal-key
               flex items-center justify-center
@@ -579,7 +581,7 @@ export default function TerminalControls({
         {/* Paste button */}
         <button
           type="button"
-          aria-label="Paste"
+          aria-label={t('terminal.paste')}
           className={`
             terminal-key
             flex items-center justify-center
@@ -602,7 +604,7 @@ export default function TerminalControls({
         {/* Keyboard button - enter text mode (exit copy-mode and show keyboard) */}
         <button
           type="button"
-          aria-label="Show keyboard"
+          aria-label={t('terminal.showKeyboard')}
           className={`
             terminal-key
             flex items-center justify-center
@@ -631,11 +633,11 @@ export default function TerminalControls({
             ref={pasteZoneRef}
             className="mx-4 w-full max-w-sm rounded-lg border border-border bg-elevated p-4 shadow-xl"
           >
-            <h3 className="text-base font-medium text-primary mb-1 text-balance">Paste</h3>
-            <p className="text-xs text-muted mb-3 text-pretty">Text or image (long-press → Paste)</p>
+            <h3 className="text-base font-medium text-primary mb-1 text-balance">{t('terminal.paste')}</h3>
+            <p className="text-xs text-muted mb-3 text-pretty">{t('terminal.pasteHelp')}</p>
             {isUploading ? (
               <div className="w-full h-11 flex items-center justify-center bg-surface border border-border rounded-md text-secondary">
-                Uploading image...
+                {t('terminal.uploadingImage')}
               </div>
             ) : (
               <textarea
@@ -648,8 +650,8 @@ export default function TerminalControls({
                     handlePasteCancel()
                   }
                 }}
-                placeholder="Paste here..."
-                aria-label="Paste text"
+                placeholder={t('terminal.pasteHere')}
+                aria-label={t('terminal.pasteText')}
                 rows={4}
                 className="block w-full min-h-24 resize-y px-3 py-2 text-[16px] bg-surface border border-border rounded-md text-primary placeholder:text-muted outline-none focus:border-accent"
                 style={{ fontSize: '16px' }}
@@ -666,7 +668,7 @@ export default function TerminalControls({
                 onClick={handlePasteCancel}
                 className="px-4 py-2 text-sm font-medium text-secondary bg-surface border border-border rounded-md active:scale-95 transition-transform"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -674,7 +676,7 @@ export default function TerminalControls({
                 disabled={isUploading}
                 className="px-4 py-2 text-sm font-medium bg-accent text-white rounded-md active:scale-95 transition-transform disabled:opacity-50"
               >
-                Send
+                {t('terminal.send')}
               </button>
             </div>
           </div>

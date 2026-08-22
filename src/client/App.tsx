@@ -23,6 +23,11 @@ import { flushSync } from 'react-dom'
 import { setClientLogLevel } from './utils/clientLog'
 import { getEffectiveModifier, matchesModifier } from './utils/device'
 import { playPermissionSound, playIdleSound, primeAudio, needsUserGesture } from './utils/sound'
+import {
+  requestCompletionNotificationPermission,
+  sendCompletionNotification,
+} from './utils/completionNotification'
+import { useAppTranslation } from './i18n/useAppTranslation'
 
 interface ServerInfo {
   port: number
@@ -60,6 +65,7 @@ export default function App({
   systemUser,
   onSystemUserChange,
 }: AppProps = {}) {
+  const { t } = useAppTranslation()
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [newSessionInitialHost, setNewSessionInitialHost] = useState<string | undefined>(undefined)
   const [newSessionInitialPath, setNewSessionInitialPath] = useState<string | undefined>(undefined)
@@ -146,12 +152,31 @@ export default function App({
   const hostFilters = useSettingsStore((state) => state.hostFilters)
   const soundOnPermission = useSettingsStore((state) => state.soundOnPermission)
   const soundOnIdle = useSettingsStore((state) => state.soundOnIdle)
+  const notifyOnCompletion = useSettingsStore((state) => state.notifyOnCompletion)
+
+  const notifyCompletion = useCallback((session: Session) => {
+    const title = session.agentSessionName?.trim() || session.name.trim() || 'Agentboard'
+    const body = session.activitySummary?.trim() || t('settings.completionFallback')
+    void sendCompletionNotification({ sessionId: session.id, title, body })
+  }, [t])
 
   const connectionEpoch = useSessionStore((state) => state.connectionEpoch)
   const { sendMessage, subscribe, getConnectionEpoch } = useWebSocket()
 
   // Handle mobile keyboard viewport adjustments
   useVisualViewport()
+
+  // Browsers only allow the permission prompt from a user gesture. The native
+  // Expo bridge requests its own permission and returns immediately here.
+  useEffect(() => {
+    if (!notifyOnCompletion || typeof document === 'undefined') return
+    if (typeof document.addEventListener !== 'function') return
+    const requestPermission = () => {
+      void requestCompletionNotificationPermission()
+    }
+    document.addEventListener('pointerdown', requestPermission, { once: true, passive: true })
+    return () => document.removeEventListener('pointerdown', requestPermission)
+  }, [notifyOnCompletion])
 
   // Prime audio on user interaction. Persistent listener (not once) because Safari
   // suspends AudioContext after sleep/wake and needs a fresh gesture to resume.
@@ -227,9 +252,9 @@ export default function App({
       if (message.type === 'sessions') {
         // Detect status transitions for sound notifications before updating
         const currentSessions = useSessionStore.getState().sessions
-        const { soundOnPermission, soundOnIdle } = useSettingsStore.getState()
+        const { soundOnPermission, soundOnIdle, notifyOnCompletion } = useSettingsStore.getState()
 
-        if (soundOnPermission || soundOnIdle) {
+        if (soundOnPermission || soundOnIdle || notifyOnCompletion) {
           for (const nextSession of message.sessions) {
             const prevSession = currentSessions.find((s) => s.id === nextSession.id)
             if (prevSession && prevSession.status !== nextSession.status) {
@@ -238,6 +263,9 @@ export default function App({
               }
               if (prevSession.status === 'working' && nextSession.status === 'waiting' && soundOnIdle) {
                 void playIdleSound()
+              }
+              if (prevSession.status === 'working' && nextSession.status === 'waiting' && notifyOnCompletion) {
+                notifyCompletion(nextSession)
               }
             }
           }
@@ -344,13 +372,16 @@ export default function App({
 
         // Only play sounds for known sessions (skip new/unknown sessions)
         if (prevStatus) {
-          const { soundOnPermission, soundOnIdle } = useSettingsStore.getState()
+          const { soundOnPermission, soundOnIdle, notifyOnCompletion } = useSettingsStore.getState()
 
           if (prevStatus !== 'permission' && nextStatus === 'permission' && soundOnPermission) {
             void playPermissionSound()
           }
           if (prevStatus === 'working' && nextStatus === 'waiting' && soundOnIdle) {
             void playIdleSound()
+          }
+          if (prevStatus === 'working' && nextStatus === 'waiting' && notifyOnCompletion) {
+            notifyCompletion(message.session)
           }
         }
       }
@@ -542,6 +573,7 @@ export default function App({
     setRemoteAllowAttach,
     setHostLabel,
     setPreferWindowName,
+    notifyCompletion,
     subscribe,
     systemUser,
     updateSession,

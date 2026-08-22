@@ -26,6 +26,7 @@ import {
   isTmuxTimeoutError,
 } from './tmuxTimeout'
 import type { Session, SessionStatus, SessionSource } from '../shared/types'
+import { summarizeCompletionOutput } from '../shared/completionSummary'
 
 // Format string for batched window listing
 const BATCH_WINDOW_FORMAT = buildTmuxFormat([
@@ -369,6 +370,7 @@ function listAllWindows(
       agentType: inferAgentType(window.command),
       source,
       command: window.command || undefined,
+      activitySummary: summarizeCompletionOutput(content),
     })
   }
 

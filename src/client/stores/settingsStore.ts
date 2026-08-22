@@ -255,6 +255,8 @@ interface SettingsState {
   setSoundOnPermission: (enabled: boolean) => void
   soundOnIdle: boolean
   setSoundOnIdle: (enabled: boolean) => void
+  notifyOnCompletion: boolean
+  setNotifyOnCompletion: (enabled: boolean) => void
 
   // Command presets
   commandPresets: CommandPreset[]
@@ -407,6 +409,8 @@ export const useSettingsStore = create<SettingsState>()(
       setSoundOnPermission: (enabled) => set({ soundOnPermission: enabled }),
       soundOnIdle: false,
       setSoundOnIdle: (enabled) => set({ soundOnIdle: enabled }),
+      notifyOnCompletion: true,
+      setNotifyOnCompletion: (enabled) => set({ notifyOnCompletion: enabled }),
 
       // Command presets
       commandPresets: DEFAULT_PRESETS,
@@ -448,7 +452,7 @@ export const useSettingsStore = create<SettingsState>()(
     {
       name: 'agentboard-settings',
       storage: createJSONStorage(() => safeStorage),
-      version: 9,
+      version: 10,
       migrate: (persistedState: unknown, version: number) => {
         const state = persistedState as Record<string, unknown>
         if (version < 8) {
@@ -589,8 +593,12 @@ export const useSettingsStore = create<SettingsState>()(
           state.selectedSystemUser = null
         }
 
-        if (version < 9) {
-          console.info(`[agentboard:settings] Migrated from v${version} to v9`)
+        if (version < 10 && typeof state.notifyOnCompletion !== 'boolean') {
+          state.notifyOnCompletion = true
+        }
+
+        if (version < 10) {
+          console.info(`[agentboard:settings] Migrated from v${version} to v10`)
         }
 
         return {

@@ -17,6 +17,9 @@ import { HISTORY_MAX_AGE_MIN_HOURS, HISTORY_MAX_AGE_MAX_HOURS } from '@shared/ty
 import { getEffectiveModifier, getModifierDisplay } from '../utils/device'
 import { Switch } from './Switch'
 import { playPermissionSound, playIdleSound, primeAudio } from '../utils/sound'
+import { useAppTranslation } from '../i18n/useAppTranslation'
+import LanguageSelect from './LanguageSelect'
+import { requestCompletionNotificationPermission } from '../utils/completionNotification'
 
 interface SettingsChangeFlags {
   webglChanged: boolean
@@ -39,6 +42,7 @@ export default function SettingsModal({
   systemUser,
   onSystemUserChange,
 }: SettingsModalProps) {
+  const { t } = useAppTranslation()
   const selectedSystemUser = useSettingsStore((state) => state.selectedSystemUser)
   const setSelectedSystemUser = useSettingsStore((state) => state.setSelectedSystemUser)
   const legacyDefaultProjectDir = useSettingsStore((state) => state.defaultProjectDir)
@@ -112,6 +116,8 @@ export default function SettingsModal({
   const setSoundOnPermission = useSettingsStore((state) => state.setSoundOnPermission)
   const soundOnIdle = useSettingsStore((state) => state.soundOnIdle)
   const setSoundOnIdle = useSettingsStore((state) => state.setSoundOnIdle)
+  const notifyOnCompletion = useSettingsStore((state) => state.notifyOnCompletion)
+  const setNotifyOnCompletion = useSettingsStore((state) => state.setNotifyOnCompletion)
 
   const [draftDir, setDraftDir] = useState(defaultProjectDir)
   const [draftPresets, setDraftPresets] = useState<CommandPreset[]>(commandPresets)
@@ -140,6 +146,7 @@ export default function SettingsModal({
   const [draftTheme, setDraftTheme] = useState<Theme>(theme)
   const [draftSoundOnPermission, setDraftSoundOnPermission] = useState(soundOnPermission)
   const [draftSoundOnIdle, setDraftSoundOnIdle] = useState(soundOnIdle)
+  const [draftNotifyOnCompletion, setDraftNotifyOnCompletion] = useState(notifyOnCompletion)
   const [draftSystemUser, setDraftSystemUser] = useState(
     selectedSystemUser ?? systemUser ?? ''
   )
@@ -189,6 +196,7 @@ export default function SettingsModal({
       setDraftTheme(theme)
       setDraftSoundOnPermission(soundOnPermission)
       setDraftSoundOnIdle(soundOnIdle)
+      setDraftNotifyOnCompletion(notifyOnCompletion)
       setShowAddForm(false)
       setNewLabel('')
       setNewCommand('')
@@ -271,6 +279,7 @@ export default function SettingsModal({
     theme,
     soundOnPermission,
     soundOnIdle,
+    notifyOnCompletion,
     selectedSystemUser,
     systemUser,
     systemUsers,
@@ -329,6 +338,7 @@ export default function SettingsModal({
     setTheme(draftTheme)
     setSoundOnPermission(draftSoundOnPermission)
     setSoundOnIdle(draftSoundOnIdle)
+    setNotifyOnCompletion(draftNotifyOnCompletion)
     onClose({ webglChanged })
     if (systemUserChanged) onSystemUserChange?.(draftSystemUser)
   }
@@ -449,20 +459,26 @@ export default function SettingsModal({
       >
         <div className="p-6 pb-0">
           <h2 className="text-sm font-semibold uppercase tracking-wider text-primary text-balance">
-            Settings
+            {t('settings.title')}
           </h2>
           <p className="mt-2 text-xs text-muted text-pretty">
-            Configure default directory, command presets, and display options.
+            {t('settings.description')}
           </p>
         </div>
 
         <div className="flex-1 overflow-y-auto px-6 pb-4">
 
         <div className="mt-5 space-y-4">
+          <div className="border-b border-border pb-4">
+            <LanguageSelect id="settings-language" />
+            <p className="mt-1.5 text-[10px] leading-4 text-muted">
+              {t('settings.languageHelp')}
+            </p>
+          </div>
           {systemUsers.length > 0 && (
             <div className="border-b border-border pb-4">
               <label className="mb-1.5 block text-xs text-secondary">
-                Server User
+                {t('settings.serverUser')}
               </label>
               <select
                 value={draftSystemUser}
@@ -475,20 +491,20 @@ export default function SettingsModal({
                   ).defaultProjectDir)
                 }}
                 className="input h-[40px]"
-                aria-label="Server user"
+                aria-label={t('auth.serverUser')}
               >
                 {systemUsers.map((username) => (
                   <option key={username} value={username}>{username}</option>
                 ))}
               </select>
               <p className="mt-1.5 text-[10px] leading-4 text-muted">
-                Saved in this browser. Switching reloads the workspace and opens that user's isolated tmux sessions.
+                {t('settings.serverUserHelp')}
               </p>
             </div>
           )}
           <div>
             <label className="mb-1.5 block text-xs text-secondary">
-              Default Project Directory
+              {t('settings.defaultProjectDir')}
             </label>
             <input
               value={draftDir}
@@ -507,7 +523,7 @@ export default function SettingsModal({
           <div className="border-t border-border pt-4">
             <div className="flex items-center justify-between mb-2">
               <label className="text-xs text-secondary">
-                Command Presets
+                {t('settings.commandPresets')}
               </label>
               <select
                 value={draftDefaultPresetId}
@@ -520,7 +536,7 @@ export default function SettingsModal({
               </select>
             </div>
             <p className="text-[10px] text-muted mb-3">
-              Default preset is pre-selected when creating new sessions.
+              {t('settings.commandPresetsHelp')}
             </p>
 
             <div className="space-y-3">
@@ -535,7 +551,7 @@ export default function SettingsModal({
                         value={preset.label}
                         onChange={(e) => handleUpdatePreset(preset.id, { label: e.target.value })}
                         className="input text-sm py-1 px-2 w-32"
-                        placeholder="Label"
+                        placeholder={t('settings.label')}
                       />
                     </div>
                     {!preset.isBuiltIn && (
@@ -544,13 +560,13 @@ export default function SettingsModal({
                         onClick={() => handleDeletePreset(preset.id)}
                         className="btn text-xs px-2 py-1 text-error hover:bg-error/10"
                       >
-                        Delete
+                        {t('settings.delete')}
                       </button>
                     )}
                   </div>
 
                   <div>
-                    <label className="text-[10px] text-muted block mb-1">Command</label>
+                    <label className="text-[10px] text-muted block mb-1">{t('settings.command')}</label>
                     <input
                       value={preset.command}
                       onChange={(e) => handleUpdatePreset(preset.id, { command: e.target.value })}
@@ -561,7 +577,7 @@ export default function SettingsModal({
 
                   {!preset.isBuiltIn && (
                     <div>
-                      <label className="text-[10px] text-muted block mb-1">Icon</label>
+                      <label className="text-[10px] text-muted block mb-1">{t('settings.icon')}</label>
                       <select
                         value={preset.agentType || ''}
                         onChange={(e) => handleUpdatePreset(preset.id, {
@@ -569,7 +585,7 @@ export default function SettingsModal({
                         })}
                         className="input text-xs py-1 px-2 w-auto"
                       >
-                        <option value="">Terminal</option>
+                        <option value="">{t('settings.terminal')}</option>
                         <option value="claude">Claude</option>
                         <option value="codex">Codex</option>
                       </select>
@@ -582,12 +598,12 @@ export default function SettingsModal({
             {/* Add Preset Form */}
             {showAddForm ? (
               <div className="mt-3 border border-border p-3 space-y-2">
-                <div className="text-xs text-secondary mb-2">New Preset</div>
+                <div className="text-xs text-secondary mb-2">{t('settings.newPreset')}</div>
                 <input
                   value={newLabel}
                   onChange={(e) => setNewLabel(e.target.value)}
                   className="input text-xs py-1 px-2 w-full"
-                  placeholder="Label"
+                  placeholder={t('settings.label')}
                 />
                 <input
                   value={newCommand}
@@ -601,9 +617,9 @@ export default function SettingsModal({
                     onChange={(e) => setNewAgentType(e.target.value as 'claude' | 'codex' | '')}
                     className="input text-xs py-1 px-2 w-auto"
                   >
-                    <option value="">Terminal Icon</option>
-                    <option value="claude">Claude Icon</option>
-                    <option value="codex">Codex Icon</option>
+                    <option value="">{t('settings.terminalIcon')}</option>
+                    <option value="claude">{t('settings.claudeIcon')}</option>
+                    <option value="codex">{t('settings.codexIcon')}</option>
                   </select>
                   <div className="flex-1" />
                   <button
@@ -611,7 +627,7 @@ export default function SettingsModal({
                     onClick={() => setShowAddForm(false)}
                     className="btn text-xs px-2 py-1"
                   >
-                    Cancel
+                    {t('settings.cancel')}
                   </button>
                   <button
                     type="button"
@@ -619,7 +635,7 @@ export default function SettingsModal({
                     disabled={!newLabel.trim() || !newCommand.trim()}
                     className="btn btn-primary text-xs px-2 py-1"
                   >
-                    Add
+                    {t('settings.add')}
                   </button>
                 </div>
               </div>
@@ -630,14 +646,16 @@ export default function SettingsModal({
                 disabled={!canAddPreset}
                 className="btn text-xs mt-3 w-full"
               >
-                {canAddPreset ? '+ Add Preset' : `Max ${MAX_PRESETS} presets`}
+                {canAddPreset
+                  ? t('settings.addPreset')
+                  : t('settings.maxPresets', { count: MAX_PRESETS })}
               </button>
             )}
           </div>
 
           <div className="border-t border-border pt-4">
             <label className="mb-2 block text-xs text-secondary">
-              Session List Order
+              {t('settings.sessionListOrder')}
             </label>
             <div className="flex gap-2">
               <button
@@ -645,36 +663,36 @@ export default function SettingsModal({
                 className={`btn flex-1 ${draftSortMode === 'created' ? 'btn-primary' : ''}`}
                 onClick={() => setDraftSortMode('created')}
               >
-                Created
+                {t('settings.created')}
               </button>
               <button
                 type="button"
                 className={`btn flex-1 ${draftSortMode === 'status' ? 'btn-primary' : ''}`}
                 onClick={() => setDraftSortMode('status')}
               >
-                Status
+                {t('settings.status')}
               </button>
               <button
                 type="button"
                 className={`btn flex-1 ${draftSortMode === 'manual' ? 'btn-primary' : ''}`}
                 onClick={() => setDraftSortMode('manual')}
               >
-                Manual
+                {t('settings.manual')}
               </button>
             </div>
             <p className="mt-1.5 text-[10px] text-muted">
               {draftSortMode === 'status'
-                ? 'Sessions auto-resort by status (waiting, working, unknown)'
+                ? t('settings.statusOrderHelp')
                 : draftSortMode === 'manual'
-                  ? 'Drag sessions to reorder manually'
-                  : 'Sessions stay in creation order'}
+                  ? t('settings.manualOrderHelp')
+                  : t('settings.createdOrderHelp')}
             </p>
           </div>
 
           {draftSortMode === 'created' && (
             <div>
               <label className="mb-2 block text-xs text-secondary">
-                Sort Direction
+                {t('settings.sortDirection')}
               </label>
               <div className="flex gap-2">
                 <button
@@ -682,14 +700,14 @@ export default function SettingsModal({
                   className={`btn flex-1 ${draftSortDirection === 'desc' ? 'btn-primary' : ''}`}
                   onClick={() => setDraftSortDirection('desc')}
                 >
-                  Newest First
+                  {t('settings.newestFirst')}
                 </button>
                 <button
                   type="button"
                   className={`btn flex-1 ${draftSortDirection === 'asc' ? 'btn-primary' : ''}`}
                   onClick={() => setDraftSortDirection('asc')}
                 >
-                  Oldest First
+                  {t('settings.oldestFirst')}
                 </button>
               </div>
             </div>
@@ -697,13 +715,13 @@ export default function SettingsModal({
 
           <div className="border-t border-border pt-4 space-y-3">
             <label className="mb-1 block text-xs text-secondary">
-              Session List Details
+              {t('settings.sessionListDetails')}
             </label>
             <div className="flex items-center justify-between">
               <div>
-                <div className="text-sm text-primary">Project Name</div>
+                <div className="text-sm text-primary">{t('settings.projectName')}</div>
                 <div className="text-[10px] text-muted">
-                  Show the project folder name under each session.
+                  {t('settings.projectNameHelp')}
                 </div>
               </div>
               <Switch
@@ -713,9 +731,9 @@ export default function SettingsModal({
             </div>
             <div className="flex items-center justify-between">
               <div>
-                <div className="text-sm text-primary">Last User Message</div>
+                <div className="text-sm text-primary">{t('settings.lastUserMessage')}</div>
                 <div className="text-[10px] text-muted">
-                  Show the most recent user input next to the project name.
+                  {t('settings.lastUserMessageHelp')}
                 </div>
               </div>
               <Switch
@@ -725,9 +743,9 @@ export default function SettingsModal({
             </div>
             <div className="flex items-center justify-between">
               <div>
-                <div className="text-sm text-primary">Session ID Prefix</div>
+                <div className="text-sm text-primary">{t('settings.sessionIdPrefix')}</div>
                 <div className="text-[10px] text-muted">
-                  Show first 5 characters of agent session IDs in the list.
+                  {t('settings.sessionIdPrefixHelp')}
                 </div>
               </div>
               <Switch
@@ -737,9 +755,12 @@ export default function SettingsModal({
             </div>
             <div className="flex items-center justify-between">
               <div>
-                <div className="text-sm text-primary">History Sessions Lookback</div>
+                <div className="text-sm text-primary">{t('settings.historyLookback')}</div>
                 <div className="text-[10px] text-muted">
-                  Show history sessions from the last N hours ({HISTORY_MAX_AGE_MIN_HOURS}-{HISTORY_MAX_AGE_MAX_HOURS}).
+                  {t('settings.historyLookbackHelp', {
+                    min: HISTORY_MAX_AGE_MIN_HOURS,
+                    max: HISTORY_MAX_AGE_MAX_HOURS,
+                  })}
                 </div>
               </div>
               <div className="flex items-center gap-2">
@@ -757,20 +778,35 @@ export default function SettingsModal({
                   disabled={historyMaxAgeHoursLoading}
                   className="input text-xs py-1 px-2 w-16 text-center"
                 />
-                <span className="text-xs text-muted">hrs</span>
+                <span className="text-xs text-muted">{t('settings.hours')}</span>
               </div>
             </div>
           </div>
 
           <div className="border-t border-border pt-4 space-y-3">
             <label className="mb-1 block text-xs text-secondary">
-              Notifications
+              {t('settings.notifications')}
             </label>
+            <div className="flex items-center justify-between gap-4">
+              <div className="flex-1">
+                <div className="text-sm text-primary">{t('settings.completionNotification')}</div>
+                <div className="text-[10px] text-muted">
+                  {t('settings.completionNotificationHelp')}
+                </div>
+              </div>
+              <Switch
+                checked={draftNotifyOnCompletion}
+                onCheckedChange={(checked) => {
+                  setDraftNotifyOnCompletion(checked)
+                  if (checked) void requestCompletionNotificationPermission()
+                }}
+              />
+            </div>
             <div className="flex items-center justify-between">
               <div className="flex-1">
-                <div className="text-sm text-primary">Permission Sound</div>
+                <div className="text-sm text-primary">{t('settings.permissionSound')}</div>
                 <div className="text-[10px] text-muted">
-                  Play a ping when any session needs permission.
+                  {t('settings.permissionSoundHelp')}
                 </div>
               </div>
               <div className="flex items-center gap-2">
@@ -779,7 +815,7 @@ export default function SettingsModal({
                   onClick={() => void playPermissionSound()}
                   className="btn text-xs px-2 py-1"
                 >
-                  Test
+                  {t('settings.test')}
                 </button>
                 <Switch
                   checked={draftSoundOnPermission}
@@ -792,9 +828,9 @@ export default function SettingsModal({
             </div>
             <div className="flex items-center justify-between">
               <div className="flex-1">
-                <div className="text-sm text-primary">Idle Sound</div>
+                <div className="text-sm text-primary">{t('settings.idleSound')}</div>
                 <div className="text-[10px] text-muted">
-                  Play a chime when a session finishes working.
+                  {t('settings.idleSoundHelp')}
                 </div>
               </div>
               <div className="flex items-center gap-2">
@@ -803,7 +839,7 @@ export default function SettingsModal({
                   onClick={() => void playIdleSound()}
                   className="btn text-xs px-2 py-1"
                 >
-                  Test
+                  {t('settings.test')}
                 </button>
                 <Switch
                   checked={draftSoundOnIdle}
@@ -818,13 +854,13 @@ export default function SettingsModal({
 
           <div className="border-t border-border pt-4">
             <label className="mb-2 block text-xs text-secondary">
-              Terminal Rendering
+              {t('settings.terminalRendering')}
             </label>
             <div className="flex items-center justify-between">
               <div>
-                <div className="text-sm text-primary">WebGL Acceleration</div>
+                <div className="text-sm text-primary">{t('settings.webgl')}</div>
                 <div className="text-[10px] text-muted">
-                  GPU rendering for better performance. Turn off if text looks fuzzy or flickering.
+                  {t('settings.webglHelp')}
                 </div>
               </div>
               <Switch
@@ -834,15 +870,15 @@ export default function SettingsModal({
             </div>
             {draftUseWebGL !== useWebGL && (
               <p className="mt-2 text-[10px] text-approval">
-                Terminal will reload when saved
+                {t('settings.terminalReload')}
               </p>
             )}
 
             <div className="mt-4 flex items-center justify-between">
               <div>
-                <div className="text-sm text-primary">Mouse Mode</div>
+                <div className="text-sm text-primary">{t('settings.mouseMode')}</div>
                 <div className="text-[10px] text-muted">
-                  Enable tmux mouse mode for trackpad/scroll wheel support.
+                  {t('settings.mouseModeHelp')}
                 </div>
               </div>
               <Switch
@@ -854,26 +890,24 @@ export default function SettingsModal({
 
             <div className="mt-4 flex items-center justify-between gap-4">
               <div>
-                <div className="text-sm text-primary">Terminal Colors</div>
+                <div className="text-sm text-primary">{t('settings.terminalColors')}</div>
                 <div className="text-[10px] text-muted">
-                  Preserve ANSI colors for terminal output. Hibernate then Wake running agents
-                  after changing this setting.
+                  {t('settings.terminalColorsHelp')}
                 </div>
               </div>
               <Switch
                 checked={terminalColors}
                 onCheckedChange={handleTerminalColorsChange}
                 disabled={terminalColorsLoading}
-                ariaLabel="Enable terminal colors"
+                ariaLabel={t('settings.enableTerminalColors')}
               />
             </div>
 
             <div className="mt-4 flex items-center justify-between">
               <div>
-                <div className="text-sm text-primary">Prefer Window Names</div>
+                <div className="text-sm text-primary">{t('settings.preferWindowNames')}</div>
                 <div className="text-[10px] text-muted">
-                  Label discovered sessions with their tmux window name instead
-                  of the session name. Applies immediately.
+                  {t('settings.preferWindowNamesHelp')}
                 </div>
               </div>
               <Switch
@@ -885,9 +919,9 @@ export default function SettingsModal({
 
             <div className="mt-4 flex items-center justify-between">
               <div>
-                <div className="text-sm text-primary">Font Size</div>
+                <div className="text-sm text-primary">{t('settings.fontSize')}</div>
                 <div className="text-[10px] text-muted">
-                  Terminal text size in pixels (6-24)
+                  {t('settings.fontSizeHelp')}
                 </div>
               </div>
               <div className="flex items-center gap-2">
@@ -911,9 +945,9 @@ export default function SettingsModal({
 
             <div className="mt-4 flex items-center justify-between">
               <div>
-                <div className="text-sm text-primary">Line Height</div>
+                <div className="text-sm text-primary">{t('settings.lineHeight')}</div>
                 <div className="text-[10px] text-muted">
-                  Vertical spacing (1.0 = compact, 2.0 = spacious)
+                  {t('settings.lineHeightHelp')}
                 </div>
               </div>
               <div className="flex items-center gap-2">
@@ -932,9 +966,9 @@ export default function SettingsModal({
 
             <div className="mt-4 flex items-center justify-between">
               <div>
-                <div className="text-sm text-primary">Letter Spacing</div>
+                <div className="text-sm text-primary">{t('settings.letterSpacing')}</div>
                 <div className="text-[10px] text-muted">
-                  Horizontal spacing between characters in pixels
+                  {t('settings.letterSpacingHelp')}
                 </div>
               </div>
               <div className="flex items-center gap-2">
@@ -954,9 +988,9 @@ export default function SettingsModal({
             <div className="mt-4">
               <div className="flex items-center justify-between">
                 <div>
-                  <div className="text-sm text-primary">Font Family</div>
+                  <div className="text-sm text-primary">{t('settings.fontFamily')}</div>
                   <div className="text-[10px] text-muted">
-                    Terminal typeface
+                    {t('settings.fontFamilyHelp')}
                   </div>
                 </div>
                 <select
@@ -983,9 +1017,9 @@ export default function SettingsModal({
 
             <div className="mt-4 flex items-center justify-between">
               <div>
-                <div className="text-sm text-primary">Dark Mode</div>
+                <div className="text-sm text-primary">{t('settings.darkMode')}</div>
                 <div className="text-[10px] text-muted">
-                  Switch between dark and light themes.
+                  {t('settings.darkModeHelp')}
                 </div>
               </div>
               <Switch
@@ -997,7 +1031,7 @@ export default function SettingsModal({
 
           <div className="border-t border-border pt-4">
             <label className="mb-2 block text-xs text-secondary">
-              Keyboard Shortcut Modifier
+              {t('settings.shortcutModifier')}
             </label>
             <div className="grid grid-cols-5 gap-1">
               {(
@@ -1010,15 +1044,15 @@ export default function SettingsModal({
                   onClick={() => setDraftShortcutModifier(mod)}
                 >
                   {mod === 'auto'
-                    ? 'Auto'
+                    ? t('settings.auto')
                     : getModifierDisplay(mod)}
                 </button>
               ))}
             </div>
             <p className="mt-1.5 text-[10px] text-muted">
               {draftShortcutModifier === 'auto'
-                ? `Shortcuts: ${getModifierDisplay(getEffectiveModifier('auto'))}+[1-9/N/X/[/]]`
-                : `Shortcuts: ${getModifierDisplay(draftShortcutModifier)}+[1-9/N/X/[/]]`}
+                ? t('settings.shortcuts', { modifier: getModifierDisplay(getEffectiveModifier('auto')) })
+                : t('settings.shortcuts', { modifier: getModifierDisplay(draftShortcutModifier) })}
             </p>
           </div>
         </div>
@@ -1027,10 +1061,10 @@ export default function SettingsModal({
 
         <div className="flex justify-end gap-2 p-6 pt-4 border-t border-border bg-elevated">
           <button type="button" onClick={() => onClose()} className="btn">
-            Cancel
+            {t('settings.cancel')}
           </button>
           <button type="submit" className="btn btn-primary">
-            Save
+            {t('settings.save')}
           </button>
         </div>
       </form>

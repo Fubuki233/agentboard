@@ -9,6 +9,7 @@ import type { AgentSession } from '@shared/types'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import remarkGfm from 'remark-gfm'
 import remarkBreaks from 'remark-breaks'
+import { useAppTranslation } from '../i18n/useAppTranslation'
 
 const PREVIEW_FETCH_TIMEOUT_MS = 10_000
 const PREVIEW_LINE_LIMIT = 200
@@ -415,14 +416,6 @@ function lineMarker(lineNumber: number, timestamp: string | undefined, exactLine
   return exactLineNumber ? `Line ${lineNumber + 1}` : 'Entry'
 }
 
-function entryLabel(entry: ParsedEntry) {
-  if (entry.type === 'user') return 'User'
-  if (entry.type === 'assistant') return 'Assistant'
-  if (entry.type === 'system') return 'System'
-  if (entry.type === 'tool') return 'Tool'
-  return 'Log'
-}
-
 function entryToneClass(entry: ParsedEntry) {
   if (entry.type === 'user') return 'text-blue-400'
   if (entry.type === 'assistant') return 'text-emerald-400'
@@ -431,9 +424,10 @@ function entryToneClass(entry: ParsedEntry) {
 }
 
 function ToolEntry({ entry }: { entry: ParsedEntry }) {
+  const { t } = useAppTranslation()
   const [expanded, setExpanded] = useState(false)
   const marker = lineMarker(entry.lineNumber, entry.timestamp, entry.exactLineNumber)
-  const label = entry.kind === 'tool_call' ? entry.content : 'Result'
+  const label = entry.kind === 'tool_call' ? entry.content : t('preview.result')
 
   return (
     <div className="rounded-md border border-border bg-surface/40">
@@ -452,7 +446,7 @@ function ToolEntry({ entry }: { entry: ParsedEntry }) {
           </span>
           {label}
         </span>
-        <span className="shrink-0 text-[11px]">{expanded ? 'Hide' : 'Show'}</span>
+        <span className="shrink-0 text-[11px]">{expanded ? t('preview.hide') : t('preview.show')}</span>
       </button>
       {expanded && (
         <pre className="max-h-80 overflow-auto border-t border-border px-3 py-2 whitespace-pre-wrap break-words text-xs leading-relaxed text-secondary">
@@ -525,12 +519,22 @@ function MarkdownMessage({ content }: { content: string }) {
 }
 
 function TranscriptEntry({ entry, showRole = true }: { entry: ParsedEntry; showRole?: boolean }) {
+  const { t } = useAppTranslation()
   // tool_result events normalize to empty text and are dropped by parseLogEntry,
   // so only tool_call and result entries reach the collapsible ToolEntry.
   if (isToolEntry(entry)) {
     return <ToolEntry entry={entry} />
   }
   const marker = lineMarker(entry.lineNumber, entry.timestamp, entry.exactLineNumber)
+  const roleLabel = entry.type === 'user'
+    ? t('preview.user')
+    : entry.type === 'assistant'
+      ? t('preview.assistant')
+      : entry.type === 'system'
+        ? t('preview.system')
+        : entry.type === 'tool'
+          ? t('preview.tool')
+          : t('preview.log')
 
   // showRole marks the start of a same-role run: it gets the role label and a
   // top divider; continued entries in the run are flush below with no label, so
@@ -544,7 +548,7 @@ function TranscriptEntry({ entry, showRole = true }: { entry: ParsedEntry; showR
       <div className="select-none pt-0.5 text-right">
         {showRole && (
           <div className={`text-[11px] font-semibold uppercase tracking-wide ${entryToneClass(entry)}`}>
-            {entryLabel(entry)}
+            {roleLabel}
           </div>
         )}
         <div
@@ -560,6 +564,7 @@ function TranscriptEntry({ entry, showRole = true }: { entry: ParsedEntry; showR
 }
 
 function StructuredLogEntry({ entry }: { entry: StructuredLogLine }) {
+  const { t } = useAppTranslation()
   const [bodyExpanded, setBodyExpanded] = useState(false)
   const isLowProminence = entry.prominence === 'system' || entry.prominence === 'plain'
   const collapseBody = entry.prominence === 'tool' && Boolean(entry.body && entry.body.length > 160)
@@ -604,7 +609,7 @@ function StructuredLogEntry({ entry }: { entry: StructuredLogLine }) {
                 aria-expanded={bodyExpanded}
                 onClick={() => setBodyExpanded((value) => !value)}
               >
-                Output
+                {t('preview.output')}
               </button>
               {bodyExpanded && (
                 <pre className="mt-2 max-h-80 overflow-auto whitespace-pre-wrap break-words text-xs leading-relaxed text-secondary">
@@ -616,7 +621,7 @@ function StructuredLogEntry({ entry }: { entry: StructuredLogLine }) {
           {entry.details.length > 0 && (
             <details className="group">
               <summary className="cursor-pointer select-none text-[11px] text-muted hover:text-primary">
-                Details
+                {t('preview.details')}
               </summary>
               <div className="mt-2 space-y-2">
                 {entry.details.map((detail) => (
@@ -638,12 +643,12 @@ function StructuredLogEntry({ entry }: { entry: StructuredLogLine }) {
   )
 }
 
-async function fetchPreviewWindow(url: string, signal: AbortSignal): Promise<PreviewData> {
+async function fetchPreviewWindow(url: string, signal: AbortSignal, fallbackMessage: string): Promise<PreviewData> {
   const response = await fetch(url, { signal })
   if (!response.ok) {
     // Defensive: tolerate non-JSON error bodies (e.g., proxy-injected HTML) so we
     // surface the HTTP status instead of swallowing it in a parse throw.
-    let message = `Failed to load preview (HTTP ${response.status})`
+    let message = `${fallbackMessage} (HTTP ${response.status})`
     try {
       const data = (await response.json()) as { error?: string }
       if (data?.error) message = data.error
@@ -666,6 +671,7 @@ export default function SessionPreviewContent({
   className = '',
   onStateChange,
 }: SessionPreviewContentProps) {
+  const { t } = useAppTranslation()
   const [loading, setLoading] = useState(true)
   const [loadingEarlier, setLoadingEarlier] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -694,7 +700,8 @@ export default function SessionPreviewContent({
       try {
         const data = await fetchPreviewWindow(
           `/api/session-preview/${session.sessionId}?limit=${PREVIEW_LINE_LIMIT}`,
-          controller.signal
+          controller.signal,
+          t('preview.loadFailed')
         )
         if (!cancelled) {
           setPreviewData(data)
@@ -702,9 +709,9 @@ export default function SessionPreviewContent({
       } catch (err) {
         if (cancelled) return
         if (controller.signal.aborted) {
-          setError('Preview timed out')
+          setError(t('preview.timedOut'))
         } else {
-          setError(err instanceof Error ? err.message : 'Failed to load preview')
+          setError(err instanceof Error ? err.message : t('preview.loadFailed'))
         }
       } finally {
         if (!cancelled) {
@@ -719,7 +726,7 @@ export default function SessionPreviewContent({
       clearTimeout(timeoutId)
       controller.abort()
     }
-  }, [session.sessionId])
+  }, [session.sessionId, t])
 
   const loadEarlier = async () => {
     if (!previewData || loadingEarlierRef.current || !previewData.hasMoreBefore) return
@@ -741,7 +748,8 @@ export default function SessionPreviewContent({
       }
       const data = await fetchPreviewWindow(
         `/api/session-preview/${session.sessionId}?${params.toString()}`,
-        controller.signal
+        controller.signal,
+        t('preview.loadFailed')
       )
       setPreviewData((current) => {
         if (!current) return data
@@ -764,9 +772,9 @@ export default function SessionPreviewContent({
     } catch (err) {
       skipScrollResetRef.current = false
       if (controller.signal.aborted) {
-        setError('Preview timed out')
+        setError(t('preview.timedOut'))
       } else {
-        setError(err instanceof Error ? err.message : 'Failed to load preview')
+        setError(err instanceof Error ? err.message : t('preview.loadFailed'))
       }
     } finally {
       clearTimeout(timeoutId)
@@ -829,17 +837,17 @@ export default function SessionPreviewContent({
   const eventEntries = useMemo(() => structuredLines.slice().reverse(), [structuredLines])
   const lineRangeLabel = previewData
     ? previewData.totalLines === 0
-      ? 'No transcript entries'
+      ? t('preview.noEntries')
       : previewData.totalLines === null
-        ? `Showing ${previewData.lines.length} recent log entries`
-        : `Showing ${previewData.lines.length} of ${previewData.totalLines} log entries`
-    : 'Derived from the saved session log.'
+        ? t('preview.recentEntries', { count: previewData.lines.length })
+        : t('preview.entryCount', { shown: previewData.lines.length, total: previewData.totalLines })
+    : t('preview.savedLog')
 
   return (
     <div className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-elevated ${className}`.trim()}>
       <div className="flex flex-col gap-3 border-b border-border px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
         <div>
-          <h3 className="text-sm font-semibold text-primary">Transcript</h3>
+          <h3 className="text-sm font-semibold text-primary">{t('preview.transcript')}</h3>
           <p className="text-xs text-muted">
             {lineRangeLabel}
           </p>
@@ -855,7 +863,7 @@ export default function SessionPreviewContent({
             }`}
             aria-pressed={viewMode === 'messages'}
           >
-            Messages
+            {t('preview.messages')}
           </button>
           <button
             type="button"
@@ -867,7 +875,7 @@ export default function SessionPreviewContent({
             }`}
             aria-pressed={viewMode === 'events'}
           >
-            Events
+            {t('preview.events')}
           </button>
         </div>
       </div>
@@ -878,7 +886,7 @@ export default function SessionPreviewContent({
       >
         {loading && (
           <div className="flex items-center justify-center py-8 text-muted">
-            Loading preview...
+            {t('preview.loading')}
           </div>
         )}
         {error && (
@@ -890,7 +898,7 @@ export default function SessionPreviewContent({
           <div className="mx-auto flex w-full max-w-4xl flex-col">
             {displayEntries.length === 0 ? (
               <div className="py-8 text-center text-muted">
-                No readable messages found. Try Events.
+                {t('preview.noMessages')}
               </div>
             ) : (
               displayEntries.map(({ entry, showRole }) => (
@@ -904,7 +912,7 @@ export default function SessionPreviewContent({
                 onClick={loadEarlier}
                 disabled={loadingEarlier}
               >
-                {loadingEarlier ? 'Loading...' : 'Load earlier'}
+                {loadingEarlier ? t('common.loading') : t('preview.loadEarlier')}
               </button>
             )}
           </div>
@@ -926,7 +934,7 @@ export default function SessionPreviewContent({
                 onClick={loadEarlier}
                 disabled={loadingEarlier}
               >
-                {loadingEarlier ? 'Loading...' : 'Load earlier'}
+                {loadingEarlier ? t('common.loading') : t('preview.loadEarlier')}
               </button>
             )}
           </div>

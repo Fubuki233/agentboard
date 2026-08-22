@@ -28,6 +28,7 @@ import Copy01Icon from '@untitledui-icons/react/line/esm/Copy01Icon'
 import Edit05Icon from '@untitledui-icons/react/line/esm/Edit05Icon'
 import Moon01Icon from '@untitledui-icons/react/line/esm/Moon01Icon'
 import Settings01Icon from '@untitledui-icons/react/line/esm/Settings01Icon'
+import { useAppTranslation } from '../i18n/useAppTranslation'
 
 interface TerminalProps {
   session: Session | null
@@ -56,13 +57,6 @@ interface TerminalProps {
 }
 
 type IOSResumeInputState = 'idle' | 'focused' | 'interrupted' | 'armed'
-
-const statusText: Record<Session['status'], string> = {
-  working: 'Working',
-  waiting: 'Waiting',
-  permission: 'Needs Input',
-  unknown: 'Unknown',
-}
 
 const statusClass: Record<Session['status'], string> = {
   working: 'text-working',
@@ -116,7 +110,20 @@ export default function Terminal({
   loading = false,
   error = null,
 }: TerminalProps) {
+  const { t } = useAppTranslation()
   void _onClose // Keep for interface compatibility
+  const statusText: Record<Session['status'], string> = {
+    working: t('terminal.working'),
+    waiting: t('terminal.waiting'),
+    permission: t('terminal.needsInput'),
+    unknown: t('terminal.unknown'),
+  }
+  const connectionText: Record<ConnectionStatus, string> = {
+    connecting: t('terminal.connecting'),
+    connected: '',
+    reconnecting: t('terminal.reconnecting'),
+    disconnected: t('terminal.disconnected'),
+  }
   const theme = useThemeStore((state) => state.theme)
   const terminalTheme = terminalThemes[theme]
   const useWebGL = useSettingsStore((state) => state.useWebGL)
@@ -1233,7 +1240,7 @@ export default function Terminal({
           <button
             onClick={() => setIsDrawerOpen(true)}
             className="flex size-[44px] shrink-0 items-center justify-center rounded border border-border bg-surface text-secondary transition-all hover:bg-hover hover:text-primary active:scale-95 md:hidden"
-            aria-label="Open session menu"
+            aria-label={t('terminal.openMenu')}
           >
             <Menu01Icon width={16} height={16} />
           </button>
@@ -1243,8 +1250,8 @@ export default function Terminal({
               disabled={isSwitching}
               onClick={() => setShowEndConfirm(true)}
               className="hidden md:flex h-7 w-7 items-center justify-center rounded bg-danger/10 border border-danger/30 text-danger hover:bg-danger/20 active:scale-95 transition-all shrink-0 disabled:cursor-not-allowed disabled:opacity-40"
-              title={`Kill session (${modDisplay}X)`}
-              aria-label="Kill session"
+              title={`${t('terminal.kill')} (${modDisplay}X)`}
+              aria-label={t('terminal.kill')}
             >
               <XCloseIcon width={16} height={16} />
             </button>
@@ -1253,8 +1260,8 @@ export default function Terminal({
             <button
               onClick={handleHibernateSession}
               className="hidden md:flex h-7 w-7 items-center justify-center rounded border border-border text-secondary hover:bg-hover hover:text-primary active:scale-95 transition-all shrink-0"
-              title="Hibernate session"
-              aria-label="Hibernate session"
+              title={t('terminal.hibernate')}
+              aria-label={t('terminal.hibernate')}
             >
               <Moon01Icon width={16} height={16} />
             </button>
@@ -1277,7 +1284,7 @@ export default function Terminal({
                 </span>
               )}
               <span className={`shrink-0 text-[10px] md:hidden ${connectionStatus !== 'connected' ? 'text-approval' : statusClass[session.status]}`}>
-                {connectionStatus !== 'connected' ? connectionStatus : statusText[session.status]}
+                {connectionStatus !== 'connected' ? connectionText[connectionStatus] : statusText[session.status]}
               </span>
               <span className={`hidden shrink-0 text-xs md:inline ${statusClass[session.status]}`}>
                 {statusText[session.status]}
@@ -1289,12 +1296,12 @@ export default function Terminal({
                 {hibernatingDisplayName}
               </span>
               <span className="text-[10px] font-medium text-blue-400 md:rounded-full md:bg-blue-500/15 md:px-1.5 md:py-0.5 md:uppercase md:tracking-wide">
-                Hibernating
+                {t('session.hibernating')}
               </span>
             </div>
           ) : (
             <span className="text-sm font-medium text-primary md:hidden">
-              Sessions
+              {t('terminal.sessions')}
             </span>
           )}
         </div>
@@ -1302,7 +1309,7 @@ export default function Terminal({
         <div className="flex shrink-0 items-center gap-[4px] md:gap-1.5">
           {connectionStatus !== 'connected' && (
             <span className="hidden text-xs text-approval md:inline">
-              {connectionStatus}
+              {connectionText[connectionStatus]}
             </span>
           )}
 
@@ -1310,8 +1317,8 @@ export default function Terminal({
           <button
             onClick={onNewSession}
             className="flex size-[44px] items-center justify-center rounded bg-accent text-white transition-all hover:bg-accent/90 active:scale-95 md:hidden"
-            title={`New session (${modDisplay}N)`}
-            aria-label="New session"
+            title={`${t('terminal.newSession')} (${modDisplay}N)`}
+            aria-label={t('terminal.newSession')}
           >
             <PlusIcon width={16} height={16} />
           </button>
@@ -1322,8 +1329,8 @@ export default function Terminal({
               disabled={isSwitching}
               onClick={() => setShowEndConfirm(true)}
               className="flex size-[44px] items-center justify-center rounded border border-danger/30 bg-danger/10 text-danger transition-all hover:bg-danger/20 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 md:hidden"
-              title={`Kill session (${modDisplay}X)`}
-              aria-label="Kill session"
+              title={`${t('terminal.kill')} (${modDisplay}X)`}
+              aria-label={t('terminal.kill')}
             >
               <XCloseIcon width={16} height={16} />
             </button>
@@ -1332,8 +1339,8 @@ export default function Terminal({
             <button
               onClick={handleHibernateSession}
               className="hidden size-[44px] items-center justify-center rounded border border-border text-secondary transition-all hover:bg-hover hover:text-primary active:scale-95 min-[360px]:flex md:hidden"
-              title="Hibernate session"
-              aria-label="Hibernate session"
+              title={t('terminal.hibernate')}
+              aria-label={t('terminal.hibernate')}
             >
               <Moon01Icon width={16} height={16} />
             </button>
@@ -1343,7 +1350,7 @@ export default function Terminal({
               onClick={() => onResumeSession(hibernatingSession.sessionId)}
               className="btn btn-primary h-[44px] px-3 text-xs md:hidden"
             >
-              Wake
+              {t('common.wake')}
             </button>
           )}
 
@@ -1353,8 +1360,8 @@ export default function Terminal({
               <button
                 onClick={() => setShowMoreMenu(!showMoreMenu)}
                 className="flex size-[44px] items-center justify-center rounded border border-border bg-surface text-secondary transition-all hover:bg-hover hover:text-primary active:scale-95"
-                title="More options"
-                aria-label="More options"
+                title={t('terminal.more')}
+                aria-label={t('terminal.more')}
               >
                 <DotsVerticalIcon width={16} height={16} />
               </button>
@@ -1367,7 +1374,7 @@ export default function Terminal({
                       className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary"
                     >
                       <Edit05Icon width={14} height={14} />
-                      Rename
+                      {t('session.rename')}
                     </button>
                   )}
                   {canHibernate && (
@@ -1376,7 +1383,7 @@ export default function Terminal({
                       className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary"
                     >
                       <Moon01Icon width={14} height={14} />
-                      Hibernate
+                      {t('session.hibernate')}
                     </button>
                   )}
                   <button
@@ -1387,7 +1394,7 @@ export default function Terminal({
                     className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary"
                   >
                     <Settings01Icon width={14} height={14} />
-                    Settings
+                    {t('terminal.settings')}
                   </button>
                   {onSignOut && (
                     <button
@@ -1396,9 +1403,9 @@ export default function Terminal({
                         onSignOut()
                       }}
                       className="flex min-h-[44px] w-full items-center justify-between gap-2 border-t border-border px-3 py-2 text-left text-sm text-danger hover:bg-danger/10"
-                      title={authUsername ? `Signed in as ${authUsername}` : 'Sign out'}
+                      title={authUsername ? t('terminal.signedInAs', { username: authUsername }) : t('terminal.signOut')}
                     >
-                      <span>Sign out</span>
+                      <span>{t('terminal.signOut')}</span>
                       {authUsername && <span className="max-w-[80px] truncate text-[10px] text-muted">{authUsername}</span>}
                     </button>
                   )}
@@ -1472,30 +1479,30 @@ export default function Terminal({
               <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
               <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4z" />
             </svg>
-            Loading
+            {t('common.loading')}
           </div>
         )}
         {pendingClipboardOffer && session && (
           <div className={`absolute ${showScrollButton && !isSelectingText ? 'bottom-20' : 'bottom-8'} left-1/2 z-30 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-lg border border-border bg-elevated/95 px-2 py-2 shadow-lg backdrop-blur-sm md:left-auto md:right-4 md:translate-x-0`}>
             <span className="max-w-[12rem] truncate text-xs text-secondary md:max-w-[18rem]">
-              Selection ready
+              {t('terminal.selectionReady')}
             </span>
             <button
               type="button"
               onClick={copyPendingClipboardOffer}
               className="flex h-8 shrink-0 items-center justify-center gap-1.5 rounded bg-accent px-2.5 text-xs font-medium text-white hover:bg-accent/90 active:scale-95 transition-all"
-              title="Copy selection"
-              aria-label="Copy selection"
+              title={t('terminal.copySelection')}
+              aria-label={t('terminal.copySelection')}
             >
               <Copy01Icon width={14} height={14} />
-              Copy
+              {t('terminal.copy')}
             </button>
             <button
               type="button"
               onClick={dismissPendingClipboardOffer}
               className="flex h-8 w-8 shrink-0 items-center justify-center rounded border border-border text-secondary hover:bg-hover hover:text-primary active:scale-95 transition-all"
-              title="Dismiss"
-              aria-label="Dismiss"
+              title={t('terminal.dismiss')}
+              aria-label={t('terminal.dismiss')}
             >
               <XCloseIcon width={14} height={14} />
             </button>
@@ -1503,12 +1510,12 @@ export default function Terminal({
         )}
         {!session && (
           <div className="absolute inset-0 flex items-center justify-center text-sm text-muted">
-            {hibernatingSession ? null : 'Select a session to view terminal'}
+            {hibernatingSession ? null : t('terminal.selectSession')}
           </div>
         )}
         {session && isReadOnly && (
           <div className="absolute inset-0 flex items-center justify-center text-center text-sm text-muted">
-            Remote session (read-only). Use SSH to attach on the host.
+            {t('terminal.remoteReadOnly')}
           </div>
         )}
         {hibernatingSession && (
@@ -1522,7 +1529,7 @@ export default function Terminal({
                         {hibernatingDisplayName}
                       </h2>
                       <span className="rounded-full bg-blue-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-blue-400">
-                        Hibernating
+                        {t('session.hibernating')}
                       </span>
                       {hibernatingProjectName && (
                         <span className="text-muted">
@@ -1530,16 +1537,16 @@ export default function Terminal({
                         </span>
                       )}
                       <span className="text-muted">
-                        Last active {hibernatingLastActivity}
+                        {t('terminal.lastActive', { time: hibernatingLastActivity })}
                       </span>
                     </div>
                     {hibernatingSession.lastResumeError && (
                       <div
                         className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-2 py-1 text-xs text-amber-400"
-                        title={`Last wake failed: ${hibernatingSession.lastResumeError}`}
+                        title={t('preview.lastWakeFailed', { error: hibernatingSession.lastResumeError })}
                       >
                         <AlertTriangleIcon width={12} height={12} />
-                        Last wake failed
+                        {t('terminal.lastWakeFailed')}
                       </div>
                     )}
                     {hibernatingSession.lastUserMessage && (
@@ -1554,7 +1561,7 @@ export default function Terminal({
                       onClick={() => onResumeSession(hibernatingSession.sessionId)}
                       className="btn btn-primary hidden md:inline-flex"
                     >
-                      Wake
+                      {t('common.wake')}
                     </button>
                     {onMoveToHistory && (
                       <button
@@ -1562,7 +1569,7 @@ export default function Terminal({
                         onClick={() => onMoveToHistory(hibernatingSession.sessionId)}
                         className="btn btn-secondary"
                       >
-                        Move to History
+                        {t('session.moveHistory')}
                       </button>
                     )}
                   </div>
@@ -1581,14 +1588,14 @@ export default function Terminal({
             onClick={scrollToBottom}
             className="absolute bottom-14 left-1/2 z-20 flex h-10 items-center justify-center overflow-hidden rounded-full border border-amber-400/35 bg-amber-500/20 text-amber-100 shadow-lg backdrop-blur-sm transition-all hover:bg-amber-500/30 active:scale-95 md:bottom-8"
             style={{ transform: 'translateX(-50%)' }}
-            title="Exit tmux copy mode and return to live output"
-            aria-label="Exit copy mode"
+            title={t('terminal.exitCopyModeHelp')}
+            aria-label={t('terminal.exitCopyMode')}
           >
             <span className="px-3 text-[11px] font-semibold uppercase tracking-wide">
-              Copy mode
+              {t('terminal.copyMode')}
             </span>
             <span className="self-stretch border-l border-amber-400/25" aria-hidden="true" />
-            <span className="px-3 text-sm font-medium">Exit</span>
+            <span className="px-3 text-sm font-medium">{t('terminal.exit')}</span>
           </button>
         ) : showScrollButton && session && !isSelectingText ? (
           <button
@@ -1596,8 +1603,8 @@ export default function Terminal({
             onClick={scrollToBottom}
             className="absolute bottom-8 left-1/2 z-20 flex h-10 px-4 items-center justify-center gap-1.5 rounded-full bg-blue-600/90 text-white shadow-lg hover:bg-blue-600 active:scale-95 transition-all"
             style={{ transform: 'translateX(-50%)' }}
-            title="Scroll to bottom"
-            aria-label="Scroll to bottom"
+            title={t('terminal.scrollBottom')}
+            aria-label={t('terminal.scrollBottom')}
           >
             <svg
               xmlns="http://www.w3.org/2000/svg"
@@ -1612,7 +1619,7 @@ export default function Terminal({
             >
               <path d="M12 5v14M5 12l7 7 7-7" />
             </svg>
-            <span className="text-sm font-medium">Jump to bottom</span>
+            <span className="text-sm font-medium">{t('terminal.jumpBottom')}</span>
           </button>
         ) : null}
 
@@ -1662,24 +1669,24 @@ export default function Terminal({
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
           <div className="mx-4 w-full max-w-sm rounded-lg border border-border bg-elevated p-4 shadow-xl">
             <h3 className="text-base font-medium text-primary mb-2 text-balance">
-              Kill Session
+              {t('terminal.killConfirmTitle')}
             </h3>
             <p className="text-sm text-secondary mb-4 text-pretty">
-              Kill "{session.agentSessionName || session.name}"? The process will be terminated. Conversation history is preserved in logs.
+              {t('terminal.killConfirmBody', { name: session.agentSessionName || session.name })}
             </p>
             <div className="flex justify-end gap-2">
               <button
                 onClick={() => setShowEndConfirm(false)}
                 className="btn py-1.5 px-3 text-sm"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
               <button
                 ref={endSessionButtonRef}
                 onClick={handleEndSession}
                 className="btn btn-danger py-1.5 px-3 text-sm"
               >
-                Kill Session
+                {t('terminal.killConfirmTitle')}
               </button>
             </div>
           </div>

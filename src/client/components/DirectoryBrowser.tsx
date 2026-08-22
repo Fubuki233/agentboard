@@ -5,6 +5,7 @@ import {
   resolveSystemUserPathPreferences,
   useSettingsStore,
 } from '../stores/settingsStore'
+import { useAppTranslation } from '../i18n/useAppTranslation'
 
 interface DirectoryBrowserProps {
   onSelect: (path: string) => void
@@ -17,6 +18,7 @@ export function DirectoryBrowser({
   onCancel,
   initialPath,
 }: DirectoryBrowserProps) {
+  const { t } = useAppTranslation()
   const [currentPath, setCurrentPath] = useState(initialPath || '~')
   const [listing, setListing] = useState<DirectoryListing | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -58,7 +60,7 @@ export function DirectoryBrowser({
       )
       if (!response.ok) {
         const payload = (await response.json()) as { message?: string }
-        throw new Error(payload.message || 'Failed to load directory')
+        throw new Error(payload.message || t('directory.loadFailed'))
       }
       const data = (await response.json()) as DirectoryListing
       if (abortRef.current !== controller) {
@@ -72,14 +74,14 @@ export function DirectoryBrowser({
       }
       const errorObj = fetchError as { name?: string; message?: string }
       if (errorObj?.name !== 'AbortError') {
-        setError(errorObj?.message || 'Failed to load directory')
+        setError(errorObj?.message || t('directory.loadFailed'))
       }
     } finally {
       if (abortRef.current === controller) {
         setLoading(false)
       }
     }
-  }, [selectedSystemUser])
+  }, [selectedSystemUser, t])
 
   useEffect(() => {
     fetchListing(initialPath || '~')
@@ -158,7 +160,7 @@ export function DirectoryBrowser({
     <div
       role="dialog"
       aria-modal="true"
-      aria-label="Directory browser"
+      aria-label={t('directory.title')}
       className="fixed inset-0 z-[60] flex items-center justify-center bg-black/60 p-4"
       onClick={(event) => {
         if (event.target === event.currentTarget) onCancel()
@@ -177,7 +179,7 @@ export function DirectoryBrowser({
             }}
             disabled={!parentPath || loading}
           >
-            Up
+            {t('directory.up')}
           </button>
           <div
             className="min-w-0 flex-1 truncate text-xs font-mono text-secondary"
@@ -194,7 +196,7 @@ export function DirectoryBrowser({
               className="px-3 py-4 text-xs text-muted"
               data-testid="directory-loading"
             >
-              Loading directories...
+              {t('directory.loading')}
             </div>
           ) : error ? (
             <div className="px-3 py-4 text-xs" data-testid="directory-error">
@@ -204,7 +206,7 @@ export function DirectoryBrowser({
                 className="btn mt-3"
                 onClick={() => fetchListing(currentPath)}
               >
-                Retry
+                {t('common.retry')}
               </button>
             </div>
           ) : directories.length === 0 ? (
@@ -212,7 +214,7 @@ export function DirectoryBrowser({
               className="px-3 py-4 text-xs text-muted"
               data-testid="directory-empty"
             >
-              No subdirectories
+              {t('directory.empty')}
             </div>
           ) : (
             <div className="py-1">
@@ -244,16 +246,16 @@ export function DirectoryBrowser({
 
         {listing?.truncated ? (
           <p className="mt-2 text-[10px] text-muted">
-            Showing first 200 directories.
+            {t('directory.truncated')}
           </p>
         ) : null}
 
         <div className="mt-4 border-t border-border pt-3">
           <div className="text-[10px] uppercase tracking-wider text-secondary">
-            Recent
+            {t('directory.recent')}
           </div>
           {recentPaths.length === 0 ? (
-            <p className="mt-2 text-xs text-muted">No recent paths yet.</p>
+            <p className="mt-2 text-xs text-muted">{t('directory.noRecent')}</p>
           ) : (
             <div className="mt-2 space-y-1">
               {recentPaths.map((pathEntry) => (
@@ -275,7 +277,7 @@ export function DirectoryBrowser({
 
         <div className="mt-4 flex justify-end gap-2">
           <button type="button" onClick={onCancel} className="btn">
-            Cancel
+            {t('common.cancel')}
           </button>
           <button
             type="button"
@@ -287,7 +289,7 @@ export function DirectoryBrowser({
             className="btn btn-primary"
             disabled={loading || !displayPath}
           >
-            Select
+            {t('common.select')}
           </button>
         </div>
       </div>

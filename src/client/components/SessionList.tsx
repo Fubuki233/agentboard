@@ -49,6 +49,7 @@ import HostFilterDropdown from './HostFilterDropdown'
 import ProjectFilterDropdown from './ProjectFilterDropdown'
 import SessionPreviewModal from './SessionPreviewModal'
 import HibernatingSessionItem from './HibernatingSessionItem'
+import { useAppTranslation } from '../i18n/useAppTranslation'
 
 interface SessionListProps {
   sessions: Session[]
@@ -103,6 +104,7 @@ export default function SessionList({
   onMoveToHistory,
   onNewSession,
 }: SessionListProps) {
+  const { t } = useAppTranslation()
   useTimestampRefresh()
   const isSafari = useMemo(() => {
     if (typeof navigator === 'undefined') return false
@@ -555,17 +557,17 @@ export default function SessionList({
         ) : (
           <>
             <div className="flex items-center justify-between px-3 py-2 text-xs font-medium uppercase tracking-wider text-muted">
-              <span>Active</span>
+              <span>{t('session.active')}</span>
               <div className="flex items-center gap-2">
                 {filteredSessions.length === 0 && onNewSession && (
                   <button
                     type="button"
                     onClick={onNewSession}
                     className="flex items-center gap-1 rounded px-1.5 py-0.5 text-[11px] font-medium normal-case tracking-normal text-accent hover:bg-hover"
-                    title="Start a new session"
+                    title={t('session.startNew')}
                   >
                     <PlusIcon className="h-3.5 w-3.5" />
-                    New session
+                    {t('header.newSession')}
                   </button>
                 )}
                 <motion.span
@@ -676,7 +678,7 @@ export default function SessionList({
                     ) : (
                       <ChevronRightIcon className="h-4 w-4" />
                     )}
-                    Hidden
+                    {t('session.hidden')}
                   </span>
                   <span className="w-8 text-right text-xs text-muted">
                     {filteredHiddenSessions.length}
@@ -745,7 +747,7 @@ export default function SessionList({
                     ) : (
                       <ChevronRightIcon className="h-4 w-4" />
                     )}
-                    Hibernating
+                    {t('session.hibernating')}
                   </span>
                   <span className="w-8 text-right text-xs text-muted">
                     {filteredHibernatingSessions.length}
@@ -787,7 +789,7 @@ export default function SessionList({
                 ) : (
                   <ChevronRightIcon className="h-4 w-4" />
                 )}
-                History
+                {t('session.history')}
               </span>
               <motion.span
                 className="w-8 text-right text-xs"
@@ -817,7 +819,9 @@ export default function SessionList({
                     onClick={() => setHistoryLimit((prev) => prev + 20)}
                     className="w-full px-3 py-2 text-center text-xs text-muted hover:text-primary hover:bg-hover"
                   >
-                    Show more ({filteredHistorySessions.length - historyLimit} remaining)
+                    {t('session.showMore', {
+                      count: filteredHistorySessions.length - historyLimit,
+                    })}
                   </button>
                 )}
               </div>
@@ -1067,6 +1071,7 @@ function SessionRow({
   onKill,
   onDuplicate,
 }: SessionRowProps) {
+  const { t } = useAppTranslation()
   const lastActivity = formatRelativeTime(session.lastActivity)
   const inputRef = useRef<HTMLInputElement>(null)
   const contextMenuRef = useRef<HTMLDivElement>(null)
@@ -1239,10 +1244,10 @@ function SessionRow({
           {isPinned && (
             <span
               className="shrink-0 rounded border border-accent/30 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-accent"
-              aria-label="Pinned"
-              title="Pinned to the top of Active sessions"
+              aria-label={t('session.pinned')}
+              title={t('session.pinnedHelp')}
             >
-              Top
+              {t('session.top')}
             </span>
           )}
           {sessionIdPrefix && (
@@ -1258,7 +1263,7 @@ function SessionRow({
               className={`ml-1 flex shrink-0 items-center justify-center rounded-full px-1.5 py-0.5 ${statusPillClass[session.status]} pulse-approval`}
               onAnimationEnd={handlePulseAnimationEnd}
             >
-              <HandIcon className="h-3 w-3" aria-label="Needs input" />
+              <HandIcon className="h-3 w-3" aria-label={t('session.needsInput')} />
             </span>
           ) : (
             <span
@@ -1307,7 +1312,7 @@ function SessionRow({
               role="menuitem"
             >
               <Edit05Icon width={14} height={14} />
-              Rename
+              {t('session.rename')}
             </button>
           )}
           {onDuplicate && (
@@ -1319,10 +1324,10 @@ function SessionRow({
               }}
               className="w-full px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary flex items-center gap-2"
               role="menuitem"
-              title="Create a copy in a new tmux window"
+              title={t('session.duplicateHelp')}
             >
               <Copy01Icon width={14} height={14} />
-              Duplicate
+              {t('session.duplicate')}
             </button>
           )}
           <button
@@ -1334,7 +1339,7 @@ function SessionRow({
             className="w-full px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary"
             role="menuitem"
           >
-            {isPinned ? 'Unpin' : 'Pin to top'}
+            {isPinned ? t('session.unpin') : t('session.pin')}
           </button>
           <button
             onClick={(e) => {
@@ -1344,9 +1349,9 @@ function SessionRow({
             }}
             className="w-full px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary"
             role="menuitem"
-            title={isHidden ? 'Return this running session to Active' : 'Keep this session running in the Hidden section'}
+            title={isHidden ? t('session.showActiveHelp') : t('session.hideHelp')}
           >
-            {isHidden ? 'Show in Active' : 'Hide'}
+            {isHidden ? t('session.showActive') : t('session.hide')}
           </button>
           {onHibernate && (
             <button
@@ -1357,10 +1362,10 @@ function SessionRow({
               }}
               className="w-full px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary flex items-center gap-2"
               role="menuitem"
-              title="Close the live window and keep this session ready to wake"
+              title={t('session.hibernateHelp')}
             >
               <Moon01Icon width={14} height={14} />
-              Hibernate
+              {t('session.hibernate')}
             </button>
           )}
           {session.logFilePath && (
@@ -1377,7 +1382,7 @@ function SessionRow({
               title={session.logFilePath}
             >
               <File06Icon width={14} height={14} />
-              Copy Log Path
+              {t('session.copyLogPath')}
             </button>
           )}
           {onKill && (

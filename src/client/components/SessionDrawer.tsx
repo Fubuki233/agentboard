@@ -8,6 +8,7 @@ import { useEffect, useRef } from 'react'
 import { useReducedMotion } from 'motion/react'
 import type { AgentSession, Session } from '@shared/types'
 import SessionList from './SessionList'
+import { useAppTranslation } from '../i18n/useAppTranslation'
 
 interface SessionDrawerProps {
   isOpen: boolean
@@ -46,6 +47,7 @@ export default function SessionDrawer({
   loading,
   error,
 }: SessionDrawerProps) {
+  const { t } = useAppTranslation()
   const prefersReducedMotion = useReducedMotion()
   const drawerRef = useRef<HTMLDivElement>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
@@ -152,7 +154,7 @@ export default function SessionDrawer({
         style={transitionStyle}
         role="dialog"
         aria-modal="true"
-        aria-label="Session list"
+        aria-label={t('accessibility.sessionList')}
         tabIndex={-1}
       >
         <SessionList

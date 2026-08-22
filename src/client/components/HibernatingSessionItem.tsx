@@ -12,6 +12,7 @@ import { getSessionIdShort } from '../utils/sessionId'
 import { formatRelativeTime } from '../utils/time'
 import AgentIcon from './AgentIcon'
 import ProjectBadge from './ProjectBadge'
+import { useAppTranslation } from '../i18n/useAppTranslation'
 
 interface HibernatingSessionItemProps {
   session: AgentSession
@@ -36,6 +37,7 @@ export default function HibernatingSessionItem({
   onRename,
   onMoveToHistory,
 }: HibernatingSessionItemProps) {
+  const { t } = useAppTranslation()
   const lastActivity = formatRelativeTime(session.lastActivityAt)
   const directoryLeaf = getPathLeaf(session.projectPath)
   const displayName =
@@ -151,14 +153,14 @@ export default function HibernatingSessionItem({
           )}
           <Moon01Icon
             className="h-3 w-3 shrink-0 text-muted"
-            aria-label="Hibernating"
-            title="Hibernating"
+            aria-label={t('session.hibernating')}
+            title={t('session.hibernating')}
           />
           {session.lastResumeError && (
             <AlertTriangleIcon
               className="h-3 w-3 shrink-0 text-amber-500"
-              aria-label="Wake failed"
-              title={`Last wake failed: ${session.lastResumeError}`}
+              aria-label={t('preview.wakeFailed')}
+              title={t('preview.lastWakeFailed', { error: session.lastResumeError })}
             />
           )}
           {sessionIdPrefix && (
@@ -206,7 +208,7 @@ export default function HibernatingSessionItem({
               role="menuitem"
             >
               <PlayIcon width={14} height={14} />
-              Wake
+              {t('common.wake')}
             </button>
           )}
           {onRename && (
@@ -220,7 +222,7 @@ export default function HibernatingSessionItem({
               role="menuitem"
             >
               <Edit05Icon width={14} height={14} />
-              Rename
+              {t('session.rename')}
             </button>
           )}
           {session.logFilePath && (
@@ -235,7 +237,7 @@ export default function HibernatingSessionItem({
               title={session.logFilePath}
             >
               <File06Icon width={14} height={14} />
-              Copy Log Path
+              {t('session.copyLogPath')}
             </button>
           )}
           {onMoveToHistory && (
@@ -251,7 +253,7 @@ export default function HibernatingSessionItem({
                 role="menuitem"
               >
                 <XCloseIcon width={14} height={14} />
-                Move to History
+                {t('session.moveHistory')}
               </button>
             </>
           )}

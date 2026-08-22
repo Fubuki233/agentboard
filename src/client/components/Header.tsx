@@ -5,6 +5,7 @@ import { PlusIcon } from '@untitledui-icons/react/line'
 import Copy01Icon from '@untitledui-icons/react/line/esm/Copy01Icon'
 import Settings02Icon from '@untitledui-icons/react/line/esm/Settings02Icon'
 import { getEffectiveModifier, getModifierDisplay } from '../utils/device'
+import { useAppTranslation } from '../i18n/useAppTranslation'
 
 interface HeaderProps {
   connectionStatus: ConnectionStatus
@@ -32,6 +33,7 @@ export default function Header({
   systemUser,
   onSignOut,
 }: HeaderProps) {
+  const { t } = useAppTranslation()
   const [copied, setCopied] = useState(false)
   const shortcutModifier = useSettingsStore((state) => state.shortcutModifier)
   const modDisplay = getModifierDisplay(getEffectiveModifier(shortcutModifier))
@@ -53,7 +55,7 @@ export default function Header({
         <div className="flex items-center gap-1.5 text-xs text-muted">
           <span className={`h-2 w-2 rounded-full ${statusDot[connectionStatus]}`} />
           {systemUser && (
-            <span className="font-mono text-[10px] text-secondary" title="Server user">
+            <span className="font-mono text-[10px] text-secondary" title={t('header.serverUser')}>
               {systemUser}
             </span>
           )}
@@ -61,9 +63,9 @@ export default function Header({
             <button
               onClick={handleCopyTailscaleUrl}
               className="ml-3 inline-flex items-center gap-1 text-muted/70 hover:text-muted transition-colors cursor-pointer"
-              title="Tailscale IP - click to copy remote access URL"
+              title={t('header.tailscaleCopy')}
             >
-              <span className="leading-none translate-y-[1px]">{copied ? 'Copied!' : tailscaleIp}</span>
+              <span className="leading-none translate-y-[1px]">{copied ? t('header.copied') : tailscaleIp}</span>
               {!copied && <Copy01Icon width={12} height={12} className="shrink-0" />}
             </button>
           )}
@@ -75,24 +77,24 @@ export default function Header({
           <button
             onClick={onSignOut}
             className="mr-0.5 h-7 rounded border border-border px-2 text-[10px] uppercase tracking-wider text-muted transition-colors hover:bg-hover hover:text-primary"
-            title={authUsername ? `Signed in as ${authUsername}` : 'Sign out'}
+            title={authUsername ? t('header.signedInAs', { username: authUsername }) : t('header.signOut')}
           >
-            Sign out
+            {t('header.signOut')}
           </button>
         )}
         <button
           onClick={onNewSession}
           className="flex h-7 w-7 items-center justify-center rounded bg-accent text-white hover:bg-accent/90 active:scale-95 transition-all"
-          title={`New session (${modDisplay}N)`}
-          aria-label="New session"
+          title={t('header.newSessionShortcut', { shortcut: `${modDisplay}N` })}
+          aria-label={t('header.newSession')}
         >
           <PlusIcon width={16} height={16} />
         </button>
         <button
           onClick={onOpenSettings}
           className="flex h-7 w-7 items-center justify-center rounded border border-border text-secondary hover:bg-hover hover:text-primary active:scale-95 transition-all"
-          title="Settings"
-          aria-label="Settings"
+          title={t('header.settings')}
+          aria-label={t('header.settings')}
         >
           <Settings02Icon width={14} height={14} />
         </button>

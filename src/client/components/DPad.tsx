@@ -6,6 +6,7 @@
 
 import { useState, useRef, useCallback, useEffect, type TouchEvent } from 'react'
 import { MoveIcon } from '@untitledui-icons/react/line'
+import { useAppTranslation } from '../i18n/useAppTranslation'
 
 interface DPadProps {
   onSendKey: (key: string) => void
@@ -71,6 +72,7 @@ export default function DPad({
   onRefocus,
   isKeyboardVisible,
 }: DPadProps) {
+  const { t } = useAppTranslation()
   const [isOpen, setIsOpen] = useState(false)
   const [activeDirection, setActiveDirection] = useState<Direction>(null)
   const [joystickCenter, setJoystickCenter] = useState({ x: 0, y: 0 })
@@ -252,7 +254,7 @@ export default function DPad({
       {/* Trigger button */}
       <button
         type="button"
-        aria-label="Arrow keys"
+        aria-label={t('terminal.arrowKeys')}
         className={`
           terminal-key
           flex items-center justify-center

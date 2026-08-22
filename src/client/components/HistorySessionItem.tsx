@@ -8,6 +8,7 @@ import { getSessionIdShort } from '../utils/sessionId'
 import { formatRelativeTime } from '../utils/time'
 import AgentIcon from './AgentIcon'
 import ProjectBadge from './ProjectBadge'
+import { useAppTranslation } from '../i18n/useAppTranslation'
 
 interface HistorySessionItemProps {
   session: AgentSession
@@ -26,6 +27,7 @@ export default memo(function HistorySessionItem({
   onResume,
   onPreview,
 }: HistorySessionItemProps) {
+  const { t } = useAppTranslation()
   const lastActivity = formatRelativeTime(session.lastActivityAt)
   const directoryLeaf = getPathLeaf(session.projectPath)
   const displayName =
@@ -76,7 +78,7 @@ export default memo(function HistorySessionItem({
       className="group relative cursor-pointer px-3 py-2 hover:bg-hover"
       role="button"
       tabIndex={0}
-      title="Click to preview"
+      title={t('preview.clickToPreview')}
       onClick={() => onPreview(session)}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') {
@@ -90,7 +92,7 @@ export default memo(function HistorySessionItem({
       <button
         type="button"
         className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted opacity-0 hover:text-primary group-hover:opacity-100"
-        title="Wake directly"
+        title={t('preview.wakeDirectly')}
         onClick={(e) => {
           e.stopPropagation()
           onResume(session.sessionId)
@@ -112,8 +114,8 @@ export default memo(function HistorySessionItem({
           {session.lastResumeError && (
             <AlertTriangleIcon
               className="h-3 w-3 shrink-0 text-amber-500"
-              aria-label="Wake failed"
-              title={`Last wake failed: ${session.lastResumeError}`}
+              aria-label={t('preview.wakeFailed')}
+              title={t('preview.lastWakeFailed', { error: session.lastResumeError })}
             />
           )}
           {sessionIdPrefix && (
@@ -167,7 +169,7 @@ export default memo(function HistorySessionItem({
               title={session.logFilePath}
             >
               <File06Icon width={14} height={14} />
-              Copy Log Path
+              {t('session.copyLogPath')}
             </button>
           )}
         </div>

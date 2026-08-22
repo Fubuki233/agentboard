@@ -40,6 +40,8 @@ export interface Session {
   agentSessionName?: string
   logFilePath?: string
   lastUserMessage?: string
+  /** Sanitized tail of the latest pane output, used for completion notifications. */
+  activitySummary?: string
   isPinned?: boolean
 }
 

@@ -1619,4 +1619,45 @@ describe('App', () => {
     expect(sessions[0]?.id).toBe('session-2')
     expect(sessions[0]?.status).toBe('permission')
   })
+
+  test('sends a completion notification with the session title and output summary', () => {
+    const nativeMessages: string[] = []
+    ;(globalAny.window as Window & { ReactNativeWebView?: { postMessage: (message: string) => void } }).ReactNativeWebView = {
+      postMessage: (message) => nativeMessages.push(message),
+    }
+    useSettingsStore.setState({ notifyOnCompletion: true })
+    useSessionStore.setState({
+      sessions: [baseSession],
+      selectedSessionId: baseSession.id,
+      hasLoaded: true,
+    })
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    act(() => {
+      renderer = TestRenderer.create(<App />)
+    })
+    activeRenderer = renderer
+
+    act(() => {
+      subscribeListener?.({
+        type: 'session-update',
+        session: {
+          ...baseSession,
+          status: 'waiting',
+          agentSessionName: 'Localized mobile notifications',
+          activitySummary: 'Added language selection and Android APK packaging.',
+        },
+      })
+    })
+
+    expect(nativeMessages).toHaveLength(1)
+    expect(JSON.parse(nativeMessages[0])).toEqual({
+      type: 'agentboard:completion',
+      payload: {
+        sessionId: baseSession.id,
+        title: 'Localized mobile notifications',
+        body: 'Added language selection and Android APK packaging.',
+      },
+    })
+  })
 })

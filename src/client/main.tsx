@@ -5,6 +5,7 @@ import './styles/index.css'
 import '@xterm/xterm/css/xterm.css'
 import { isIOSDevice, isIOSPWA } from './utils/device'
 import { registerSW } from 'virtual:pwa-register'
+import './i18n'
 
 // Add class for iOS safe area handling
 if (isIOSDevice()) {

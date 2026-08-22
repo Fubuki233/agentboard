@@ -23,6 +23,7 @@ import {
   inferSessionStatus,
   type PaneCacheState,
 } from './statusInference'
+import { summarizeCompletionOutput } from '../shared/completionSummary'
 import type { Session, SessionStatus } from '../shared/types'
 
 interface WindowInfo {
@@ -734,7 +735,7 @@ export class SessionManager {
         const creationTimestamp = window.creation
           ? window.creation * 1000
           : this.now()
-        const { status, lastChanged } = inferStatus(
+        const { status, lastChanged, activitySummary } = inferStatus(
           tmuxWindow,
           this.capturePaneContent,
           this.now
@@ -756,6 +757,7 @@ export class SessionManager {
           agentType: inferAgentType(window.command),
           source,
           command: window.command || undefined,
+          activitySummary,
         }
       })
   }
@@ -1056,6 +1058,7 @@ function isTmuxFormatError(error: unknown): boolean {
 interface StatusResult {
   status: SessionStatus
   lastChanged: number
+  activitySummary?: string
 }
 
 function inferStatus(
@@ -1076,7 +1079,11 @@ function inferStatus(
       return { status: 'unknown', lastChanged: currentTime }
     }
     paneContentCache.set(tmuxWindow, fallback.nextCache)
-    return { status: fallback.status, lastChanged: fallback.lastChanged }
+    return {
+      status: fallback.status,
+      lastChanged: fallback.lastChanged,
+      activitySummary: summarizeCompletionOutput(fallback.nextCache.content),
+    }
   }
 
   const result = inferSessionStatus({
@@ -1088,7 +1095,11 @@ function inferStatus(
 
   paneContentCache.set(tmuxWindow, result.nextCache)
 
-  return { status: result.status, lastChanged: result.lastChanged }
+  return {
+    status: result.status,
+    lastChanged: result.lastChanged,
+    activitySummary: summarizeCompletionOutput(pane.content),
+  }
 }
 
 function capturePaneWithDimensions(tmuxWindow: string): PaneCapture | null {

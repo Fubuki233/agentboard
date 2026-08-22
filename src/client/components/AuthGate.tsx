@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import type { AuthStatusResponse } from '@shared/auth'
 import App from '../App'
@@ -10,10 +10,15 @@ import {
 } from '../lib/auth'
 import { disconnectWebSocket } from '../hooks/useWebSocket'
 import { useSettingsStore } from '../stores/settingsStore'
+import { useAppTranslation } from '../i18n/useAppTranslation'
+import LanguageSelect from './LanguageSelect'
 
 type GateState = 'loading' | 'authenticated' | 'unauthenticated' | 'error'
 
 export default function AuthGate() {
+  const { t } = useAppTranslation()
+  const translationRef = useRef(t)
+  translationRef.current = t
   const [gateState, setGateState] = useState<GateState>('loading')
   const [status, setStatus] = useState<AuthStatusResponse | null>(null)
   const [username, setUsername] = useState('')
@@ -41,7 +46,7 @@ export default function AuthGate() {
       setStatus(nextStatus)
       setGateState(nextStatus.authenticated ? 'authenticated' : 'unauthenticated')
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Unable to reach Agentboard.')
+      setError(cause instanceof Error ? cause.message : translationRef.current('auth.unreachable'))
       setGateState('error')
     }
   }, [applyAvailableSystemUser])
@@ -54,12 +59,12 @@ export default function AuthGate() {
     const handleAuthRequired = () => {
       disconnectWebSocket()
       setPassword('')
-      setError('Your session expired. Sign in again to continue.')
+      setError(t('auth.expired'))
       setGateState('unauthenticated')
     }
     window.addEventListener(AUTH_REQUIRED_EVENT, handleAuthRequired)
     return () => window.removeEventListener(AUTH_REQUIRED_EVENT, handleAuthRequired)
-  }, [])
+  }, [t])
 
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
@@ -73,7 +78,7 @@ export default function AuthGate() {
       setPassword('')
       setGateState('authenticated')
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Sign in failed.')
+      setError(cause instanceof Error ? cause.message : t('auth.signInFailed'))
     } finally {
       setSubmitting(false)
     }
@@ -93,9 +98,9 @@ export default function AuthGate() {
       setPassword('')
       setGateState('unauthenticated')
     } catch (cause) {
-      setError(cause instanceof Error ? cause.message : 'Sign out failed.')
+      setError(cause instanceof Error ? cause.message : t('auth.signOutFailed'))
     }
-  }, [])
+  }, [t])
 
   if (gateState === 'authenticated') {
     return (
@@ -133,10 +138,15 @@ export default function AuthGate() {
         </div>
 
         <div className="px-5 py-7 sm:px-8 sm:py-9">
-          <h1 id="auth-title" className="text-xl font-semibold tracking-tight text-primary">Login</h1>
+          <div className="flex items-start justify-between gap-4">
+            <h1 id="auth-title" className="text-xl font-semibold tracking-tight text-primary">
+              {t('auth.title')}
+            </h1>
+            <LanguageSelect id="login-language" showLabel={false} className="w-32" />
+          </div>
 
           {gateState === 'loading' && (
-            <div className="mt-8 h-px w-full overflow-hidden bg-border" role="status" aria-label="Checking authentication">
+            <div className="mt-8 h-px w-full overflow-hidden bg-border" role="status" aria-label={t('auth.checking')}>
               <div className="h-full w-1/3 bg-accent motion-safe:animate-pulse" />
             </div>
           )}
@@ -147,7 +157,7 @@ export default function AuthGate() {
                 {error}
               </p>
               <button type="button" className="btn btn-primary mt-4 h-[44px] w-full" onClick={() => void refresh()}>
-                Retry connection
+                {t('auth.retry')}
               </button>
             </div>
           )}
@@ -155,7 +165,7 @@ export default function AuthGate() {
           {gateState === 'unauthenticated' && (
             <form className="mt-7 space-y-4" onSubmit={handleSubmit}>
               <label className="block">
-                <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.1em] text-secondary">Server user</span>
+                <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.1em] text-secondary">{t('auth.serverUser')}</span>
                 <select
                   className="input h-[44px]"
                   name="systemUser"
@@ -169,11 +179,11 @@ export default function AuthGate() {
                   ))}
                 </select>
                 <span className="mt-1.5 block text-[10px] leading-4 text-muted">
-                  Stored only in this browser. Sessions stay isolated by Unix user.
+                  {t('auth.serverUserHelp')}
                 </span>
               </label>
               <label className="block">
-                <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.1em] text-secondary">Username</span>
+                <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.1em] text-secondary">{t('auth.username')}</span>
                 <input
                   className="input h-[44px]"
                   name="username"
@@ -188,7 +198,7 @@ export default function AuthGate() {
                 />
               </label>
               <label className="block">
-                <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.1em] text-secondary">Password</span>
+                <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.1em] text-secondary">{t('auth.password')}</span>
                 <input
                   className="input h-[44px]"
                   name="password"
@@ -208,7 +218,7 @@ export default function AuthGate() {
               )}
 
               <button type="submit" className="btn btn-primary h-[44px] w-full text-sm" disabled={submitting}>
-                {submitting ? 'Logging in…' : 'Login'}
+                {submitting ? t('auth.loggingIn') : t('auth.title')}
               </button>
             </form>
           )}

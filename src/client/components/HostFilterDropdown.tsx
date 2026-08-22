@@ -2,6 +2,7 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import ChevronDownIcon from '@untitledui-icons/react/line/esm/ChevronDownIcon'
 import Server01Icon from '@untitledui-icons/react/line/esm/Server01Icon'
 import type { HostStatus } from '@shared/types'
+import { useAppTranslation } from '../i18n/useAppTranslation'
 
 interface HostFilterDropdownProps {
   hosts: string[]
@@ -16,6 +17,7 @@ export default function HostFilterDropdown({
   onSelect,
   statuses = [],
 }: HostFilterDropdownProps) {
+  const { t } = useAppTranslation()
   const [open, setOpen] = useState(false)
   const menuId = useId()
   const containerRef = useRef<HTMLDivElement>(null)
@@ -26,15 +28,15 @@ export default function HostFilterDropdown({
   )
 
   const selectedTitle = useMemo(() => {
-    if (selectedHosts.length === 0) return 'All Hosts'
+    if (selectedHosts.length === 0) return t('filters.allHosts')
     return selectedHosts.join(', ')
-  }, [selectedHosts])
+  }, [selectedHosts, t])
 
   const selectedLabel = useMemo(() => {
-    if (selectedHosts.length === 0) return 'All Hosts'
+    if (selectedHosts.length === 0) return t('filters.allHosts')
     if (selectedHosts.length === 1) return selectedHosts[0]
-    return `${selectedHosts.length} hosts`
-  }, [selectedHosts])
+    return t('filters.hostCount', { count: selectedHosts.length })
+  }, [selectedHosts, t])
 
   useEffect(() => {
     if (!open || typeof document === 'undefined') return
@@ -75,7 +77,7 @@ export default function HostFilterDropdown({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={menuId}
-        aria-label="Filter by host"
+        aria-label={t('filters.filterHost')}
         onClick={() => setOpen((value) => !value)}
         className="flex h-6 max-w-[9rem] items-center gap-1.5 rounded border border-border bg-base px-2 text-[11px] text-primary hover:bg-hover focus:border-accent focus:outline-none"
         title={selectedTitle}
@@ -101,11 +103,11 @@ export default function HostFilterDropdown({
               onChange={() => onSelect([])}
               className="h-3.5 w-3.5 accent-approval"
             />
-            <span>All Hosts</span>
+            <span>{t('filters.allHosts')}</span>
           </label>
           <div className="my-2 h-px bg-border" />
           {hosts.length === 0 ? (
-            <div className="px-2 py-1 text-muted">No hosts</div>
+            <div className="px-2 py-1 text-muted">{t('filters.noHosts')}</div>
           ) : (
             <div className="max-h-48 overflow-y-auto pr-1">
               {hosts.map((host) => {
@@ -127,7 +129,7 @@ export default function HostFilterDropdown({
                     />
                     <span className="truncate">{host}</span>
                     {isOffline && (
-                      <span className="ml-auto text-[10px] uppercase text-danger">offline</span>
+                      <span className="ml-auto text-[10px] uppercase text-danger">{t('filters.offline')}</span>
                     )}
                   </label>
                 )

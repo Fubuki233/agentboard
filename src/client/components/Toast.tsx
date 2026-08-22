@@ -1,5 +1,6 @@
 import { Toast as BaseToast } from '@base-ui/react/toast'
 import { cn } from '../utils/cn'
+import { useAppTranslation } from '../i18n/useAppTranslation'
 
 const DEFAULT_TIMEOUT = 5000
 
@@ -7,6 +8,7 @@ const DEFAULT_TIMEOUT = 5000
 export const toastManager = BaseToast.createToastManager()
 
 function ToastItem({ toast }: { toast: BaseToast.Root.ToastObject }) {
+  const { t } = useAppTranslation()
   return (
     <BaseToast.Root
       toast={toast}
@@ -41,7 +43,7 @@ function ToastItem({ toast }: { toast: BaseToast.Root.ToastObject }) {
       </div>
       <BaseToast.Close
         className="shrink-0 text-muted hover:text-primary transition-colors"
-        aria-label="Close"
+        aria-label={t('common.close')}
       >
         <svg
           xmlns="http://www.w3.org/2000/svg"
