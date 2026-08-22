@@ -1,4 +1,4 @@
-import { useState, useCallback, useEffect, useMemo, useRef } from 'react'
+import { lazy, Suspense, useState, useCallback, useEffect, useMemo, useRef } from 'react'
 import { clientLog } from '../utils/clientLog'
 import type {
   AgentSession,
@@ -28,12 +28,16 @@ import Copy01Icon from '@untitledui-icons/react/line/esm/Copy01Icon'
 import Edit05Icon from '@untitledui-icons/react/line/esm/Edit05Icon'
 import Moon01Icon from '@untitledui-icons/react/line/esm/Moon01Icon'
 import Settings01Icon from '@untitledui-icons/react/line/esm/Settings01Icon'
+import { FolderIcon } from './LocalIcons'
 import { useAppTranslation } from '../i18n/useAppTranslation'
+
+const FileManagerModal = lazy(() => import('./FileManagerModal'))
 
 interface TerminalProps {
   session: Session | null
   sessions: Session[]
   hibernatingSession?: AgentSession | null
+  activeAgentSessions?: AgentSession[]
   hibernatingSessions?: AgentSession[]
   historySessions?: AgentSession[]
   connectionStatus: ConnectionStatus
@@ -51,6 +55,7 @@ interface TerminalProps {
   onMoveToHistory?: (sessionId: string) => void
   onOpenSettings: () => void
   authUsername?: string
+  systemUser?: string
   onSignOut?: () => void
   loading?: boolean
   error?: string | null
@@ -89,6 +94,7 @@ export default function Terminal({
   session,
   sessions,
   hibernatingSession = null,
+  activeAgentSessions = [],
   hibernatingSessions = [],
   historySessions = [],
   connectionStatus,
@@ -106,6 +112,7 @@ export default function Terminal({
   onMoveToHistory,
   onOpenSettings,
   authUsername,
+  systemUser,
   onSignOut,
   loading = false,
   error = null,
@@ -141,6 +148,7 @@ export default function Terminal({
   const [isSelectingText, setIsSelectingText] = useState(false)
   const [showEndConfirm, setShowEndConfirm] = useState(false)
   const [showMoreMenu, setShowMoreMenu] = useState(false)
+  const [showFileManager, setShowFileManager] = useState(false)
   const [isDrawerOpen, setIsDrawerOpen] = useState(false)
   const [isRenaming, setIsRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState('')
@@ -1354,12 +1362,12 @@ export default function Terminal({
             </button>
           )}
 
-          {/* More menu - mobile only (desktop has settings in sidebar header) */}
+          {/* Session actions menu */}
           {(session || onSignOut) && (
-            <div className="relative md:hidden" ref={moreMenuRef}>
+            <div className="relative" ref={moreMenuRef}>
               <button
                 onClick={() => setShowMoreMenu(!showMoreMenu)}
-                className="flex size-[44px] items-center justify-center rounded border border-border bg-surface text-secondary transition-all hover:bg-hover hover:text-primary active:scale-95"
+                className="flex size-[44px] items-center justify-center rounded border border-border bg-surface text-secondary transition-all hover:bg-hover hover:text-primary active:scale-95 md:size-7"
                 title={t('terminal.more')}
                 aria-label={t('terminal.more')}
               >
@@ -1384,6 +1392,18 @@ export default function Terminal({
                     >
                       <Moon01Icon width={14} height={14} />
                       {t('session.hibernate')}
+                    </button>
+                  )}
+                  {session && (
+                    <button
+                      onClick={() => {
+                        setShowMoreMenu(false)
+                        setShowFileManager(true)
+                      }}
+                      className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary"
+                    >
+                      <FolderIcon width={14} height={14} />
+                      {t('files.title')}
                     </button>
                   )}
                   <button
@@ -1457,6 +1477,22 @@ export default function Terminal({
             })}
           </div>
         </div>
+      )}
+
+      {showFileManager && session && (
+        <Suspense
+          fallback={(
+            <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/65 text-sm text-white" role="status">
+              {t('files.loading')}
+            </div>
+          )}
+        >
+          <FileManagerModal
+            session={session}
+            systemUser={session.systemUser || systemUser || ''}
+            onClose={() => setShowFileManager(false)}
+          />
+        </Suspense>
       )}
 
       {/* Terminal content - always rendered so ref is attached */}
@@ -1648,6 +1684,7 @@ export default function Terminal({
           isOpen={isDrawerOpen}
           onClose={() => setIsDrawerOpen(false)}
           sessions={sessions}
+          activeAgentSessions={activeAgentSessions}
           hibernatingSessions={hibernatingSessions}
           historySessions={historySessions}
           selectedSessionId={session?.id ?? null}

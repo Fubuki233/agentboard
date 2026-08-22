@@ -1,0 +1,509 @@
+import path from 'node:path'
+import fs from 'node:fs/promises'
+import type { Context, Hono } from 'hono'
+import type { ManagedFileEntry, ManagedFileListing, Session } from '../shared/types'
+import { shellQuote } from './shellQuote'
+
+const MAX_FILE_ENTRIES = 500
+const MAX_FILE_BYTES = 200 * 1024 * 1024
+const REMOTE_TIMEOUT_MS = 120_000
+
+type FileErrorCode =
+  | 'invalid_request'
+  | 'forbidden'
+  | 'not_found'
+  | 'conflict'
+  | 'too_large'
+  | 'internal_error'
+
+class FileManagerError extends Error {
+  constructor(
+    readonly code: FileErrorCode,
+    message: string,
+    readonly status: 400 | 403 | 404 | 409 | 413 | 500
+  ) {
+    super(message)
+  }
+}
+
+interface FileTarget {
+  root: string
+  remote?: { host: string; options: string[] }
+}
+
+interface FileManagerDependencies {
+  getSession: (sessionId: string) => Session | undefined
+  getSessionSystemUser: (session: Session) => string
+  getSshTarget: (session: Session) => string | null
+  getSshOptions: (systemUser?: string) => string[]
+}
+
+interface RemoteResult {
+  exitCode: number
+  stdout: Uint8Array<ArrayBuffer>
+  stderr: string
+}
+
+const REMOTE_FILE_SCRIPT = String.raw`
+import json, os, shutil, sys
+
+action, requested_root, requested_path = sys.argv[1:4]
+root = os.path.realpath(os.path.expanduser(requested_root))
+
+def fail(code, message, exit_code):
+    stream = sys.stderr if action == "read" else sys.stdout
+    print(json.dumps({"error": code, "message": message}), file=stream)
+    raise SystemExit(exit_code)
+
+def inside(candidate):
+    try:
+        return os.path.commonpath([root, candidate]) == root
+    except ValueError:
+        return False
+
+def existing(value, follow=True):
+    absolute = os.path.abspath(os.path.expanduser(value))
+    if not inside(absolute):
+        fail("forbidden", "Path must stay within the session directory", 3)
+    if not os.path.lexists(absolute):
+        fail("not_found", "Path does not exist", 4)
+    checked = os.path.realpath(absolute if follow else os.path.dirname(absolute))
+    if not inside(checked):
+        fail("forbidden", "Path must stay within the session directory", 3)
+    return checked if follow else absolute
+
+def valid_name(value):
+    return bool(value) and value not in (".", "..") and "/" not in value and "\\" not in value and len(value.encode("utf-8")) <= 255
+
+try:
+    root = existing(root)
+    target = existing(requested_path, action not in ("rename", "delete"))
+
+    if action == "list":
+        if not os.path.isdir(target):
+            fail("not_found", "Path is not a directory", 4)
+        rows = []
+        with os.scandir(target) as iterator:
+            for entry in iterator:
+                try:
+                    stat = entry.stat(follow_symlinks=False)
+                    rows.append({
+                        "name": entry.name,
+                        "path": os.path.join(target, entry.name),
+                        "kind": "directory" if entry.is_dir(follow_symlinks=False) else "file",
+                        "size": stat.st_size,
+                        "modifiedAt": __import__("datetime").datetime.fromtimestamp(stat.st_mtime, __import__("datetime").timezone.utc).isoformat().replace("+00:00", "Z"),
+                        "hidden": entry.name.startswith("."),
+                    })
+                except (FileNotFoundError, PermissionError):
+                    pass
+        rows.sort(key=lambda row: (row["kind"] != "directory", row["name"].startswith("."), row["name"].lower(), row["name"]))
+        truncated = len(rows) > ${MAX_FILE_ENTRIES}
+        parent = None if target == root else os.path.dirname(target)
+        print(json.dumps({"root": root, "path": target, "parent": parent, "entries": rows[:${MAX_FILE_ENTRIES}], "truncated": truncated}))
+    elif action == "mkdir":
+        name = sys.argv[4] if len(sys.argv) > 4 else ""
+        if not os.path.isdir(target) or not valid_name(name):
+            fail("invalid_request", "Invalid folder name", 2)
+        destination = os.path.join(target, name)
+        if os.path.lexists(destination):
+            fail("conflict", "A file or folder with that name already exists", 5)
+        os.mkdir(destination)
+        print(json.dumps({"ok": True}))
+    elif action == "rename":
+        name = sys.argv[4] if len(sys.argv) > 4 else ""
+        if target == root or not valid_name(name):
+            fail("invalid_request", "Invalid file name", 2)
+        destination = os.path.join(os.path.dirname(target), name)
+        if os.path.lexists(destination):
+            fail("conflict", "A file or folder with that name already exists", 5)
+        os.rename(target, destination)
+        print(json.dumps({"ok": True}))
+    elif action == "delete":
+        if target == root:
+            fail("forbidden", "The session directory cannot be deleted", 3)
+        if os.path.isdir(target) and not os.path.islink(target):
+            shutil.rmtree(target)
+        else:
+            os.unlink(target)
+        print(json.dumps({"ok": True}))
+    elif action == "upload":
+        name = sys.argv[4] if len(sys.argv) > 4 else ""
+        if not os.path.isdir(target) or not valid_name(name):
+            fail("invalid_request", "Invalid upload destination", 2)
+        destination = os.path.join(target, name)
+        if os.path.lexists(destination):
+            fail("conflict", "A file or folder with that name already exists", 5)
+        data = sys.stdin.buffer.read(${MAX_FILE_BYTES + 1})
+        if len(data) > ${MAX_FILE_BYTES}:
+            fail("too_large", "File is too large", 6)
+        with open(destination, "xb") as output:
+            output.write(data)
+        print(json.dumps({"ok": True}))
+    elif action == "stat":
+        if not os.path.isfile(target):
+            fail("not_found", "Path is not a file", 4)
+        size = os.path.getsize(target)
+        if size > ${MAX_FILE_BYTES}:
+            fail("too_large", "File is too large to download", 6)
+        print(json.dumps({"path": target, "name": os.path.basename(target), "size": size}))
+    elif action == "read":
+        if not os.path.isfile(target):
+            fail("not_found", "Path is not a file", 4)
+        with open(target, "rb") as source:
+            shutil.copyfileobj(source, sys.stdout.buffer)
+    else:
+        fail("invalid_request", "Unknown file action", 2)
+except PermissionError:
+    fail("forbidden", "Permission denied", 3)
+except FileNotFoundError:
+    fail("not_found", "Path does not exist", 4)
+except FileExistsError:
+    fail("conflict", "A file or folder with that name already exists", 5)
+except SystemExit:
+    raise
+except Exception:
+    fail("internal_error", "File operation failed", 7)
+`
+
+function statusForCode(code: FileErrorCode): 400 | 403 | 404 | 409 | 413 | 500 {
+  if (code === 'forbidden') return 403
+  if (code === 'not_found') return 404
+  if (code === 'conflict') return 409
+  if (code === 'too_large') return 413
+  if (code === 'internal_error') return 500
+  return 400
+}
+
+function validName(name: string): boolean {
+  return Boolean(name) &&
+    name !== '.' &&
+    name !== '..' &&
+    !name.includes('/') &&
+    !name.includes('\\') &&
+    Buffer.byteLength(name, 'utf8') <= 255
+}
+
+function isInside(root: string, candidate: string): boolean {
+  const relative = path.relative(root, candidate)
+  return relative === '' || (
+    relative !== '..' &&
+    !relative.startsWith(`..${path.sep}`) &&
+    !path.isAbsolute(relative)
+  )
+}
+
+async function localExisting(
+  rootValue: string,
+  requestedValue: string,
+  followFinal = true
+): Promise<{ root: string; path: string }> {
+  try {
+    const root = await fs.realpath(rootValue)
+    const absolute = path.resolve(root, requestedValue)
+    if (!isInside(root, absolute)) {
+      throw new FileManagerError('forbidden', 'Path must stay within the session directory', 403)
+    }
+    await fs.lstat(absolute)
+    const checked = await fs.realpath(followFinal ? absolute : path.dirname(absolute))
+    if (!isInside(root, checked)) {
+      throw new FileManagerError('forbidden', 'Path must stay within the session directory', 403)
+    }
+    return { root, path: followFinal ? checked : absolute }
+  } catch (error) {
+    if (error instanceof FileManagerError) throw error
+    const code = (error as NodeJS.ErrnoException).code
+    if (code === 'ENOENT' || code === 'ENOTDIR') {
+      throw new FileManagerError('not_found', 'Path does not exist', 404)
+    }
+    if (code === 'EACCES' || code === 'EPERM') {
+      throw new FileManagerError('forbidden', 'Permission denied', 403)
+    }
+    throw new FileManagerError('internal_error', 'File operation failed', 500)
+  }
+}
+
+async function listLocal(rootValue: string, requestedValue: string): Promise<ManagedFileListing> {
+  const resolved = await localExisting(rootValue, requestedValue)
+  const stats = await fs.stat(resolved.path)
+  if (!stats.isDirectory()) throw new FileManagerError('not_found', 'Path is not a directory', 404)
+  const directoryEntries = await fs.readdir(resolved.path, { withFileTypes: true })
+  const entries = (await Promise.all(directoryEntries.map(async (entry): Promise<ManagedFileEntry | null> => {
+    try {
+      const entryPath = path.join(resolved.path, entry.name)
+      const stat = await fs.lstat(entryPath)
+      return {
+        name: entry.name,
+        path: entryPath,
+        kind: entry.isDirectory() ? 'directory' : 'file',
+        size: stat.size,
+        modifiedAt: stat.mtime.toISOString(),
+        hidden: entry.name.startsWith('.'),
+      }
+    } catch {
+      return null
+    }
+  }))).filter((entry): entry is ManagedFileEntry => entry !== null)
+    .toSorted((a, b) =>
+      Number(a.kind !== 'directory') - Number(b.kind !== 'directory') ||
+      Number(a.hidden) - Number(b.hidden) ||
+      a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+    )
+  return {
+    root: resolved.root,
+    path: resolved.path,
+    parent: resolved.path === resolved.root ? null : path.dirname(resolved.path),
+    entries: entries.slice(0, MAX_FILE_ENTRIES),
+    truncated: entries.length > MAX_FILE_ENTRIES,
+  }
+}
+
+async function runRemote(
+  target: NonNullable<FileTarget['remote']>,
+  action: string,
+  root: string,
+  requestedPath: string,
+  name?: string,
+  input?: Uint8Array
+): Promise<RemoteResult> {
+  const command = ['python3', '-c', REMOTE_FILE_SCRIPT, action, root, requestedPath, ...(name ? [name] : [])]
+    .map(shellQuote)
+    .join(' ')
+  const proc = Bun.spawn(['ssh', ...target.options, target.host, command], {
+    stdin: input ? 'pipe' : 'ignore',
+    stdout: 'pipe',
+    stderr: 'pipe',
+  })
+  if (input && proc.stdin) {
+    proc.stdin.write(input)
+    proc.stdin.end()
+  }
+  const timer = setTimeout(() => { try { proc.kill() } catch {} }, REMOTE_TIMEOUT_MS)
+  try {
+    const [exitCode, stdout, stderr] = await Promise.all([
+      proc.exited,
+      new Response(proc.stdout).bytes(),
+      new Response(proc.stderr).text(),
+    ])
+    return { exitCode, stdout, stderr }
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+function parseRemoteJson<T>(result: RemoteResult): T {
+  const text = new TextDecoder().decode(result.stdout)
+  try {
+    const payload = JSON.parse(text) as T & { error?: FileErrorCode; message?: string }
+    if (payload.error) {
+      throw new FileManagerError(payload.error, payload.message || 'File operation failed', statusForCode(payload.error))
+    }
+    if (result.exitCode !== 0) throw new Error('Remote operation failed')
+    return payload
+  } catch (error) {
+    if (error instanceof FileManagerError) throw error
+    throw new FileManagerError('internal_error', result.stderr.trim() || 'Remote file operation failed', 500)
+  }
+}
+
+function fileNameHeader(name: string): string {
+  const fallback = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_') || 'download'
+  return `attachment; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name)}`
+}
+
+async function localMutation(
+  target: FileTarget,
+  action: 'mkdir' | 'rename' | 'delete' | 'upload',
+  requestedPath: string,
+  name?: string,
+  bytes?: Uint8Array
+): Promise<void> {
+  const resolved = await localExisting(
+    target.root,
+    requestedPath,
+    action !== 'rename' && action !== 'delete'
+  )
+  if (action === 'mkdir' || action === 'upload') {
+    if (!validName(name ?? '')) throw new FileManagerError('invalid_request', 'Invalid file name', 400)
+    const stats = await fs.stat(resolved.path)
+    if (!stats.isDirectory()) throw new FileManagerError('not_found', 'Path is not a directory', 404)
+    const destination = path.join(resolved.path, name!)
+    try {
+      if (action === 'mkdir') await fs.mkdir(destination)
+      else await fs.writeFile(destination, bytes!, { flag: 'wx' })
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+        throw new FileManagerError('conflict', 'A file or folder with that name already exists', 409)
+      }
+      throw error
+    }
+    return
+  }
+  if (resolved.path === resolved.root) {
+    throw new FileManagerError('forbidden', 'The session directory cannot be changed', 403)
+  }
+  if (action === 'rename') {
+    if (!validName(name ?? '')) throw new FileManagerError('invalid_request', 'Invalid file name', 400)
+    const destination = path.join(path.dirname(resolved.path), name!)
+    try {
+      await fs.lstat(destination)
+      throw new FileManagerError('conflict', 'A file or folder with that name already exists', 409)
+    } catch (error) {
+      if (error instanceof FileManagerError) throw error
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+    }
+    try {
+      await fs.rename(resolved.path, destination)
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+        throw new FileManagerError('conflict', 'A file or folder with that name already exists', 409)
+      }
+      throw error
+    }
+    return
+  }
+  const stats = await fs.lstat(resolved.path)
+  await fs.rm(resolved.path, { recursive: stats.isDirectory(), force: false })
+}
+
+export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDependencies): void {
+  const resolveTarget = (sessionId: string, requestedSystemUser: string): FileTarget => {
+    const session = dependencies.getSession(sessionId)
+    if (!session) throw new FileManagerError('not_found', 'Session not found', 404)
+    const systemUser = dependencies.getSessionSystemUser(session)
+    if (!requestedSystemUser || requestedSystemUser !== systemUser) {
+      throw new FileManagerError('forbidden', 'System user does not own this session', 403)
+    }
+    if (!session.projectPath.trim()) {
+      throw new FileManagerError('not_found', 'Session directory is unavailable', 404)
+    }
+    const sshTarget = dependencies.getSshTarget(session)
+    return {
+      root: session.projectPath,
+      remote: sshTarget
+        ? { host: sshTarget, options: dependencies.getSshOptions(systemUser) }
+        : undefined,
+    }
+  }
+
+  const respondError = (c: Context, error: unknown) => {
+    const nativeCode = (error as NodeJS.ErrnoException | undefined)?.code
+    const managed = error instanceof FileManagerError
+      ? error
+      : nativeCode === 'EACCES' || nativeCode === 'EPERM'
+        ? new FileManagerError('forbidden', 'Permission denied', 403)
+        : nativeCode === 'ENOENT' || nativeCode === 'ENOTDIR'
+          ? new FileManagerError('not_found', 'Path does not exist', 404)
+          : new FileManagerError('internal_error', 'File operation failed', 500)
+    return c.json({ error: managed.code, message: managed.message }, managed.status)
+  }
+
+  app.get('/api/files', async (c) => {
+    try {
+      const target = resolveTarget(c.req.query('sessionId') ?? '', c.req.query('systemUser') ?? '')
+      const requestedPath = c.req.query('path')?.trim() || target.root
+      const listing = target.remote
+        ? parseRemoteJson<ManagedFileListing>(await runRemote(target.remote, 'list', target.root, requestedPath))
+        : await listLocal(target.root, requestedPath)
+      return c.json(listing)
+    } catch (error) {
+      return respondError(c, error)
+    }
+  })
+
+  app.post('/api/files/folders', async (c) => {
+    try {
+      const body = await c.req.json<{ sessionId?: string; systemUser?: string; path?: string; name?: string }>()
+      const target = resolveTarget(body.sessionId ?? '', body.systemUser ?? '')
+      const requestedPath = body.path?.trim() || target.root
+      const name = body.name?.trim() || ''
+      if (target.remote) parseRemoteJson(await runRemote(target.remote, 'mkdir', target.root, requestedPath, name))
+      else await localMutation(target, 'mkdir', requestedPath, name)
+      return c.json({ ok: true }, 201)
+    } catch (error) {
+      return respondError(c, error)
+    }
+  })
+
+  app.patch('/api/files', async (c) => {
+    try {
+      const body = await c.req.json<{ sessionId?: string; systemUser?: string; path?: string; name?: string }>()
+      const target = resolveTarget(body.sessionId ?? '', body.systemUser ?? '')
+      const requestedPath = body.path?.trim() || ''
+      const name = body.name?.trim() || ''
+      if (target.remote) parseRemoteJson(await runRemote(target.remote, 'rename', target.root, requestedPath, name))
+      else await localMutation(target, 'rename', requestedPath, name)
+      return c.json({ ok: true })
+    } catch (error) {
+      return respondError(c, error)
+    }
+  })
+
+  app.delete('/api/files', async (c) => {
+    try {
+      const target = resolveTarget(c.req.query('sessionId') ?? '', c.req.query('systemUser') ?? '')
+      const requestedPath = c.req.query('path')?.trim() || ''
+      if (target.remote) parseRemoteJson(await runRemote(target.remote, 'delete', target.root, requestedPath))
+      else await localMutation(target, 'delete', requestedPath)
+      return c.json({ ok: true })
+    } catch (error) {
+      return respondError(c, error)
+    }
+  })
+
+  app.post('/api/files/upload', async (c) => {
+    try {
+      const contentLength = Number(c.req.header('content-length'))
+      if (Number.isFinite(contentLength) && contentLength > MAX_FILE_BYTES + 1024 * 1024) {
+        throw new FileManagerError('too_large', 'File is too large', 413)
+      }
+      const form = await c.req.formData()
+      const file = form.get('file')
+      if (!(file instanceof File)) throw new FileManagerError('invalid_request', 'No file provided', 400)
+      if (file.size > MAX_FILE_BYTES) throw new FileManagerError('too_large', 'File is too large', 413)
+      const target = resolveTarget(String(form.get('sessionId') ?? ''), String(form.get('systemUser') ?? ''))
+      const requestedPath = String(form.get('path') ?? '').trim() || target.root
+      const bytes = new Uint8Array(await file.arrayBuffer())
+      if (target.remote) parseRemoteJson(await runRemote(target.remote, 'upload', target.root, requestedPath, file.name, bytes))
+      else await localMutation(target, 'upload', requestedPath, file.name, bytes)
+      return c.json({ ok: true, name: file.name }, 201)
+    } catch (error) {
+      return respondError(c, error)
+    }
+  })
+
+  app.get('/api/files/download', async (c) => {
+    try {
+      const target = resolveTarget(c.req.query('sessionId') ?? '', c.req.query('systemUser') ?? '')
+      const requestedPath = c.req.query('path')?.trim() || ''
+      if (target.remote) {
+        const info = parseRemoteJson<{ name: string; size: number }>(await runRemote(target.remote, 'stat', target.root, requestedPath))
+        const result = await runRemote(target.remote, 'read', target.root, requestedPath)
+        if (result.exitCode !== 0) throw new FileManagerError('internal_error', result.stderr.trim() || 'Download failed', 500)
+        return new Response(result.stdout, {
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'Content-Length': String(info.size),
+            'Content-Disposition': fileNameHeader(info.name),
+            'Cache-Control': 'no-store',
+          },
+        })
+      }
+      const resolved = await localExisting(target.root, requestedPath)
+      const stats = await fs.stat(resolved.path)
+      if (!stats.isFile()) throw new FileManagerError('not_found', 'Path is not a file', 404)
+      if (stats.size > MAX_FILE_BYTES) throw new FileManagerError('too_large', 'File is too large to download', 413)
+      const file = Bun.file(resolved.path)
+      return new Response(file.stream(), {
+        headers: {
+          'Content-Type': file.type || 'application/octet-stream',
+          'Content-Length': String(stats.size),
+          'Content-Disposition': fileNameHeader(path.basename(resolved.path)),
+          'Cache-Control': 'no-store',
+        },
+      })
+    } catch (error) {
+      return respondError(c, error)
+    }
+  })
+}

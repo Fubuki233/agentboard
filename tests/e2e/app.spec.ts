@@ -14,6 +14,39 @@ test('dashboard loads and terminal attaches', async ({ page }) => {
   await expect(page.locator('.xterm')).toBeVisible()
 })
 
+test('session menu opens the file manager as a modal without navigation', async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.goto('/')
+
+  await expect(page.getByTestId('terminal-panel')).toBeVisible()
+
+  const originalUrl = page.url()
+  await page.getByRole('button', { name: 'More options' }).click()
+  const filesResponsePromise = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === '/api/files'
+  )
+  await page.getByRole('button', { name: 'File manager' }).click()
+  const filesResponse = await filesResponsePromise
+  expect(filesResponse.status(), await filesResponse.text()).toBe(200)
+
+  const dialog = page.getByTestId('file-manager-modal')
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('heading', { name: 'File manager' })).toBeVisible()
+  await expect(dialog.getByText('Drop files here or browse files')).toBeHidden()
+  await expect(page).toHaveURL(originalUrl)
+
+  await dialog.getByRole('button', { name: 'Upload' }).click()
+  const uploadDialog = page.getByTestId('file-upload-modal')
+  await expect(uploadDialog).toBeVisible()
+  await expect(uploadDialog.getByRole('heading', { name: 'Upload files' })).toBeVisible()
+  await expect(uploadDialog.getByText('Drop files here or browse files')).toBeVisible()
+  await uploadDialog.getByRole('button', { name: 'Close' }).click()
+  await expect(uploadDialog).toBeHidden()
+
+  await dialog.getByRole('button', { name: 'Close' }).click()
+  await expect(dialog).toBeHidden()
+})
+
 test('digit shortcut switches sessions while the terminal has focus', async ({ page }) => {
   const session = process.env.E2E_TMUX_SESSION
   if (!session) throw new Error('E2E_TMUX_SESSION is not set')

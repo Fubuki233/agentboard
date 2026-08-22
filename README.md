@@ -20,6 +20,7 @@ Agentboard is a web workspace for `tmux`, optimized for Claude Code, Codex, Pi, 
 - **Persistent organization** — pin active sessions or move running work into a collapsible Hidden section. The choice survives refresh and sign-in and is stored per selected Unix user in that browser.
 - **Completion notifications** — when an agent finishes a work cycle, send a system notification with the session title and a cleaned summary of the latest terminal output.
 - **Desktop and mobile controls** — keyboard shortcuts, touch-friendly quick keys, image paste, terminal mouse mode, touchpad/wheel forwarding, and a mobile session drawer.
+- **Session file manager** — open the terminal's three-dot menu to upload, download, browse, rename, or delete files without leaving the current session.
 - **English and Simplified Chinese UI** — choose the interface language on the Login or Settings screen; the browser remembers it locally.
 - **Hibernation and history** — close a tmux window without losing the session entry, then wake it later.
 
@@ -95,6 +96,10 @@ AGENTBOARD_SYSTEM_USER_SSH_PORT=22
 ```
 
 The Agentboard service account needs passwordless localhost SSH access to each listed user. The Login and Settings screens then expose a server-user selector. Each browser stores its own selection, and switching it reloads that Unix user's isolated workspace and home-based path picker.
+
+## File management
+
+Open an active session, select the three-dot menu in the terminal header, then choose **File manager**. The manager opens as a dialog over the terminal and starts in that session's project directory. It supports drag-and-drop uploads up to 200 MB per file, downloads, folders, rename, and delete. File access follows the selected Unix user and cannot leave the session directory.
 
 ## Android APK
 

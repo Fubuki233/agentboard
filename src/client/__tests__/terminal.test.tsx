@@ -374,6 +374,16 @@ describe('Terminal', () => {
       moreButton.props.onClick()
     })
 
+    const fileManagerButton = renderer.root.findAllByType('button').find(
+      (button) => {
+        const children = button.props.children
+        return Array.isArray(children)
+          ? children.some((child: unknown) => child === 'File manager')
+          : children === 'File manager'
+      }
+    )
+    expect(fileManagerButton).toBeDefined()
+
     // Find settings button (now has icon + text as children)
     const settingsButton = renderer.root.findAllByType('button').find(
       (button) => {

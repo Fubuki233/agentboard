@@ -584,6 +584,7 @@ export default function App({
       sessions.find((session) => session.id === selectedSessionId) || null
     )
   }, [selectedSessionId, sessions])
+  const activeAgentSessions = agentSessions.active ?? []
   const hibernatingAgentSessions = agentSessions.hibernating ?? []
   const historyAgentSessions = agentSessions.history ?? []
   const filteredHibernatingSessions = useMemo(
@@ -1040,6 +1041,7 @@ export default function App({
         />
         <SessionList
           sessions={sessions}
+          activeAgentSessions={activeAgentSessions}
           hibernatingSessions={hibernatingAgentSessions}
           historySessions={historyAgentSessions}
           selectedSessionId={selectedSessionId}
@@ -1069,6 +1071,7 @@ export default function App({
         session={selectedSession}
         sessions={filteredSortedSessions}
         hibernatingSession={selectedHibernatingSession}
+        activeAgentSessions={activeAgentSessions}
         hibernatingSessions={hibernatingAgentSessions}
         connectionStatus={connectionStatus}
         connectionEpoch={connectionEpoch}
@@ -1082,6 +1085,7 @@ export default function App({
         onRenameSession={handleRenameSession}
         onOpenSettings={handleOpenSettings}
         authUsername={authUsername}
+        systemUser={systemUser}
         onSignOut={onSignOut}
         onResumeSession={handleResumeSession}
         onHibernateSession={handleHibernateSession}

@@ -85,6 +85,25 @@ export interface DirectoryErrorResponse {
   message: string
 }
 
+export type ManagedFileKind = 'file' | 'directory'
+
+export interface ManagedFileEntry {
+  name: string
+  path: string
+  kind: ManagedFileKind
+  size: number
+  modifiedAt: string
+  hidden: boolean
+}
+
+export interface ManagedFileListing {
+  root: string
+  path: string
+  parent: string | null
+  entries: ManagedFileEntry[]
+  truncated: boolean
+}
+
 export type ServerMessage =
   | { type: 'sessions'; sessions: Session[] }
   | { type: 'session-update'; session: Session }

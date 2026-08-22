@@ -86,6 +86,7 @@ import {
   parseResolvedSystemUserPath,
   REMOTE_SYSTEM_USER_PATH_RESOLVE_SCRIPT,
 } from './systemUserPaths'
+import { registerFileManagerRoutes } from './fileManager'
 
 function checkPortAvailable(port: number): void {
   let result: ReturnType<typeof Bun.spawnSync>
@@ -1916,6 +1917,13 @@ app.get('/api/directories', async (c) => {
   })
 
   return c.json(response)
+})
+
+registerFileManagerRoutes(app, {
+  getSession: (sessionId) => registry.get(sessionId),
+  getSessionSystemUser: (session) => getSessionSystemUser(session, config.localSystemUser),
+  getSshTarget: getSessionSshTarget,
+  getSshOptions: sshOptionsForHost,
 })
 
 app.get('/api/server-info', (c) => {

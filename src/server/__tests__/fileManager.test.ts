@@ -1,0 +1,143 @@
+import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
+import fs from 'node:fs/promises'
+import os from 'node:os'
+import path from 'node:path'
+import { Hono } from 'hono'
+import type { ManagedFileListing, Session } from '@shared/types'
+import { registerFileManagerRoutes } from '../fileManager'
+
+const systemUser = 'zyh'
+let tempRoot = ''
+let session: Session
+let app: Hono
+
+function query(pathValue?: string): string {
+  const params = new URLSearchParams({ sessionId: session.id, systemUser })
+  if (pathValue) params.set('path', pathValue)
+  return params.toString()
+}
+
+beforeEach(async () => {
+  tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'agentboard-files-'))
+  session = {
+    id: 'session-files',
+    name: 'files',
+    tmuxWindow: 'agentboard:1',
+    projectPath: tempRoot,
+    status: 'waiting',
+    lastActivity: new Date().toISOString(),
+    createdAt: new Date().toISOString(),
+    source: 'managed',
+    systemUser,
+  }
+  app = new Hono()
+  registerFileManagerRoutes(app, {
+    getSession: (sessionId) => sessionId === session.id ? session : undefined,
+    getSessionSystemUser: (value) => value.systemUser || systemUser,
+    getSshTarget: () => null,
+    getSshOptions: () => [],
+  })
+})
+
+afterEach(async () => {
+  await fs.rm(tempRoot, { recursive: true, force: true })
+})
+
+describe('session file manager routes', () => {
+  test('lists folders before files with metadata', async () => {
+    await fs.mkdir(path.join(tempRoot, 'src'))
+    await fs.writeFile(path.join(tempRoot, 'README.md'), 'hello')
+
+    const response = await app.request(`/api/files?${query()}`)
+    expect(response.status).toBe(200)
+    const payload = await response.json() as ManagedFileListing
+    expect(payload.root).toBe(tempRoot)
+    expect(payload.path).toBe(tempRoot)
+    expect(payload.parent).toBeNull()
+    expect(payload.entries.map((entry) => [entry.name, entry.kind])).toEqual([
+      ['src', 'directory'],
+      ['README.md', 'file'],
+    ])
+    expect(payload.entries[1]?.size).toBe(5)
+  })
+
+  test('creates, uploads, downloads, renames, and deletes files', async () => {
+    const createResponse = await app.request('/api/files/folders', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, systemUser, path: tempRoot, name: 'uploads' }),
+    })
+    expect(createResponse.status).toBe(201)
+
+    const uploadForm = new FormData()
+    uploadForm.set('sessionId', session.id)
+    uploadForm.set('systemUser', systemUser)
+    uploadForm.set('path', path.join(tempRoot, 'uploads'))
+    uploadForm.set('file', new File(['hello world'], 'note.txt', { type: 'text/plain' }))
+    const uploadResponse = await app.request('/api/files/upload', { method: 'POST', body: uploadForm })
+    expect(uploadResponse.status).toBe(201)
+
+    const uploadedPath = path.join(tempRoot, 'uploads', 'note.txt')
+    const downloadResponse = await app.request(`/api/files/download?${query(uploadedPath)}`)
+    expect(downloadResponse.status).toBe(200)
+    expect(downloadResponse.headers.get('content-disposition')).toContain('note.txt')
+    expect(await downloadResponse.text()).toBe('hello world')
+
+    const renameResponse = await app.request('/api/files', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, systemUser, path: uploadedPath, name: 'renamed.txt' }),
+    })
+    expect(renameResponse.status).toBe(200)
+    const renamedPath = path.join(tempRoot, 'uploads', 'renamed.txt')
+    expect(await Bun.file(renamedPath).text()).toBe('hello world')
+
+    const deleteResponse = await app.request(`/api/files?${query(path.join(tempRoot, 'uploads'))}`, {
+      method: 'DELETE',
+    })
+    expect(deleteResponse.status).toBe(200)
+    expect(await Bun.file(renamedPath).exists()).toBe(false)
+  })
+
+  test('rejects another Unix user and paths outside the session directory', async () => {
+    const wrongUser = await app.request(`/api/files?sessionId=${session.id}&systemUser=other`)
+    expect(wrongUser.status).toBe(403)
+
+    const sibling = await fs.mkdtemp(path.join(os.tmpdir(), 'agentboard-files-sibling-'))
+    try {
+      const traversal = await app.request(`/api/files?${query(sibling)}`)
+      expect(traversal.status).toBe(403)
+      expect(await traversal.json()).toMatchObject({ error: 'forbidden' })
+    } finally {
+      await fs.rm(sibling, { recursive: true, force: true })
+    }
+  })
+
+  test('does not overwrite an existing item or delete the session root', async () => {
+    await fs.writeFile(path.join(tempRoot, 'keep.txt'), 'first')
+    const form = new FormData()
+    form.set('sessionId', session.id)
+    form.set('systemUser', systemUser)
+    form.set('path', tempRoot)
+    form.set('file', new File(['second'], 'keep.txt'))
+    const conflict = await app.request('/api/files/upload', { method: 'POST', body: form })
+    expect(conflict.status).toBe(409)
+    expect(await Bun.file(path.join(tempRoot, 'keep.txt')).text()).toBe('first')
+
+    const deleteRoot = await app.request(`/api/files?${query(tempRoot)}`, { method: 'DELETE' })
+    expect(deleteRoot.status).toBe(403)
+    expect(await Bun.file(path.join(tempRoot, 'keep.txt')).exists()).toBe(true)
+  })
+
+  test('deletes a symlink without deleting its target', async () => {
+    const target = path.join(tempRoot, 'target.txt')
+    const link = path.join(tempRoot, 'link.txt')
+    await fs.writeFile(target, 'keep me')
+    await fs.symlink(target, link)
+
+    const response = await app.request(`/api/files?${query(link)}`, { method: 'DELETE' })
+    expect(response.status).toBe(200)
+    expect(await Bun.file(link).exists()).toBe(false)
+    expect(await Bun.file(target).text()).toBe('keep me')
+  })
+})
