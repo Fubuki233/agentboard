@@ -18,6 +18,12 @@ import {
   selectFastestBackend,
   submitLoginToBackend,
 } from '../lib/backendAddresses'
+import {
+  disableAutomaticLogin,
+  loadSavedLogin,
+  saveLogin,
+  type SavedLogin,
+} from '../lib/savedLogin'
 
 type GateState = 'loading' | 'authenticated' | 'unauthenticated' | 'error'
 
@@ -32,7 +38,12 @@ export default function AuthGate() {
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [selectingBackend, setSelectingBackend] = useState(false)
+  const [automaticLogin, setAutomaticLogin] = useState(false)
+  const [rememberPassword, setRememberPassword] = useState(false)
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const autoLoginAttemptedRef = useRef(false)
+  const autoLoginBlockedRef = useRef(false)
+  const loginInFlightRef = useRef(false)
   const selectedSystemUser = useSettingsStore((state) => state.selectedSystemUser)
   const setSelectedSystemUser = useSettingsStore((state) => state.setSelectedSystemUser)
 
@@ -56,6 +67,11 @@ export default function AuthGate() {
       if (!nextStatus.authenticated && typeof window !== 'undefined') {
         const loginError = new URLSearchParams(window.location.search).get('loginError')
         if (loginError) {
+          autoLoginBlockedRef.current = true
+          autoLoginAttemptedRef.current = true
+          setRememberPassword(false)
+          setPassword('')
+          void disableAutomaticLogin()
           setError(loginError === 'rate-limited'
             ? translationRef.current('auth.rateLimited')
             : translationRef.current('auth.signInFailed'))
@@ -78,6 +94,8 @@ export default function AuthGate() {
   useEffect(() => {
     const handleAuthRequired = () => {
       disconnectWebSocket()
+      autoLoginAttemptedRef.current = false
+      autoLoginBlockedRef.current = false
       setPassword('')
       setError(t('auth.expired'))
       setGateState('unauthenticated')
@@ -86,11 +104,16 @@ export default function AuthGate() {
     return () => window.removeEventListener(AUTH_REQUIRED_EVENT, handleAuthRequired)
   }, [t])
 
-  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
-    event.preventDefault()
-    if (submitting) return
+  const performLogin = useCallback(async (
+    credentials: SavedLogin,
+    remember: boolean,
+    automatic: boolean,
+  ) => {
+    if (loginInFlightRef.current) return
+    loginInFlightRef.current = true
     setSubmitting(true)
     setSelectingBackend(true)
+    setAutomaticLogin(automatic)
     setError(null)
     try {
       const selectedBackend = await selectFastestBackend()
@@ -98,27 +121,63 @@ export default function AuthGate() {
         throw new Error(t('auth.noBackendAvailable'))
       }
       if (!isCurrentBackend(selectedBackend.address)) {
-        submitLoginToBackend(selectedBackend.address, { username, password })
+        if (remember) await saveLogin(credentials)
+        else await disableAutomaticLogin()
+        submitLoginToBackend(selectedBackend.address, credentials)
         return
       }
       setSelectingBackend(false)
-      const nextStatus = await login({ username, password })
+      const nextStatus = await login(credentials)
+      if (remember) await saveLogin(credentials)
+      else await disableAutomaticLogin()
       applyAvailableSystemUser(nextStatus)
       setStatus(nextStatus)
       setPassword('')
       setGateState('authenticated')
     } catch (cause) {
+      if (automatic) {
+        await disableAutomaticLogin()
+        setRememberPassword(false)
+        setPassword('')
+      }
       setError(cause instanceof Error ? cause.message : t('auth.signInFailed'))
     } finally {
+      loginInFlightRef.current = false
       setSelectingBackend(false)
+      setAutomaticLogin(false)
       setSubmitting(false)
     }
+  }, [applyAvailableSystemUser, t])
+
+  useEffect(() => {
+    if (
+      gateState !== 'unauthenticated' ||
+      submitting ||
+      autoLoginAttemptedRef.current ||
+      autoLoginBlockedRef.current
+    ) return
+    autoLoginAttemptedRef.current = true
+    void loadSavedLogin().then((savedLogin) => {
+      if (!savedLogin || autoLoginBlockedRef.current) return
+      setUsername(savedLogin.username)
+      setPassword(savedLogin.password)
+      setRememberPassword(true)
+      void performLogin(savedLogin, true, true)
+    })
+  }, [gateState, performLogin, submitting])
+
+  const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    void performLogin({ username, password }, rememberPassword, false)
   }
 
   const handleSignOut = useCallback(async () => {
     setError(null)
     try {
       await logout()
+      autoLoginAttemptedRef.current = true
+      autoLoginBlockedRef.current = true
+      await disableAutomaticLogin()
       disconnectWebSocket()
       setStatus((current) => ({
         required: true,
@@ -127,6 +186,7 @@ export default function AuthGate() {
         defaultSystemUser: current?.defaultSystemUser,
       }))
       setPassword('')
+      setRememberPassword(false)
       setGateState('unauthenticated')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : t('auth.signOutFailed'))
@@ -235,6 +295,7 @@ export default function AuthGate() {
                   autoFocus
                 />
               </label>
+
               <label className="block">
                 <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.1em] text-secondary">{t('auth.password')}</span>
                 <input
@@ -249,6 +310,23 @@ export default function AuthGate() {
                 />
               </label>
 
+              <label className="flex cursor-pointer items-start gap-2.5 text-xs text-secondary">
+                <input
+                  className="mt-0.5 h-4 w-4 shrink-0 accent-accent"
+                  name="rememberPassword"
+                  type="checkbox"
+                  checked={rememberPassword}
+                  onChange={(event) => setRememberPassword(event.target.checked)}
+                  disabled={submitting}
+                />
+                <span>
+                  <span className="block text-primary">{t('auth.rememberPassword')}</span>
+                  <span className="mt-0.5 block text-[10px] leading-4 text-muted">
+                    {t('auth.rememberPasswordHelp')}
+                  </span>
+                </span>
+              </label>
+
               {error && (
                 <p className="border-l-2 border-danger bg-danger/10 px-3 py-2 text-xs leading-5 text-danger" role="alert">
                   {error}
@@ -256,11 +334,13 @@ export default function AuthGate() {
               )}
 
               <button type="submit" className="btn btn-primary h-[44px] w-full text-sm" disabled={submitting}>
-                {selectingBackend
-                  ? t('auth.selectingBackend')
-                  : submitting
-                    ? t('auth.loggingIn')
-                    : t('auth.title')}
+                {automaticLogin
+                  ? t('auth.automaticLogin')
+                  : selectingBackend
+                    ? t('auth.selectingBackend')
+                    : submitting
+                      ? t('auth.loggingIn')
+                      : t('auth.title')}
               </button>
             </form>
           )}

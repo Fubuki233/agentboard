@@ -18,8 +18,20 @@ internal class CompletionNotificationBridge(
   private val activity: Activity,
   private val serverAddresses: List<String>,
 ) {
+  private val loginCredentialStore = LoginCredentialStore(activity)
+
   @JavascriptInterface
   fun getServerAddresses(): String = JSONArray(serverAddresses).toString()
+
+  @JavascriptInterface
+  fun getSavedLogin(): String = loginCredentialStore.read().orEmpty()
+
+  @JavascriptInterface
+  fun saveLogin(username: String, password: String): Boolean =
+    loginCredentialStore.save(username, password)
+
+  @JavascriptInterface
+  fun clearSavedLogin() = loginCredentialStore.clear()
 
   @JavascriptInterface
   fun postMessage(rawMessage: String) {

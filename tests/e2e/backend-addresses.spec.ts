@@ -59,6 +59,9 @@ test('shows fixed address latency in login settings and posts login to the faste
 
   await page.goto('/')
   await expect(page.getByRole('heading', { name: 'Login' })).toBeVisible()
+  await expect(page.getByRole('checkbox', {
+    name: 'Save password and sign in automatically',
+  })).toBeVisible()
   await page.getByRole('button', { name: 'Settings' }).click()
 
   const dialog = page.getByRole('dialog', { name: 'Settings' })
@@ -79,7 +82,7 @@ test('shows fixed address latency in login settings and posts login to the faste
 
   await dialog.getByRole('button', { name: 'Close' }).click()
   await page.getByLabel('Username').fill('agentboard')
-  await page.getByLabel('Password').fill('secret-value')
+  await page.getByLabel('Password', { exact: true }).fill('secret-value')
 
   const loginRequestPromise = page.waitForRequest('https://fast.example/api/auth/login')
   await page.getByRole('button', { name: 'Login' }).click()
@@ -89,4 +92,61 @@ test('shows fixed address latency in login settings and posts login to the faste
   expect(loginRequest.url()).not.toContain('secret-value')
   expect(loginRequest.postData()).toContain('username=agentboard')
   expect(loginRequest.postData()).toContain('password=secret-value')
+})
+
+test('automatically signs in with a saved Android credential after probing the backend', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.ReactNativeWebView = {
+      postMessage: () => {},
+      getServerAddresses: () => JSON.stringify([window.location.origin]),
+      getSavedLogin: () => JSON.stringify({
+        username: 'remembered-user',
+        password: 'remembered-password',
+      }),
+      saveLogin: () => true,
+      clearSavedLogin: () => {},
+    } as unknown as typeof window.ReactNativeWebView
+  })
+  await page.route('**/api/auth/status', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      required: true,
+      authenticated: false,
+      systemUsers: ['tester'],
+      defaultSystemUser: 'tester',
+    }),
+  }))
+  await page.route('**/api/health', (route) => route.fulfill({
+    status: 200,
+    headers: { 'Access-Control-Allow-Origin': '*' },
+    contentType: 'application/json',
+    body: JSON.stringify({ ok: true }),
+  }))
+  await page.route('**/api/auth/login', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({
+      required: true,
+      authenticated: true,
+      username: 'remembered-user',
+      systemUsers: ['tester'],
+      defaultSystemUser: 'tester',
+    }),
+  }))
+
+  const loginRequestPromise = page.waitForRequest((request) =>
+    new URL(request.url()).pathname === '/api/auth/login'
+  )
+  await page.goto('/')
+  const loginRequest = await loginRequestPromise
+
+  expect(loginRequest.method()).toBe('POST')
+  expect(loginRequest.postDataJSON()).toEqual({
+    username: 'remembered-user',
+    password: 'remembered-password',
+  })
+  await expect(page.getByRole('heading', { name: 'Agentboard' })).toBeVisible()
 })
