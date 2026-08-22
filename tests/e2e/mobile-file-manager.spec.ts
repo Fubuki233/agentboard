@@ -36,6 +36,17 @@ test('mobile file manager fits the viewport and downloads a file', async ({ page
   await expect(preview.locator('pre')).toContainText('# Agentboard')
   await preview.getByRole('button', { name: 'Reader' }).click()
   await expect(reader).toBeVisible()
+  const previewImage = reader.getByRole('button', {
+    name: 'Agentboard workspace with pinned and hidden sessions',
+  })
+  await expect(previewImage).toBeVisible()
+  await previewImage.click()
+  await expect(page.getByTestId('image-lightbox')).toBeVisible()
+  await page.getByTestId('image-lightbox').getByRole('button', { name: 'Close' }).click()
+  await expect(page.getByTestId('image-lightbox')).toBeHidden()
+  const highlightedCode = reader.locator('code.hljs').first()
+  await highlightedCode.scrollIntoViewIfNeeded()
+  await expect(highlightedCode).toBeVisible()
   await expect(preview.getByRole('link', { name: 'Download README.md' })).toBeVisible()
   await preview.getByRole('button', { name: 'Close' }).click()
   await expect(preview).toBeHidden()

@@ -4,7 +4,8 @@ import { renderToStaticMarkup } from 'react-dom/server'
 import { formatFileSize } from '../components/FileManagerModal'
 import FileManagerEntries from '../components/FileManagerEntries'
 import FilePreviewModal, { resolveMarkdownAssetPath } from '../components/FilePreviewModal'
-import MarkdownContent from '../components/MarkdownContent'
+import MarkdownDocumentContent from '../components/MarkdownDocumentContent'
+import { highlightMarkdownCode } from '../lib/markdownHighlight'
 
 describe('file manager formatting', () => {
   test('formats byte sizes for the file table', () => {
@@ -53,15 +54,28 @@ describe('file manager formatting', () => {
   })
 
   test('renders Markdown documents as a readable GFM document', () => {
-    const html = renderToStaticMarkup(createElement(MarkdownContent, {
-      content: '# Guide\n\nSome **bold** text.\n\n| Name | Value |\n| --- | --- |\n| A | 1 |',
-      variant: 'document',
+    const html = renderToStaticMarkup(createElement(MarkdownDocumentContent, {
+      content: '# Guide\n\nSome **bold** text.\n\n| Name | Value |\n| --- | --- |\n| A | 1 |\n\n<img src="assets/demo.png" alt="Demo" onerror="alert(1)" />\n\n```js\nconst answer = 42\n```',
+      onImageOpen: () => {},
     }))
 
     expect(html).toContain('<h1')
     expect(html).toContain('<strong')
     expect(html).toContain('<table')
+    expect(html).toContain('aria-label="Demo"')
     expect(html).not.toContain('**bold**')
+    expect(html).not.toContain('onerror')
+  })
+
+  test('highlights fenced code without trusting source markup', () => {
+    const highlighted = highlightMarkdownCode('const answer = 42', 'language-js')
+    expect(highlighted?.language).toBe('javascript')
+    expect(highlighted?.html).toContain('hljs-keyword')
+    expect(highlighted?.html).toContain('hljs-number')
+
+    const html = highlightMarkdownCode('<script>alert(1)</script>', 'language-html')?.html ?? ''
+    expect(html).not.toContain('<script>')
+    expect(html).toContain('&lt;')
   })
 
   test('resolves local Markdown images without allowing external image requests', () => {

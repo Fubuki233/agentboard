@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { describeFilePreview, isMarkdownFileName } from '@shared/filePreview'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import { DownloadIcon, FileIcon, XCloseIcon } from './LocalIcons'
-import MarkdownContent from './MarkdownContent'
+import MarkdownDocumentContent from './MarkdownDocumentContent'
 
 interface FilePreviewModalProps {
   sessionId: string
@@ -85,10 +85,24 @@ export default function FilePreviewModal({
   const [truncated, setTruncated] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [markdownView, setMarkdownView] = useState<'reader' | 'source'>('reader')
+  const [enlargedImage, setEnlargedImage] = useState<{ src: string; alt: string } | null>(null)
 
   useEffect(() => {
     setMarkdownView('reader')
+    setEnlargedImage(null)
   }, [path])
+
+  useEffect(() => {
+    if (!enlargedImage) return
+    const handleKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== 'Escape') return
+      event.preventDefault()
+      event.stopImmediatePropagation()
+      setEnlargedImage(null)
+    }
+    window.addEventListener('keydown', handleKeyDown, true)
+    return () => window.removeEventListener('keydown', handleKeyDown, true)
+  }, [enlargedImage])
 
   useEffect(() => {
     if (descriptor.kind !== 'text') {
@@ -208,11 +222,11 @@ export default function FilePreviewModal({
           )}
           {descriptor.kind === 'text' && markdown && markdownView === 'reader' && !error && (
             <article className="min-h-full p-4 md:p-8" data-testid="markdown-reader">
-              <MarkdownContent
+              <MarkdownDocumentContent
                 content={textContent}
-                variant="document"
                 className="mx-auto max-w-3xl"
                 resolveImageUrl={resolveMarkdownImageUrl}
+                onImageOpen={(src, alt) => setEnlargedImage({ src, alt })}
               />
             </article>
           )}
@@ -221,9 +235,10 @@ export default function FilePreviewModal({
               <img
                 src={previewUrl}
                 alt={name}
-                className="max-h-full max-w-full object-contain shadow-xl"
+                className="max-h-full max-w-full cursor-zoom-in object-contain shadow-xl"
                 onLoad={finishMediaLoad}
                 onError={failMediaLoad}
+                onClick={() => setEnlargedImage({ src: previewUrl, alt: name })}
               />
             </div>
           )}
@@ -259,6 +274,33 @@ export default function FilePreviewModal({
           </p>
         )}
       </div>
+
+      {enlargedImage && (
+        <div
+          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/90 p-3 md:p-8"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('files.imagePreview')}
+          data-testid="image-lightbox"
+          onMouseDown={(event) => {
+            if (event.target === event.currentTarget) setEnlargedImage(null)
+          }}
+        >
+          <img
+            src={enlargedImage.src}
+            alt={enlargedImage.alt}
+            className="max-h-full max-w-full object-contain"
+          />
+          <button
+            type="button"
+            className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-md border border-white/20 bg-black/70 text-white hover:bg-black md:right-6 md:top-6"
+            onClick={() => setEnlargedImage(null)}
+            aria-label={t('common.close')}
+          >
+            <XCloseIcon width={18} height={18} />
+          </button>
+        </div>
+      )}
     </div>
   )
 }

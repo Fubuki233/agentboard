@@ -91,6 +91,15 @@
 
   /* Accent */
   --accent: #3b82f6;
+
+  /* Markdown syntax highlighting */
+  --syntax-comment: #8b949e;
+  --syntax-keyword: #ff7b72;
+  --syntax-string: #a5d6ff;
+  --syntax-number: #79c0ff;
+  --syntax-title: #d2a8ff;
+  --syntax-variable: #ffa657;
+  --syntax-meta: #8b949e;
 }
 
 /* Light theme */
@@ -120,6 +129,15 @@
 
   /* Accent */
   --accent: #2563eb;
+
+  /* Markdown syntax highlighting */
+  --syntax-comment: #6e7781;
+  --syntax-keyword: #cf222e;
+  --syntax-string: #0a3069;
+  --syntax-number: #0550ae;
+  --syntax-title: #8250df;
+  --syntax-variable: #953800;
+  --syntax-meta: #57606a;
 }
 
 * {
@@ -262,6 +280,61 @@ body {
   .scrollbar-gutter-stable {
     scrollbar-gutter: stable;
   }
+}
+
+.markdown-content .hljs-comment,
+.markdown-content .hljs-quote {
+  color: var(--syntax-comment);
+  font-style: italic;
+}
+
+.markdown-content .hljs-keyword,
+.markdown-content .hljs-selector-tag,
+.markdown-content .hljs-literal,
+.markdown-content .hljs-type {
+  color: var(--syntax-keyword);
+}
+
+.markdown-content .hljs-string,
+.markdown-content .hljs-regexp,
+.markdown-content .hljs-addition,
+.markdown-content .hljs-attribute {
+  color: var(--syntax-string);
+}
+
+.markdown-content .hljs-number,
+.markdown-content .hljs-symbol,
+.markdown-content .hljs-bullet {
+  color: var(--syntax-number);
+}
+
+.markdown-content .hljs-title,
+.markdown-content .hljs-section,
+.markdown-content .hljs-name,
+.markdown-content .hljs-selector-id,
+.markdown-content .hljs-selector-class {
+  color: var(--syntax-title);
+}
+
+.markdown-content .hljs-variable,
+.markdown-content .hljs-template-variable,
+.markdown-content .hljs-params,
+.markdown-content .hljs-built_in {
+  color: var(--syntax-variable);
+}
+
+.markdown-content .hljs-meta,
+.markdown-content .hljs-doctag,
+.markdown-content .hljs-deletion {
+  color: var(--syntax-meta);
+}
+
+.markdown-content .hljs-strong {
+  font-weight: 700;
+}
+
+.markdown-content .hljs-emphasis {
+  font-style: italic;
 }
 
 /* Status bar indicator */

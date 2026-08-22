@@ -1,18 +1,35 @@
-import { useEffect, useState } from 'react'
-import ReactMarkdown, { type Components } from 'react-markdown'
+import {
+  useEffect,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from 'react'
+import ReactMarkdown, { type Components, type Options as ReactMarkdownOptions } from 'react-markdown'
 import remarkBreaks from 'remark-breaks'
 import remarkGfm from 'remark-gfm'
+import type { HighlightedMarkdownCode } from '../lib/markdownHighlight'
 
 export type MarkdownContentVariant = 'compact' | 'document'
 
-interface MarkdownContentProps {
+export interface MarkdownContentProps {
   content: string
   variant?: MarkdownContentVariant
   className?: string
   resolveImageUrl?: (source: string) => string | null
+  onImageOpen?: (source: string, alt: string) => void
+  rehypePlugins?: ReactMarkdownOptions['rehypePlugins']
 }
 
-function MarkdownImage({ alt, src }: { alt?: string; src?: string }) {
+function MarkdownImage({
+  alt,
+  src,
+  onOpen,
+}: {
+  alt?: string
+  src?: string
+  onOpen?: (source: string, alt: string) => void
+}) {
   const [failed, setFailed] = useState(false)
 
   useEffect(() => {
@@ -27,7 +44,33 @@ function MarkdownImage({ alt, src }: { alt?: string; src?: string }) {
     )
   }
 
-  return (
+  const open = (event: MouseEvent | KeyboardEvent) => {
+    if (!onOpen) return
+    event.preventDefault()
+    event.stopPropagation()
+    onOpen(src, alt ?? '')
+  }
+
+  return onOpen ? (
+    <span
+      role="button"
+      tabIndex={0}
+      className="my-4 inline-block max-w-full cursor-zoom-in rounded-md outline-none ring-accent focus-visible:ring-2"
+      aria-label={alt || 'Preview image'}
+      onClick={open}
+      onKeyDown={(event) => {
+        if (event.key === 'Enter' || event.key === ' ') open(event)
+      }}
+    >
+      <img
+        src={src}
+        alt={alt ?? ''}
+        loading="lazy"
+        className="max-w-full rounded-md border border-border"
+        onError={() => setFailed(true)}
+      />
+    </span>
+  ) : (
     <img
       src={src}
       alt={alt ?? ''}
@@ -36,6 +79,37 @@ function MarkdownImage({ alt, src }: { alt?: string; src?: string }) {
       onError={() => setFailed(true)}
     />
   )
+}
+
+function MarkdownCode({ className, children }: { className?: string; children?: ReactNode }) {
+  const source = String(children ?? '')
+  const isBlock = (className?.includes('language-') ?? false) || source.includes('\n')
+  const [highlighted, setHighlighted] = useState<HighlightedMarkdownCode | null>(null)
+
+  useEffect(() => {
+    if (!isBlock || !className?.includes('language-')) {
+      setHighlighted(null)
+      return
+    }
+    let active = true
+    void import('../lib/markdownHighlight').then(({ highlightMarkdownCode }) => {
+      if (active) setHighlighted(highlightMarkdownCode(source, className))
+    })
+    return () => {
+      active = false
+    }
+  }, [className, isBlock, source])
+
+  if (highlighted) {
+    return (
+      <code
+        className={`hljs language-${highlighted.language}`}
+        dangerouslySetInnerHTML={{ __html: highlighted.html }}
+      />
+    )
+  }
+  if (isBlock) return <code className={className}>{children}</code>
+  return <code className="rounded bg-surface px-1 py-0.5 text-[0.9em] text-primary">{children}</code>
 }
 
 function createMarkdownComponents(variant: MarkdownContentVariant): Components {
@@ -101,12 +175,7 @@ function createMarkdownComponents(variant: MarkdownContentVariant): Components {
         {children}
       </pre>
     ),
-    code: ({ className, children }) => {
-      const text = String(children ?? '')
-      const isBlock = (className?.includes('language-') ?? false) || text.includes('\n')
-      if (isBlock) return <code className={className}>{children}</code>
-      return <code className="rounded bg-surface px-1 py-0.5 text-[0.9em] text-primary">{children}</code>
-    },
+    code: ({ className, children }) => <MarkdownCode className={className}>{children}</MarkdownCode>,
     table: ({ children }) => (
       <div className={document ? 'my-5 overflow-x-auto' : 'my-2 overflow-x-auto'}>
         <table className={`w-full border-collapse ${document ? 'text-sm' : 'text-xs'}`}>{children}</table>
@@ -128,24 +197,30 @@ export default function MarkdownContent({
   variant = 'compact',
   className = '',
   resolveImageUrl,
+  onImageOpen,
+  rehypePlugins,
 }: MarkdownContentProps) {
   const baseComponents = variant === 'document' ? documentComponents : compactComponents
-  const components = resolveImageUrl
+  const components = resolveImageUrl || onImageOpen
     ? {
         ...baseComponents,
         img: ({ alt, src }: { alt?: string; src?: string }) => (
-          <MarkdownImage alt={alt} src={src ? resolveImageUrl(src) ?? undefined : undefined} />
+          <MarkdownImage
+            alt={alt}
+            src={src && resolveImageUrl ? resolveImageUrl(src) ?? undefined : src}
+            onOpen={onImageOpen}
+          />
         ),
       }
     : baseComponents
   const typography = variant === 'document' ? 'text-[15px] leading-7' : 'text-sm leading-6'
 
   return (
-    <div className={`min-w-0 break-words text-primary [overflow-wrap:anywhere] ${typography} ${className}`.trim()}>
+    <div className={`markdown-content min-w-0 break-words text-primary [overflow-wrap:anywhere] ${typography} ${className}`.trim()}>
       <ReactMarkdown
         remarkPlugins={[remarkGfm, remarkBreaks]}
+        rehypePlugins={rehypePlugins}
         components={components}
-        skipHtml={variant === 'document'}
       >
         {content}
       </ReactMarkdown>
