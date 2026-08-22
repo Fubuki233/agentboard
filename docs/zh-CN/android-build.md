@@ -26,6 +26,8 @@ AGENTBOARD_DEFAULT_URLS='http://192.168.1.20:4040,https://agentboard.example.com
 ./gradlew assembleDebug
 ```
 
+Gradle 同时支持服务端使用的 `AGENTBOARD_SERVER_URLS`。若进程环境中没有这两个变量，构建会依次从仓库 `.env` 和 `~/.config/agentboard/agentboard.env` 中仅读取地址字段；可通过 `AGENTBOARD_ENV_FILE` 指定其他 env 文件。显式进程环境始终优先，最终地址会写入 APK 的 `BuildConfig.DEFAULT_SERVER_URLS`。
+
 应用启动时会通过 `/api/health` 并行测试两个内置地址，并自动打开延迟最低的可用服务器。手机和电脑端的网页设置页都会以固定的“地址 1 / 地址 2”展示测速延迟，界面不允许编辑地址；点击登录时会再次测速，并把登录安全地提交到最快地址后跳转。请在每个后端使用 `AGENTBOARD_SERVER_URLS` 配置相同的两个地址，供桌面浏览器发现地址并校验跨地址登录来源。原有的单地址变量 `AGENTBOARD_DEFAULT_URL` 继续兼容移动端构建。
 
 可选的“保存密码并自动登录”开关会把 Android 登录信息保存为 AES-GCM 密文，加密密钥始终保留在 Android Keystore 中；退出登录会清除已保存的登录信息。电脑端在浏览器支持时使用其原生凭据管理器，密码不会写入 Web Storage。
@@ -58,4 +60,4 @@ ANDROID_KEY_PASSWORD='<key-password>' \
 - `ANDROID_KEY_ALIAS`；
 - `ANDROID_KEY_PASSWORD`。
 
-可选 repository variable `AGENTBOARD_DEFAULT_URLS` 用于内置最多两个自动测速候选地址，`AGENTBOARD_DEFAULT_URL` 可继续作为单地址回退。整个构建不需要 Expo 或 EAS 凭据。
+可选 repository variable `AGENTBOARD_DEFAULT_URLS` 或 `AGENTBOARD_SERVER_URLS` 用于内置最多两个自动测速候选地址，`AGENTBOARD_DEFAULT_URL` 可继续作为单地址回退。整个构建不需要 Expo 或 EAS 凭据。

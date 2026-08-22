@@ -26,6 +26,8 @@ AGENTBOARD_DEFAULT_URLS='http://192.168.1.20:4040,https://agentboard.example.com
 ./gradlew assembleDebug
 ```
 
+Gradle also accepts the server-side `AGENTBOARD_SERVER_URLS` variable. If neither variable is exported, the build reads only these address keys from the repository `.env` and then `~/.config/agentboard/agentboard.env`. Set `AGENTBOARD_ENV_FILE` to use a different env file. Explicit process environment values always take precedence, and the resolved addresses are written into `BuildConfig.DEFAULT_SERVER_URLS` in the APK.
+
 On startup, the app probes both built-in addresses through `/api/health` in parallel and opens the fastest reachable server. The same fixed Address 1 / Address 2 choices and their measured latency appear in the web Settings screen on mobile and desktop. Addresses cannot be edited in the UI; Login probes again and securely posts the sign-in to the fastest server before redirecting there. Set the same pair through `AGENTBOARD_SERVER_URLS` on each backend so desktop clients can discover them and cross-address login origins can be verified. The singular `AGENTBOARD_DEFAULT_URL` remains supported for existing mobile builds.
 
 The optional **Save password and sign in automatically** control stores Android credentials as AES-GCM ciphertext whose key remains in Android Keystore. Signing out clears the saved credential. Desktop browsers use their native credential manager when supported; the password is never written to web storage.
@@ -58,4 +60,4 @@ Without signing secrets, the workflow uploads `agentboard-android-debug`. To pro
 - `ANDROID_KEY_ALIAS`;
 - `ANDROID_KEY_PASSWORD`.
 
-The optional repository variable `AGENTBOARD_DEFAULT_URLS` embeds up to two candidates for automatic selection. `AGENTBOARD_DEFAULT_URL` remains available as a single-address fallback. Expo and EAS credentials are not required.
+The optional repository variables `AGENTBOARD_DEFAULT_URLS` or `AGENTBOARD_SERVER_URLS` embed up to two candidates for automatic selection. `AGENTBOARD_DEFAULT_URL` remains available as a single-address fallback. Expo and EAS credentials are not required.
