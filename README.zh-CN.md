@@ -1,35 +1,137 @@
 # Agentboard
 
-Agentboard 是面向 Claude、Codex、Pi 等 AI Agent TUI 的 tmux 网页控制台。完整功能与环境变量说明以 [English README](README.md) 为准；本文介绍多用户、中文界面、Android 与通知功能的使用方法。
+[English](README.md) · **简体中文** · [日本語](README.ja.md)
 
-## 网页界面语言
+Agentboard 是面向 Claude Code、Codex、Pi 等 Agent TUI 的 `tmux` 网页工作台。它运行在你的电脑或服务器上，可通过桌面浏览器、手机、PWA 或原生 Android 应用统一管理 Agent。
 
-登录页右上角和 Settings 顶部都可以选择 `English` 或 `简体中文`。语言保存在当前浏览器的 `agentboard-language` 本地偏好中：
+<p align="center">
+  <img src="assets/agentboard-workspace.png" alt="支持置顶与隐藏会话的 Agentboard 工作台" width="100%" />
+</p>
 
-- 刷新、重新登录后保持不变；
-- 不跟随共享网页账号；
-- 不跟随所选 Unix 用户；
-- 找不到翻译键时回退英文。
+## 核心功能
+
+- **实时 Agent 工作台**：发现本机及 SSH 主机上的 tmux 窗口，直接操作终端，并显示工作中、等待输入和请求授权等状态。
+- **有意义的会话标题**：本地索引可用时，优先复用 Codex CLI 生成的标题或 `/rename` 名称，不再使用无意义编号。
+- **共享网页登录、隔离 Unix 用户**：多人可共用一个 Agentboard 网页账号，每个浏览器独立选择非 root 服务器用户；Home、tmux、会话、目录选择和新建路径均按 Unix 用户隔离。
+- **持久化置顶与隐藏**：可把运行中的会话置顶，或放进可折叠的隐藏栏；刷新及重新登录后仍保留，并按所选 Unix 用户分别存储。
+- **工作完成通知**：Agent 每结束一轮工作，就发送包含会话标题和最新终端内容摘要的系统通知。
+- **桌面与移动端控制**：支持快捷键、移动端快捷键栏、图片粘贴、tmux 鼠标模式、鼠标滚轮/触摸板转发和移动端会话抽屉。
+- **英文与简体中文界面**：可在登录页或设置页切换，语言选择仅保存在当前浏览器。
+- **休眠与历史会话**：关闭 tmux 窗口后保留会话记录，需要时一键唤醒。
+
+## 新界面截图
+
+| 登录页：语言与服务器用户 | 设置页：浏览器本地偏好 |
+| --- | --- |
+| <img src="assets/agentboard-login.png" alt="中文登录页与服务器用户选择" /> | <img src="assets/agentboard-settings.png" alt="语言和服务器用户设置" /> |
+
+| 工作完成通知 | 移动端会话抽屉 |
+| --- | --- |
+| <img src="assets/agentboard-notifications.png" alt="工作完成通知设置" /> | <img src="assets/agentboard-mobile.png" alt="移动端会话抽屉" width="300" /> |
+
+## 安装
+
+需要安装 `tmux`。远程访问建议使用 [Tailscale](https://tailscale.com/download) 或其他可信网络。
+
+```bash
+# Homebrew
+brew tap gbasin/tap
+brew install agentboard
+agentboard
+
+# npm
+npm install -g @gbasin/agentboard
+agentboard
+
+# 临时运行
+npx @gbasin/agentboard
+```
+
+打开 `http://localhost:4040`。长期运行可参考 [systemd](systemd/README.md) 或 [launchd](launchd/README.md)。
+
+### 从源码运行
+
+需要 Bun 1.3.14 或更高版本。
+
+```bash
+bun install
+bun run dev
+```
+
+生产模式：`bun run build && bun run start`。
+
+## 安全远程访问
+
+Agentboard 提供真实 Shell，因此非本机访问必须配置密码认证和明确的 Host 白名单。
+
+```bash
+read -rsp "Agentboard password: " AGENTBOARD_PASSWORD; echo
+printf '%s' "$AGENTBOARD_PASSWORD" | bun run auth:hash
+unset AGENTBOARD_PASSWORD
+```
+
+只保存输出的 Argon2id 哈希，不要保存明文密码：
+
+```dotenv
+AGENTBOARD_AUTH_USERNAME=agentboard
+AGENTBOARD_AUTH_PASSWORD_HASH='$argon2id$...'
+AGENTBOARD_ALLOWED_HOSTS=console.example.com,100.64.0.4
+```
+
+推荐通过 Tailscale 直接访问。若部署到公网，请使用 HTTPS、强独立密码并限制入站流量。
 
 ## 共享登录与 Unix 用户隔离
 
-通过 `AGENTBOARD_SYSTEM_USERS=zyh,sr,mzt` 配置允许选择的普通 Unix 用户，`root` 始终被拒绝。多人可以使用同一个 Agentboard 网页账号，但每个浏览器独立保存所选服务器用户。会话、tmux server、目录浏览、默认路径和最近路径均按 Unix 用户隔离。
+配置允许使用的普通 Unix 用户；`root` 始终被拒绝。
 
-## 工作完成通知
+```dotenv
+AGENTBOARD_SYSTEM_USERS=alice,bob
+AGENTBOARD_SYSTEM_USER_SSH_HOST=127.0.0.1
+AGENTBOARD_SYSTEM_USER_SSH_PORT=22
+```
 
-Agent 从 `working` 变为 `waiting` 时可发送系统通知：标题使用 Codex/Agent 会话标题，正文使用服务器从最新 tmux pane 输出生成的清理后摘要。可在 Settings → Notifications 中开关。
-
-- 普通浏览器使用 Web Notification；首次启用需要浏览器授权。
-- 原生 Android 客户端把网页事件转换为系统通知。
-详见 [通知说明](docs/zh-CN/notifications.md)。
+运行 Agentboard 的服务账号需要能够免密 SSH 到这些本机用户。随后登录页和设置页会显示服务器用户选择器。每个浏览器独立保存选择；切换后会重新载入对应用户的 tmux 工作区，并把目录选择器切换到该用户的 Home。
 
 ## Android APK
 
-Android 客户端位于 `apps/mobile`，使用原生 Kotlin 和系统 WebView，直接复用服务器提供的现有网页、登录、终端和语言资源。
+`apps/mobile` 中的原生 Kotlin 客户端通过同源 WebView 复用现有 Agentboard 界面，并把工作完成事件转成 Android 系统通知。
 
 ```bash
 cd apps/mobile
 ./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 
-GitHub Actions 会在 `main`/`master` 推送时直接构建并上传 APK；配置 Android 签名 secrets 后生成可持续升级的正式 APK。具体的本地构建、产物位置和签名配置见 [Android 构建说明](docs/zh-CN/android-build.md)。
+调试 APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。推送到 `main` 或 `master` 后，GitHub Actions 也会自动构建 APK；配置签名 secrets 后可生成可持续升级的正式 APK。详见 [Android 构建说明](docs/zh-CN/android-build.md)。
+
+## 常用配置
+
+| 变量 | 用途 |
+| --- | --- |
+| `PORT`、`HOSTNAME` | HTTP 端口和监听地址；默认 `4040` 和本机 |
+| `TMUX_SESSION` | Agentboard 管理的 tmux 会话名；默认 `agentboard` |
+| `AGENTBOARD_SYSTEM_USERS` | 允许选择的非 root Unix 用户列表 |
+| `DISCOVER_PREFIXES` | 按前缀限制发现的外部 tmux 会话 |
+| `ALLOW_KILL_EXTERNAL_PREFIXES` | 允许在网页中结束匹配前缀的本机外部会话 |
+| `AGENTBOARD_PREFER_WINDOW_NAME=true` | 外部会话优先使用明确的 tmux 窗口名 |
+| `AGENTBOARD_REMOTE_HOSTS` | 需要监控的 SSH 主机列表 |
+| `AGENTBOARD_AUTH_*` | 网页登录、会话、Cookie、Host 与 Origin 安全配置 |
+
+完整配置模板见 [.env.example](.env.example)，高级终端与远程主机选项可参考源码注释。
+
+## 快捷键
+
+| 操作 | macOS | Windows/Linux |
+| --- | --- | --- |
+| 上一个 / 下一个会话 | `Ctrl+Option+[` / `]` | `Ctrl+Shift+[` / `]` |
+| 跳转到会话 1–9 | `Ctrl+Option+1..9` | `Ctrl+Shift+1..9` |
+| 新建会话 | `Ctrl+Option+N` | `Ctrl+Shift+N` |
+| 结束会话 | `Ctrl+Option+X` | `Ctrl+Shift+X` |
+
+## 使用指南
+
+- [工作完成通知](docs/zh-CN/notifications.md)
+- [Android 构建与签名](docs/zh-CN/android-build.md)
+- [PWA 安装](docs/pwa-install.md)
+- [Linux systemd 服务](systemd/README.md) · [macOS launchd 服务](launchd/README.md)
+
+Agentboard 使用 [MIT License](LICENSE)。
