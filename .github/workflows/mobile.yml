@@ -1,0 +1,126 @@
+name: Mobile
+
+on:
+  push:
+    branches: [master, main]
+    tags: ['v*']
+    paths:
+      - 'apps/mobile/**'
+      - 'public/icons/**'
+      - '.github/workflows/mobile.yml'
+  pull_request:
+    branches: [master, main]
+    paths:
+      - 'apps/mobile/**'
+      - 'public/icons/**'
+      - '.github/workflows/mobile.yml'
+  workflow_dispatch:
+    inputs:
+      profile:
+        description: EAS build profile
+        required: true
+        default: preview
+        type: choice
+        options:
+          - preview
+          - production
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: apps/mobile
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020  # v7.0.0
+        with:
+          node-version: '22.13.0'
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
+        with:
+          bun-version-file: .bun-version
+
+      - name: Install mobile dependencies
+        run: bun install --frozen-lockfile
+
+      - name: Type check
+        run: bun run typecheck
+
+      - name: Check Expo dependencies and config
+        run: bun run check
+
+      - name: Export Android bundle
+        run: bun run export:android
+
+  eas-build:
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
+    needs: validate
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: apps/mobile
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+      EXPO_PUBLIC_EAS_PROJECT_ID: ${{ vars.EXPO_EAS_PROJECT_ID }}
+      EXPO_PUBLIC_AGENTBOARD_URL: ${{ vars.EXPO_PUBLIC_AGENTBOARD_URL }}
+      BUILD_PROFILE: ${{ inputs.profile || 'production' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020  # v7.0.0
+        with:
+          node-version: '22.13.0'
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6  # v2.2.0
+        with:
+          bun-version-file: .bun-version
+
+      - name: Check EAS credentials
+        id: credentials
+        shell: bash
+        run: |
+          if [ -n "$EXPO_TOKEN" ] && [ -n "$EXPO_PUBLIC_EAS_PROJECT_ID" ]; then
+            echo "configured=true" >> "$GITHUB_OUTPUT"
+          elif [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "Missing EXPO_TOKEN secret or EXPO_EAS_PROJECT_ID repository variable" >&2
+            exit 1
+          else
+            echo "configured=false" >> "$GITHUB_OUTPUT"
+            echo "Skipping tag build because EAS credentials are not configured"
+          fi
+
+      - name: Install mobile dependencies
+        if: steps.credentials.outputs.configured == 'true'
+        run: bun install --frozen-lockfile
+
+      - name: Build with EAS
+        if: steps.credentials.outputs.configured == 'true'
+        run: bun x eas-cli@latest build --platform android --profile "$BUILD_PROFILE" --non-interactive --wait --json > eas-build.json
+
+      - name: Download Android artifact
+        if: steps.credentials.outputs.configured == 'true'
+        shell: bash
+        run: |
+          BUILD_URL=$(jq -r 'if type == "array" then .[0].artifacts.buildUrl else .artifacts.buildUrl end' eas-build.json)
+          if [ -z "$BUILD_URL" ] || [ "$BUILD_URL" = "null" ]; then
+            echo "EAS did not return an Android artifact URL" >&2
+            exit 1
+          fi
+          if [ "$BUILD_PROFILE" = "preview" ]; then
+            OUTPUT_FILE="agentboard-android.apk"
+          else
+            OUTPUT_FILE="agentboard-android.aab"
+          fi
+          curl --fail --location "$BUILD_URL" --output "$OUTPUT_FILE"
+          echo "artifact=$OUTPUT_FILE" >> "$GITHUB_ENV"
+
+      - name: Upload Android artifact
+        if: steps.credentials.outputs.configured == 'true'
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a  # v7.0.1
+        with:
+          name: agentboard-android-${{ env.BUILD_PROFILE }}
+          path: apps/mobile/${{ env.artifact }}
