@@ -1,6 +1,7 @@
-node_modules/
-.expo/
-dist/
+/.gradle/
+/build/
+/app/build/
+/local.properties
 *.jks
 *.keystore
 google-services.json

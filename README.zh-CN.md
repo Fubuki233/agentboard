@@ -20,19 +20,16 @@ Agentboard 是面向 Claude、Codex、Pi 等 AI Agent TUI 的 tmux 网页控制�
 Agent 从 `working` 变为 `waiting` 时可发送系统通知：标题使用 Codex/Agent 会话标题，正文使用服务器从最新 tmux pane 输出生成的清理后摘要。可在 Settings → Notifications 中开关。
 
 - 普通浏览器使用 Web Notification；首次启用需要浏览器授权。
-- Expo Android 壳把网页事件转换为 `expo-notifications` 本地通知。
+- 原生 Android 客户端把网页事件转换为系统通知。
 详见 [通知说明](docs/zh-CN/notifications.md)。
 
 ## Android APK
 
-Android 客户端位于 `apps/mobile`，使用 Expo SDK 57 和 `react-native-webview`，直接复用服务器提供的现有网页、登录、终端和语言资源。
+Android 客户端位于 `apps/mobile`，使用原生 Kotlin 和系统 WebView，直接复用服务器提供的现有网页、登录、终端和语言资源。
 
 ```bash
 cd apps/mobile
-bun install --frozen-lockfile
-bun run typecheck
-bun run check
-bun run export:android
+./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 
-EAS 的 `preview` profile 生成可侧载 APK，`production` profile 生成 AAB。具体的本地运行、GitHub Actions 与凭据配置见 [Android 构建说明](docs/zh-CN/android-build.md)。
+GitHub Actions 会在 `main`/`master` 推送时直接构建并上传 APK；配置 Android 签名 secrets 后生成可持续升级的正式 APK。具体的本地构建、产物位置和签名配置见 [Android 构建说明](docs/zh-CN/android-build.md)。

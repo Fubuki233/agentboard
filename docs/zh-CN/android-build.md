@@ -1,43 +1,50 @@
 # Android 构建
 
-Agentboard Android 客户端使用 Expo SDK 57，并打开服务器提供的 Agentboard 界面。应用支持服务器选择、安全保存设备偏好、限制 WebView 导航来源和工作完成系统通知；登录、Unix 用户选择和终端界面与网页一致。
+Agentboard 在 `apps/mobile` 提供原生 Kotlin Android 客户端。应用通过同源 WebView 打开服务器界面，在设备本地保存所选服务器地址，支持英文和简体中文，并将 Agent 工作完成事件转换为 Android 系统通知。
 
-## 本地验证
+应用支持 `http://` 和 `https://` 服务器地址。HTTP 适合受信任的局域网或 Tailscale 环境；公网部署应使用 HTTPS。
 
-需要 Bun 1.3.14+ 和 Node 22.13+。
+## 本地构建
 
-```bash
-cd apps/mobile
-bun install --frozen-lockfile
-bun run typecheck
-bun run check
-bun run export:android
-```
-
-使用 `bun run start` 启动 Metro，或在 Android 模拟器/开发构建中运行 `bun run android`。首次启动输入手机可以访问的 Agentboard `http://` 或 `https://` 地址。局域网/Tailscale 可使用 HTTP，公网部署应使用 HTTPS。
-
-## EAS APK/AAB
-
-先将应用关联到 Expo 项目，再提供项目 ID：
+安装 JDK 17 和 Android SDK Platform 35，然后执行：
 
 ```bash
 cd apps/mobile
-EXPO_PUBLIC_EAS_PROJECT_ID=<uuid> bun run build:apk
-EXPO_PUBLIC_EAS_PROJECT_ID=<uuid> bun run build:aab
+./gradlew testDebugUnitTest lintDebug assembleDebug
 ```
 
-- `preview`：内部发布，生成可侧载 APK；
-- `production`：自动递增构建号，生成 AAB；
-- `EXPO_PUBLIC_AGENTBOARD_URL` 可选，不设置时由用户首次启动输入服务器。
+可安装的测试 APK 位于 `app/build/outputs/apk/debug/app-debug.apk`，可通过 Android Studio 或以下命令安装：
 
-Android keystore、Expo token 和服务凭据不得提交到仓库，签名凭据交给 EAS 管理。
+```bash
+adb install -r app/build/outputs/apk/debug/app-debug.apk
+```
+
+构建时设置 `AGENTBOARD_DEFAULT_URL` 可以预填首次启动的服务器地址；用户仍可在应用中切换并保存地址。
+
+## 签名的正式 APK
+
+通过环境变量提供 Android 私有 keystore，然后构建 release：
+
+```bash
+cd apps/mobile
+ANDROID_KEYSTORE_PATH=/secure/path/agentboard.jks \
+ANDROID_KEYSTORE_PASSWORD='<store-password>' \
+ANDROID_KEY_ALIAS='<key-alias>' \
+ANDROID_KEY_PASSWORD='<key-password>' \
+./gradlew assembleRelease
+```
+
+签名 APK 位于 `app/build/outputs/apk/release/app-release.apk`。后续版本必须继续使用同一个 keystore，已安装应用才能直接升级。不要提交 keystore 或密码。
 
 ## GitHub Actions
 
-`.github/workflows/mobile.yml` 在 PR 和默认分支 push 中执行无凭据验证。手动/tag 云构建需要：
+`.github/workflows/mobile.yml` 会在相关 Pull Request 以及每次推送到 `main` 或 `master` 时直接执行原生 Gradle 测试、lint 和 APK 构建。APK 会保留在工作流运行页面的 **Artifacts** 中 14 天。
 
-- GitHub secret：`EXPO_TOKEN`；
-- GitHub repository variable：`EXPO_EAS_PROJECT_ID`；
-- 可选 variable：`EXPO_PUBLIC_AGENTBOARD_URL`。
+未配置签名时，工作流上传 `agentboard-android-debug`。要生成可持续升级的正式 APK，请配置以下 GitHub Actions secrets：
 
-手动选择 `preview` 会上传 APK workflow artifact，`production` 会上传 AAB；tag 默认使用 `production`。
+- `ANDROID_KEYSTORE_BASE64`：Base64 编码后的 keystore 文件；
+- `ANDROID_KEYSTORE_PASSWORD`；
+- `ANDROID_KEY_ALIAS`；
+- `ANDROID_KEY_PASSWORD`。
+
+可选 repository variable `AGENTBOARD_DEFAULT_URL` 用于预填服务器地址。整个构建不需要 Expo 或 EAS 凭据。

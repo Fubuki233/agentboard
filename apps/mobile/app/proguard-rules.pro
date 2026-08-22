@@ -1,0 +1,1 @@
+# The app intentionally has no custom shrinking rules yet.

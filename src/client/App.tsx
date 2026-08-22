@@ -167,7 +167,7 @@ export default function App({
   useVisualViewport()
 
   // Browsers only allow the permission prompt from a user gesture. The native
-  // Expo bridge requests its own permission and returns immediately here.
+  // Android bridge requests its own permission and returns immediately here.
   useEffect(() => {
     if (!notifyOnCompletion || typeof document === 'undefined') return
     if (typeof document.addEventListener !== 'function') return

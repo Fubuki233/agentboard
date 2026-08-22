@@ -90,7 +90,7 @@ For persistent deployment, see [systemd/README.md](systemd/README.md) (Linux) or
 ### Localization, Android, and notifications
 
 - The web UI supports English and Simplified Chinese. Choose a language on the Login or Settings screen; the choice is stored only in that browser and is independent of the selected Unix user.
-- A thin Expo Android client lives in `apps/mobile`. It reuses the hosted Agentboard UI through a same-origin WebView and keeps the selected server address in device secure storage.
+- A thin native Kotlin Android client lives in `apps/mobile`. It reuses the hosted Agentboard UI through a same-origin WebView and keeps the selected server address on the device.
 - When a session changes from `working` to `waiting`, Agentboard can send a system notification whose title is the session title and whose body is a sanitized summary of the latest pane output. Enable or disable this under Settings → Notifications.
 - [Android build guide](docs/android-build.md) · [Completion notifications](docs/notifications.md) · [中文说明](README.zh-CN.md)
 

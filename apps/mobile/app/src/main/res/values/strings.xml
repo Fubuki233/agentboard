@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">Agentboard</string>
+  <string name="server_title">Agentboard server</string>
+  <string name="server_prompt">Enter the Agentboard address reachable from this device.</string>
+  <string name="server_placeholder">http://100.x.x.x:4040</string>
+  <string name="connect">Connect</string>
+  <string name="change_server">Change server</string>
+  <string name="retry">Retry</string>
+  <string name="invalid_server">Enter a valid http:// or https:// address.</string>
+  <string name="load_failed">Unable to load Agentboard. Check the address and network.</string>
+  <string name="notification_channel_name">Agent completions</string>
+  <string name="notification_channel_description">Notifications when an agent finishes a work cycle</string>
+</resources>

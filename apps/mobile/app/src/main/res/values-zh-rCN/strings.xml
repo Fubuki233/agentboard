@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">Agentboard</string>
+  <string name="server_title">Agentboard 服务器</string>
+  <string name="server_prompt">输入此设备能够访问的 Agentboard 地址。</string>
+  <string name="server_placeholder">http://100.x.x.x:4040</string>
+  <string name="connect">连接</string>
+  <string name="change_server">切换服务器</string>
+  <string name="retry">重试</string>
+  <string name="invalid_server">请输入有效的 http:// 或 https:// 地址。</string>
+  <string name="load_failed">无法加载 Agentboard，请检查地址和网络。</string>
+  <string name="notification_channel_name">Agent 工作完成</string>
+  <string name="notification_channel_description">Agent 每次结束一轮工作时发送通知</string>
+</resources>
