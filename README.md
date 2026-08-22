@@ -87,6 +87,10 @@ Then open `http://localhost:4040`. Remote-device access requires the authenticat
 
 For persistent deployment, see [systemd/README.md](systemd/README.md) (Linux) or [launchd/README.md](launchd/README.md) (macOS).
 
+### Design proposals
+
+- [Localization, Android APK, and push notification implementation plan (简体中文)](docs/localization-android-push-plan.zh-CN.md)
+
 ### From source
 
 Requires **Bun 1.3.14+** (see [Troubleshooting](#troubleshooting)).
