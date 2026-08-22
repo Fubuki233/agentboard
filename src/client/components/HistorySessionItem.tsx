@@ -15,7 +15,7 @@ interface HistorySessionItemProps {
   showSessionIdPrefix: boolean
   showProjectName: boolean
   showLastUserMessage: boolean
-  onResume: (sessionId: string) => void
+  onResume?: (sessionId: string) => void
   onPreview: (session: AgentSession) => void
 }
 
@@ -89,19 +89,21 @@ export default memo(function HistorySessionItem({
       onContextMenu={handleContextMenu}
     >
       {/* Play icon for quick wake - absolutely positioned, appears on hover */}
-      <button
-        type="button"
-        className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted opacity-0 hover:text-primary group-hover:opacity-100"
-        title={t('preview.wakeDirectly')}
-        onClick={(e) => {
-          e.stopPropagation()
-          onResume(session.sessionId)
-        }}
-      >
-        ▶
-      </button>
+      {onResume && (
+        <button
+          type="button"
+          className="absolute right-3 top-1/2 -translate-y-1/2 text-xs text-muted opacity-0 hover:text-primary group-hover:opacity-100"
+          title={t('preview.wakeDirectly')}
+          onClick={(e) => {
+            e.stopPropagation()
+            onResume(session.sessionId)
+          }}
+        >
+          ▶
+        </button>
+      )}
       {/* pl-2.5 matches active session content padding (clears status bar space) */}
-      <div className="flex flex-col gap-0.5 pl-2.5 group-hover:pr-4">
+      <div className={`flex flex-col gap-0.5 pl-2.5 ${onResume ? 'group-hover:pr-4' : ''}`}>
         {/* Line 1: Icon + Name + Session ID + Time */}
         <div className="flex items-center gap-2">
           <AgentIcon

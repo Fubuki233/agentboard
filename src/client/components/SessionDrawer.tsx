@@ -14,6 +14,7 @@ interface SessionDrawerProps {
   isOpen: boolean
   onClose: () => void
   sessions: Session[]
+  activeAgentSessions?: AgentSession[]
   hibernatingSessions?: AgentSession[]
   historySessions?: AgentSession[]
   selectedSessionId: string | null
@@ -33,6 +34,7 @@ export default function SessionDrawer({
   isOpen,
   onClose,
   sessions,
+  activeAgentSessions = [],
   hibernatingSessions = [],
   historySessions = [],
   selectedSessionId,
@@ -159,6 +161,7 @@ export default function SessionDrawer({
       >
         <SessionList
           sessions={sessions}
+          activeAgentSessions={activeAgentSessions}
           hibernatingSessions={hibernatingSessions}
           historySessions={historySessions}
           selectedSessionId={selectedSessionId}

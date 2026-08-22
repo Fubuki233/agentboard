@@ -116,4 +116,29 @@ describe('HistorySessionItem', () => {
       renderer.unmount()
     })
   })
+
+  test('does not offer wake for an active history record', () => {
+    let renderer!: TestRenderer.ReactTestRenderer
+    act(() => {
+      renderer = TestRenderer.create(
+        <HistorySessionItem
+          session={{ ...baseSession, isActive: true }}
+          showSessionIdPrefix={false}
+          showProjectName={false}
+          showLastUserMessage={false}
+          onPreview={() => {}}
+        />
+      )
+    })
+
+    expect(
+      renderer.root
+        .findAllByType('button')
+        .some((button) => button.props.title === 'Wake directly')
+    ).toBe(false)
+
+    act(() => {
+      renderer.unmount()
+    })
+  })
 })

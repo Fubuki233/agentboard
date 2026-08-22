@@ -25,7 +25,13 @@ import Edit05Icon from '@untitledui-icons/react/line/esm/Edit05Icon'
 import Moon01Icon from '@untitledui-icons/react/line/esm/Moon01Icon'
 import PlusIcon from '@untitledui-icons/react/line/esm/PlusIcon'
 import type { AgentSession, Session, SessionKillSource } from '@shared/types'
-import { getSessionOrderKey, getUniqueHosts, getUniqueProjects, sortSessions } from '../utils/sessions'
+import {
+  getAgentHistory,
+  getSessionOrderKey,
+  getUniqueHosts,
+  getUniqueProjects,
+  sortSessions,
+} from '../utils/sessions'
 import { formatRelativeTime } from '../utils/time'
 import { getPathLeaf } from '../utils/sessionLabel'
 import { getSessionIdShort } from '../utils/sessionId'
@@ -53,6 +59,7 @@ import { useAppTranslation } from '../i18n/useAppTranslation'
 
 interface SessionListProps {
   sessions: Session[]
+  activeAgentSessions?: AgentSession[]
   hibernatingSessions?: AgentSession[]
   historySessions?: AgentSession[]
   selectedSessionId: string | null
@@ -88,6 +95,7 @@ function useTimestampRefresh() {
 
 export default function SessionList({
   sessions,
+  activeAgentSessions = [],
   hibernatingSessions = [],
   historySessions = [],
   selectedSessionId,
@@ -123,6 +131,10 @@ export default function SessionList({
     () => [...hibernatingSessions, ...historySessions],
     [hibernatingSessions, historySessions]
   )
+  const agentHistory = useMemo(
+    () => getAgentHistory(activeAgentSessions, hibernatingSessions, historySessions),
+    [activeAgentSessions, hibernatingSessions, historySessions]
+  )
 
   // Reset pagination when history panel is collapsed
   useEffect(() => {
@@ -139,7 +151,11 @@ export default function SessionList({
     sessions.length,
     EXIT_DURATION
   )
-  const [historyCounterBump, clearHistoryCounterBump] = useCounterBump(historySessions.length, EXIT_DURATION, true)
+  const [historyCounterBump, clearHistoryCounterBump] = useCounterBump(
+    agentHistory.length,
+    EXIT_DURATION,
+    true
+  )
 
   // Track newly added sessions for entry animations
   const prevActiveIdsRef = useRef<Set<string>>(new Set(sessions.map((s) => s.id)))
@@ -395,7 +411,7 @@ export default function SessionList({
   }, [hibernatingSessions, projectFilters, hostFilters])
 
   const filteredHistorySessions = useMemo(() => {
-    let next = historySessions
+    let next = agentHistory
     if (projectFilters.length > 0) {
       next = next.filter((session) => projectFilters.includes(session.projectPath))
     }
@@ -403,7 +419,7 @@ export default function SessionList({
       next = next.filter((session) => hostFilters.includes(session.host ?? ''))
     }
     return next
-  }, [historySessions, projectFilters, hostFilters])
+  }, [agentHistory, projectFilters, hostFilters])
 
   const hiddenPermissionCount = useMemo(() => {
     if (projectFilters.length === 0) return 0
@@ -804,12 +820,12 @@ export default function SessionList({
               <div className="py-1">
                 {filteredHistorySessions.slice(0, historyLimit).map((session) => (
                   <HistorySessionItem
-                    key={session.sessionId}
+                    key={`${session.host ?? ''}:${session.sessionId}`}
                     session={session}
                     showSessionIdPrefix={showSessionIdPrefix}
                     showProjectName={showProjectName}
                     showLastUserMessage={showLastUserMessage}
-                    onResume={(sessionId) => onResume?.(sessionId)}
+                    onResume={!session.isActive ? onResume : undefined}
                     onPreview={setPreviewSession}
                   />
                 ))}
@@ -843,10 +859,14 @@ export default function SessionList({
         <SessionPreviewModal
           session={previewSession}
           onClose={() => setPreviewSession(null)}
-          onResume={(sessionId) => {
-            setPreviewSession(null)
-            onResume?.(sessionId)
-          }}
+          onResume={
+            !previewSession.isActive && onResume
+              ? (sessionId) => {
+                  setPreviewSession(null)
+                  onResume(sessionId)
+                }
+              : undefined
+          }
         />
       )}
     </aside>

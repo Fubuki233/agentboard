@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import type { AgentSession, Session } from '@shared/types'
-import { getUniqueProjects } from '../utils/sessions'
+import { getAgentHistory, getUniqueProjects } from '../utils/sessions'
 
 const baseSession: Session = {
   id: 'session-1',
@@ -61,5 +61,64 @@ describe('getUniqueProjects', () => {
     ]
 
     expect(getUniqueProjects(sessions, history)).toEqual([])
+  })
+})
+
+describe('getAgentHistory', () => {
+  test('includes every agent bucket and sorts by latest output time', () => {
+    const active = makeHistory({
+      sessionId: 'active',
+      isActive: true,
+      lastActivityAt: '2024-01-01T03:00:00.000Z',
+    })
+    const hibernating = makeHistory({
+      sessionId: 'hibernating',
+      isPinned: true,
+      lastActivityAt: '2024-01-01T01:00:00.000Z',
+    })
+    const history = makeHistory({
+      sessionId: 'history',
+      lastActivityAt: '2024-01-01T02:00:00.000Z',
+    })
+
+    expect(
+      getAgentHistory([active], [hibernating], [history]).map(
+        (session) => session.sessionId
+      )
+    ).toEqual(['active', 'history', 'hibernating'])
+  })
+
+  test('deduplicates transient bucket overlap and prefers active state', () => {
+    const dormantCopy = makeHistory({
+      sessionId: 'shared',
+      displayName: 'stale',
+      isActive: false,
+      lastActivityAt: '2024-01-01T01:00:00.000Z',
+    })
+    const activeCopy = makeHistory({
+      sessionId: 'shared',
+      displayName: 'fresh',
+      isActive: true,
+      lastActivityAt: '2024-01-01T02:00:00.000Z',
+    })
+
+    expect(getAgentHistory([activeCopy], [], [dormantCopy])).toEqual([
+      activeCopy,
+    ])
+  })
+
+  test('uses a deterministic session id order when output times match', () => {
+    const sameTime = '2024-01-01T01:00:00.000Z'
+
+    expect(
+      getAgentHistory(
+        [],
+        [],
+        [
+          makeHistory({ sessionId: 'zebra', lastActivityAt: sameTime }),
+          makeHistory({ sessionId: 'alpha', lastActivityAt: sameTime }),
+        ]
+      ).map((session) => session.sessionId)
+    ).toEqual(['alpha', 'zebra'])
   })
 })

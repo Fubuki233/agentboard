@@ -67,6 +67,50 @@ export function sortSessions(
   })
 }
 
+function getAgentSessionIdentity(session: AgentSession): string {
+  return `${session.host ?? ''}\u0000${session.sessionId}`
+}
+
+function parseAgentActivity(value: string): number {
+  const timestamp = Date.parse(value)
+  return Number.isFinite(timestamp) ? timestamp : 0
+}
+
+/**
+ * Build the complete agent transcript timeline shown in History.
+ *
+ * A session can briefly be present in more than one bucket while snapshots are
+ * crossing the WebSocket. Later buckets win so the active record carries the
+ * freshest state, while the final list is always ordered by latest log output.
+ */
+export function getAgentHistory(
+  activeSessions: AgentSession[],
+  hibernatingSessions: AgentSession[],
+  historySessions: AgentSession[]
+): AgentSession[] {
+  const byIdentity = new Map<string, AgentSession>()
+
+  for (const session of historySessions) {
+    byIdentity.set(getAgentSessionIdentity(session), session)
+  }
+  for (const session of hibernatingSessions) {
+    byIdentity.set(getAgentSessionIdentity(session), session)
+  }
+  for (const session of activeSessions) {
+    byIdentity.set(getAgentSessionIdentity(session), session)
+  }
+
+  return Array.from(byIdentity.values()).toSorted((a, b) => {
+    const activityDifference =
+      parseAgentActivity(b.lastActivityAt) - parseAgentActivity(a.lastActivityAt)
+    if (activityDifference !== 0) return activityDifference
+
+    const sessionDifference = a.sessionId.localeCompare(b.sessionId)
+    if (sessionDifference !== 0) return sessionDifference
+    return (a.host ?? '').localeCompare(b.host ?? '')
+  })
+}
+
 export function getUniqueProjects(
   sessions: Session[],
   historySessions: AgentSession[]

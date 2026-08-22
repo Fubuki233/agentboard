@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
-import type { Session } from '@shared/types'
+import type { AgentSession, Session } from '@shared/types'
 import ProjectFilterDropdown from '../components/ProjectFilterDropdown'
 import SessionList from '../components/SessionList'
 import { useSettingsStore } from '../stores/settingsStore'
@@ -69,6 +69,23 @@ const baseSession: Session = {
   source: 'managed',
 }
 
+function makeAgentSession(
+  sessionId: string,
+  lastActivityAt: string,
+  isActive = false
+): AgentSession {
+  return {
+    sessionId,
+    logFilePath: `/tmp/${sessionId}.jsonl`,
+    projectPath: '/tmp/alpha',
+    agentType: 'claude',
+    displayName: sessionId,
+    createdAt: '2024-01-01T00:00:00.000Z',
+    lastActivityAt,
+    isActive,
+  }
+}
+
 describe('SessionList project filters', () => {
   test('marks hidden permission sessions when filters exclude them', () => {
     useSettingsStore.setState({ projectFilters: ['/tmp/visible'], hostFilters: [] })
@@ -99,6 +116,50 @@ describe('SessionList project filters', () => {
       expect.arrayContaining(['/tmp/visible', '/tmp/hidden'])
     )
     expect(dropdown.props.hasHiddenPermissions).toBe(true)
+
+    act(() => {
+      renderer.unmount()
+    })
+  })
+
+  test('shows all agent records in latest-output order', () => {
+    useSettingsStore.setState({ historySessionsExpanded: true })
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    act(() => {
+      renderer = TestRenderer.create(
+        <SessionList
+          sessions={[]}
+          activeAgentSessions={[
+            makeAgentSession('active', '2024-01-01T03:00:00.000Z', true),
+          ]}
+          hibernatingSessions={[
+            makeAgentSession('hibernating', '2024-01-01T01:00:00.000Z'),
+          ]}
+          historySessions={[
+            makeAgentSession('history', '2024-01-01T02:00:00.000Z'),
+          ]}
+          selectedSessionId={null}
+          loading={false}
+          error={null}
+          onSelect={() => {}}
+          onRename={() => {}}
+          onResume={() => {}}
+        />
+      )
+    })
+
+    const historyRows = renderer.root.findAllByProps({ title: 'Click to preview' })
+    const historyNames = historyRows.map((row) => {
+      const name = row.findAllByType('span').find(
+        (span) => span.props.className?.includes('text-sm font-medium text-primary')
+      )
+      return name?.children.join('')
+    })
+
+    expect(historyNames).toEqual(['active', 'history', 'hibernating'])
+    expect(historyRows[0]?.findAllByProps({ title: 'Wake directly' })).toHaveLength(0)
+    expect(historyRows[1]?.findAllByProps({ title: 'Wake directly' })).toHaveLength(1)
 
     act(() => {
       renderer.unmount()

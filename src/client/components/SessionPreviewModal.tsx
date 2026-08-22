@@ -9,7 +9,7 @@ import { useAppTranslation } from '../i18n/useAppTranslation'
 interface SessionPreviewModalProps {
   session: AgentSession
   onClose: () => void
-  onResume: (sessionId: string) => void
+  onResume?: (sessionId: string) => void
 }
 
 export default function SessionPreviewModal({
@@ -26,7 +26,7 @@ export default function SessionPreviewModal({
 
   // useCallback keeps the keydown effect from re-binding on every render.
   const handleResume = useCallback(() => {
-    if (previewState.loading) return
+    if (previewState.loading || !onResume) return
     onResume(session.sessionId)
   }, [previewState.loading, onResume, session.sessionId])
 
@@ -35,14 +35,14 @@ export default function SessionPreviewModal({
       if (e.key === 'Escape') {
         e.stopPropagation()
         onClose()
-      } else if (e.key === 'Enter') {
+      } else if (e.key === 'Enter' && onResume) {
         e.preventDefault()
         handleResume()
       }
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [handleResume, onClose])
+  }, [handleResume, onClose, onResume])
 
   // Focus trap
   useEffect(() => {
@@ -94,14 +94,16 @@ export default function SessionPreviewModal({
           <button type="button" onClick={onClose} className="btn">
             {t('common.cancel')}
           </button>
-          <button
-            type="button"
-            onClick={handleResume}
-            className="btn btn-primary"
-            disabled={previewState.loading}
-          >
-            {t('common.wake')}
-          </button>
+          {onResume && (
+            <button
+              type="button"
+              onClick={handleResume}
+              className="btn btn-primary"
+              disabled={previewState.loading}
+            >
+              {t('common.wake')}
+            </button>
+          )}
         </div>
       </div>
     </div>
