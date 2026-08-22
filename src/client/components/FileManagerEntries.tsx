@@ -14,6 +14,7 @@ interface FileManagerEntriesProps {
   sessionId: string
   systemUser: string
   onOpenDirectory: (path: string) => void
+  onPreview: (entry: ManagedFileEntry) => void
   onRename: (entry: ManagedFileEntry) => void
   onDelete: (entry: ManagedFileEntry) => void
 }
@@ -35,7 +36,7 @@ function FileActions({
   systemUser,
   onRename,
   onDelete,
-}: Omit<FileManagerEntriesProps, 'entries' | 'onOpenDirectory'> & { entry: ManagedFileEntry }) {
+}: Omit<FileManagerEntriesProps, 'entries' | 'onOpenDirectory' | 'onPreview'> & { entry: ManagedFileEntry }) {
   const { t } = useAppTranslation()
   return (
     <div className="flex shrink-0 items-center justify-end gap-1">
@@ -77,6 +78,7 @@ export default function FileManagerEntries({
   sessionId,
   systemUser,
   onOpenDirectory,
+  onPreview,
   onRename,
   onDelete,
 }: FileManagerEntriesProps) {
@@ -93,9 +95,10 @@ export default function FileManagerEntries({
           <li key={entry.path} className="min-w-0 px-3 py-3">
             <button
               type="button"
-              className={`flex w-full min-w-0 items-center gap-2 text-left ${entry.kind === 'directory' ? 'hover:text-accent' : 'cursor-default'}`}
-              onClick={() => entry.kind === 'directory' && onOpenDirectory(entry.path)}
-              title={entry.path}
+              className="flex w-full min-w-0 items-center gap-2 text-left hover:text-accent"
+              onClick={() => entry.kind === 'directory' ? onOpenDirectory(entry.path) : onPreview(entry)}
+              title={entry.kind === 'directory' ? entry.path : `${t('files.preview')}: ${entry.path}`}
+              aria-label={entry.kind === 'directory' ? entry.name : `${t('files.preview')} ${entry.name}`}
             >
               <EntryIcon entry={entry} />
               <span className="min-w-0 flex-1 truncate text-sm text-primary">{entry.name}</span>
@@ -135,9 +138,10 @@ export default function FileManagerEntries({
               <td className="min-w-0 px-4 py-2">
                 <button
                   type="button"
-                  className={`flex w-full min-w-0 items-center gap-2 text-left ${entry.kind === 'directory' ? 'hover:text-accent' : 'cursor-default'}`}
-                  onClick={() => entry.kind === 'directory' && onOpenDirectory(entry.path)}
-                  title={entry.path}
+                  className="flex w-full min-w-0 items-center gap-2 text-left hover:text-accent"
+                  onClick={() => entry.kind === 'directory' ? onOpenDirectory(entry.path) : onPreview(entry)}
+                  title={entry.kind === 'directory' ? entry.path : `${t('files.preview')}: ${entry.path}`}
+                  aria-label={entry.kind === 'directory' ? entry.name : `${t('files.preview')} ${entry.name}`}
                 >
                   <EntryIcon entry={entry} />
                   <span className="min-w-0 flex-1 truncate text-primary">{entry.name}</span>

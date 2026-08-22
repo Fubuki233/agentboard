@@ -14,6 +14,7 @@ import { useSettingsStore } from '../stores/settingsStore'
 import { copyText } from '../utils/copyText'
 import { getEffectiveModifier, matchesModifier } from '../utils/device'
 import { bracketedPaste, sanitizeImagePath } from '../utils/paste'
+import { detectFilePaths } from '../lib/filePathDetection'
 
 // Module-level snapshot cache: sessionId → serialized terminal content.
 // Survives component remounts and avoids stale-closure issues in effects.
@@ -67,6 +68,54 @@ export function sanitizeLink(text: string): string {
 
   stripTrailingPunctuation()
   return result
+}
+
+type XtermLinkProvider = Parameters<Terminal['registerLinkProvider']>[0]
+
+function createFilePathLinkProvider(
+  terminal: Terminal,
+  activate: (event: MouseEvent, path: string) => void,
+  hover: (event: MouseEvent, path: string) => void,
+  leave: () => void
+): XtermLinkProvider {
+  return {
+    provideLinks(bufferLineNumber, callback) {
+      const line = terminal.buffer.active.getLine(bufferLineNumber - 1)
+      if (!line) {
+        callback(undefined)
+        return
+      }
+      const text = line.translateToString(true)
+      const matches = detectFilePaths(text)
+      if (matches.length === 0) {
+        callback(undefined)
+        return
+      }
+
+      const cellAtStringIndex = (targetIndex: number): number => {
+        let stringIndex = 0
+        for (let cellIndex = 0; cellIndex < line.length; cellIndex += 1) {
+          const cell = line.getCell(cellIndex)
+          if (!cell || cell.getWidth() === 0) continue
+          const length = cell.getChars().length || 1
+          if (stringIndex + length > targetIndex) return cellIndex
+          stringIndex += length
+        }
+        return Math.max(0, line.length - 1)
+      }
+
+      callback(matches.map((match) => ({
+        range: {
+          start: { x: cellAtStringIndex(match.start) + 1, y: bufferLineNumber },
+          end: { x: cellAtStringIndex(match.end - 1) + 1, y: bufferLineNumber },
+        },
+        text: match.path,
+        activate,
+        hover,
+        leave,
+      })))
+    },
+  }
 }
 
 const getIsMac = () => typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform)
@@ -291,6 +340,8 @@ interface UseTerminalOptions {
   fontFamily: string
   useWebGL: boolean
   onScrollChange?: (isAtBottom: boolean) => void
+  onFilePathOpen?: (path: string) => void
+  filePathHint?: string
 }
 
 export function useTerminal({
@@ -309,6 +360,8 @@ export function useTerminal({
   fontFamily,
   useWebGL,
   onScrollChange,
+  onFilePathOpen,
+  filePathHint = 'Click to preview',
 }: UseTerminalOptions) {
   const isiOS = isIOSDevice()
   const containerRef = useRef<HTMLDivElement | null>(null)
@@ -317,6 +370,7 @@ export function useTerminal({
   const fitAddonRef = useRef<FitAddon | null>(null)
   const webglAddonRef = useRef<WebglAddon | null>(null)
   const webLinksAddonRef = useRef<WebLinksAddon | null>(null)
+  const filePathLinkProviderRef = useRef<ReturnType<Terminal['registerLinkProvider']> | null>(null)
   const linkTooltipRef = useRef<HTMLDivElement | null>(null)
   const searchAddonRef = useRef<SearchAddon | null>(null)
   const serializeAddonRef = useRef<SerializeAddon | null>(null)
@@ -375,7 +429,12 @@ export function useTerminal({
   const sendMessageRef = useRef(sendMessage)
   const agentTypeRef = useRef(agentType)
   const onScrollChangeRef = useRef(onScrollChange)
+  const onFilePathOpenRef = useRef(onFilePathOpen)
+  const filePathHintRef = useRef(filePathHint)
   const useWebGLRef = useRef(useWebGL)
+
+  onFilePathOpenRef.current = onFilePathOpen
+  filePathHintRef.current = filePathHint
 
   // Output buffering with idle-based flushing
   const outputBufferRef = useRef<string[]>([])
@@ -669,15 +728,15 @@ export function useTerminal({
       linkTooltipRef.current = tooltip
     }
 
-    const showTooltip = (event: MouseEvent, text: string) => {
+    const showTooltip = (event: MouseEvent, text: string, hint?: string) => {
       if (!terminal.element || !tooltip || !tooltipUrl || !tooltipHint) return
-      const sanitized = sanitizeLink(text)
+      const sanitized = hint ? text.trim() : sanitizeLink(text)
       if (!sanitized) return
       const rect = terminal.element.getBoundingClientRect()
       // Truncate long URLs
       const displayUrl = sanitized.length > 60 ? sanitized.slice(0, 57) + '...' : sanitized
       tooltipUrl.textContent = displayUrl
-      tooltipHint.textContent = `${getIsMac() ? '⌘' : 'Ctrl'}+click to open`
+      tooltipHint.textContent = hint ?? `${getIsMac() ? '⌘' : 'Ctrl'}+click to open`
       tooltip.style.left = `${event.clientX - rect.left + 10}px`
       tooltip.style.top = `${event.clientY - rect.top + 10}px`
       tooltip.style.display = 'block'
@@ -690,6 +749,7 @@ export function useTerminal({
     // Track the currently hovered link URL so we can open it on mousedown
     // before xterm.js sends mouse sequences to tmux that exit copy-mode
     let hoveredLinkUrl: string | null = null
+    let hoveredFilePath: string | null = null
     let linkOpenedOnMouseDown = false
     let linkOpenedResetTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -720,6 +780,15 @@ export function useTerminal({
     // xterm.js sends mouse sequences to tmux (exiting copy-mode) before the
     // link addon's click handler fires
     const handleLinkMouseDown = (e: MouseEvent) => {
+      if (hoveredFilePath) {
+        e.preventDefault()
+        e.stopPropagation()
+        linkOpenedOnMouseDown = true
+        onFilePathOpenRef.current?.(hoveredFilePath)
+        if (linkOpenedResetTimer) clearTimeout(linkOpenedResetTimer)
+        linkOpenedResetTimer = setTimeout(() => { linkOpenedOnMouseDown = false }, 100)
+        return
+      }
       if (hoveredLinkUrl && (e.metaKey || e.ctrlKey)) {
         e.preventDefault()
         e.stopPropagation()
@@ -746,6 +815,26 @@ export function useTerminal({
     )
     terminal.loadAddon(webLinksAddon)
     webLinksAddonRef.current = webLinksAddon
+
+    if (onFilePathOpenRef.current && typeof terminal.registerLinkProvider === 'function') {
+      const filePathLinkProvider = terminal.registerLinkProvider(createFilePathLinkProvider(
+        terminal,
+        (event, path) => {
+          if (linkOpenedOnMouseDown) return
+          event.preventDefault()
+          onFilePathOpenRef.current?.(path)
+        },
+        (event, path) => {
+          hoveredFilePath = path
+          showTooltip(event, path, filePathHintRef.current)
+        },
+        () => {
+          hoveredFilePath = null
+          hideTooltip()
+        }
+      ))
+      filePathLinkProviderRef.current = filePathLinkProvider
+    }
 
     // Paste interception state: each keydown creates a resolver that the
     // capture-phase paste listener fulfills with clipboardData text/metadata.
@@ -1051,6 +1140,7 @@ export function useTerminal({
       // Clean up link handling state
       if (linkOpenedResetTimer) clearTimeout(linkOpenedResetTimer)
       hoveredLinkUrl = null
+      hoveredFilePath = null
       // Remove link mousedown handler
       container.removeEventListener('mousedown', handleLinkMouseDown, true)
       // Remove paste intercept handler
@@ -1072,6 +1162,14 @@ export function useTerminal({
           // Ignore
         }
         webLinksAddonRef.current = null
+      }
+      if (filePathLinkProviderRef.current) {
+        try {
+          filePathLinkProviderRef.current.dispose()
+        } catch {
+          // Ignore
+        }
+        filePathLinkProviderRef.current = null
       }
       if (webglAddonRef.current) {
         try {

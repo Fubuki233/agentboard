@@ -20,6 +20,19 @@ test('mobile file manager fits the viewport and downloads a file', async ({ page
     documentWidth: document.documentElement.scrollWidth,
   }))).toEqual({ viewport: 390, documentWidth: 390 })
 
+  const previewResponsePromise = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === '/api/files/preview'
+  )
+  await dialog.getByRole('button', { name: 'Preview README.md' }).click()
+  expect((await previewResponsePromise).status()).toBe(200)
+
+  const preview = page.getByTestId('file-preview-modal')
+  await expect(preview).toBeVisible()
+  await expect(preview.locator('pre')).toContainText('# Agentboard')
+  await expect(preview.getByRole('link', { name: 'Download README.md' })).toBeVisible()
+  await preview.getByRole('button', { name: 'Close' }).click()
+  await expect(preview).toBeHidden()
+
   const downloadLink = dialog.getByRole('link', { name: /^Download / }).first()
   await expect(downloadLink).toBeVisible()
   const downloadPromise = page.waitForEvent('download')

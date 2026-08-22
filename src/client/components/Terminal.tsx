@@ -149,6 +149,7 @@ export default function Terminal({
   const [showEndConfirm, setShowEndConfirm] = useState(false)
   const [showMoreMenu, setShowMoreMenu] = useState(false)
   const [showFileManager, setShowFileManager] = useState(false)
+  const [initialPreviewPath, setInitialPreviewPath] = useState<string | null>(null)
   const [isDrawerOpen, setIsDrawerOpen] = useState(false)
   const [isRenaming, setIsRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState('')
@@ -209,6 +210,11 @@ export default function Terminal({
     onScrollChange: (isAtBottom) => {
       setShowScrollButton(!isAtBottom)
     },
+    onFilePathOpen: (path) => {
+      setInitialPreviewPath(path)
+      setShowFileManager(true)
+    },
+    filePathHint: t('files.pathDetected'),
   })
 
   const scrollToBottom = useCallback(() => {
@@ -1398,6 +1404,7 @@ export default function Terminal({
                     <button
                       onClick={() => {
                         setShowMoreMenu(false)
+                        setInitialPreviewPath(null)
                         setShowFileManager(true)
                       }}
                       className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary"
@@ -1490,7 +1497,11 @@ export default function Terminal({
           <FileManagerModal
             session={session}
             systemUser={session.systemUser || systemUser || ''}
-            onClose={() => setShowFileManager(false)}
+            initialPreviewPath={initialPreviewPath}
+            onClose={() => {
+              setShowFileManager(false)
+              setInitialPreviewPath(null)
+            }}
           />
         </Suspense>
       )}

@@ -2,10 +2,13 @@ import path from 'node:path'
 import fs from 'node:fs/promises'
 import type { Context, Hono } from 'hono'
 import type { ManagedFileEntry, ManagedFileListing, Session } from '../shared/types'
+import { describeFilePreview } from '../shared/filePreview'
 import { shellQuote } from './shellQuote'
 
 const MAX_FILE_ENTRIES = 500
 const MAX_FILE_BYTES = 200 * 1024 * 1024
+const MAX_TEXT_PREVIEW_BYTES = 1024 * 1024
+const MAX_BINARY_PREVIEW_BYTES = 20 * 1024 * 1024
 const REMOTE_TIMEOUT_MS = 120_000
 
 type FileErrorCode =
@@ -14,13 +17,14 @@ type FileErrorCode =
   | 'not_found'
   | 'conflict'
   | 'too_large'
+  | 'unsupported'
   | 'internal_error'
 
 class FileManagerError extends Error {
   constructor(
     readonly code: FileErrorCode,
     message: string,
-    readonly status: 400 | 403 | 404 | 409 | 413 | 500
+    readonly status: 400 | 403 | 404 | 409 | 413 | 415 | 500
   ) {
     super(message)
   }
@@ -51,7 +55,7 @@ action, requested_root, requested_path = sys.argv[1:4]
 root = os.path.realpath(os.path.expanduser(requested_root))
 
 def fail(code, message, exit_code):
-    stream = sys.stderr if action == "read" else sys.stdout
+    stream = sys.stderr if action in ("read", "preview") else sys.stdout
     print(json.dumps({"error": code, "message": message}), file=stream)
     raise SystemExit(exit_code)
 
@@ -152,6 +156,12 @@ try:
             fail("not_found", "Path is not a file", 4)
         with open(target, "rb") as source:
             shutil.copyfileobj(source, sys.stdout.buffer)
+    elif action == "preview":
+        if not os.path.isfile(target):
+            fail("not_found", "Path is not a file", 4)
+        limit = int(sys.argv[4]) if len(sys.argv) > 4 else ${MAX_TEXT_PREVIEW_BYTES}
+        with open(target, "rb") as source:
+            sys.stdout.buffer.write(source.read(limit))
     else:
         fail("invalid_request", "Unknown file action", 2)
 except PermissionError:
@@ -166,11 +176,12 @@ except Exception:
     fail("internal_error", "File operation failed", 7)
 `
 
-function statusForCode(code: FileErrorCode): 400 | 403 | 404 | 409 | 413 | 500 {
+function statusForCode(code: FileErrorCode): 400 | 403 | 404 | 409 | 413 | 415 | 500 {
   if (code === 'forbidden') return 403
   if (code === 'not_found') return 404
   if (code === 'conflict') return 409
   if (code === 'too_large') return 413
+  if (code === 'unsupported') return 415
   if (code === 'internal_error') return 500
   return 400
 }
@@ -309,6 +320,27 @@ function parseRemoteJson<T>(result: RemoteResult): T {
 function fileNameHeader(name: string): string {
   const fallback = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_') || 'download'
   return `attachment; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name)}`
+}
+
+function inlineFileNameHeader(name: string): string {
+  const fallback = name.replace(/[^\x20-\x7e]/g, '_').replace(/["\\]/g, '_') || 'preview'
+  return `inline; filename="${fallback}"; filename*=UTF-8''${encodeURIComponent(name)}`
+}
+
+function previewHeaders(
+  name: string,
+  contentType: string,
+  contentLength: number,
+  truncated: boolean
+): HeadersInit {
+  return {
+    'Content-Type': contentType,
+    'Content-Length': String(contentLength),
+    'Content-Disposition': inlineFileNameHeader(name),
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Agentboard-Preview-Truncated': truncated ? 'true' : 'false',
+  }
 }
 
 async function localMutation(
@@ -501,6 +533,67 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
           'Content-Disposition': fileNameHeader(path.basename(resolved.path)),
           'Cache-Control': 'no-store',
         },
+      })
+    } catch (error) {
+      return respondError(c, error)
+    }
+  })
+
+  app.get('/api/files/preview', async (c) => {
+    try {
+      const target = resolveTarget(c.req.query('sessionId') ?? '', c.req.query('systemUser') ?? '')
+      const requestedPath = c.req.query('path')?.trim() || ''
+      const descriptor = describeFilePreview(requestedPath)
+      if (descriptor.kind === 'unsupported') {
+        throw new FileManagerError('unsupported', 'Preview is not available for this file type', 415)
+      }
+      const previewLimit = descriptor.kind === 'text'
+        ? MAX_TEXT_PREVIEW_BYTES
+        : MAX_BINARY_PREVIEW_BYTES
+
+      if (target.remote) {
+        const info = parseRemoteJson<{ name: string; size: number }>(
+          await runRemote(target.remote, 'stat', target.root, requestedPath)
+        )
+        if (descriptor.kind !== 'text' && info.size > previewLimit) {
+          throw new FileManagerError('too_large', 'File is too large to preview', 413)
+        }
+        const contentLength = Math.min(info.size, previewLimit)
+        const result = await runRemote(
+          target.remote,
+          'preview',
+          target.root,
+          requestedPath,
+          String(previewLimit)
+        )
+        if (result.exitCode !== 0) {
+          throw new FileManagerError('internal_error', result.stderr.trim() || 'Preview failed', 500)
+        }
+        return new Response(result.stdout, {
+          headers: previewHeaders(
+            info.name,
+            descriptor.contentType,
+            contentLength,
+            info.size > previewLimit
+          ),
+        })
+      }
+
+      const resolved = await localExisting(target.root, requestedPath)
+      const stats = await fs.stat(resolved.path)
+      if (!stats.isFile()) throw new FileManagerError('not_found', 'Path is not a file', 404)
+      if (descriptor.kind !== 'text' && stats.size > previewLimit) {
+        throw new FileManagerError('too_large', 'File is too large to preview', 413)
+      }
+      const contentLength = Math.min(stats.size, previewLimit)
+      const file = Bun.file(resolved.path).slice(0, contentLength)
+      return new Response(file.stream(), {
+        headers: previewHeaders(
+          path.basename(resolved.path),
+          descriptor.contentType,
+          contentLength,
+          stats.size > previewLimit
+        ),
       })
     } catch (error) {
       return respondError(c, error)

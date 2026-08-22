@@ -99,6 +99,50 @@ describe('session file manager routes', () => {
     expect(await Bun.file(renamedPath).exists()).toBe(false)
   })
 
+  test('previews safe text and image types inline while keeping unsupported files downloadable', async () => {
+    const textPath = path.join(tempRoot, 'notes.md')
+    const imagePath = path.join(tempRoot, 'pixel.png')
+    const archivePath = path.join(tempRoot, 'bundle.zip')
+    await fs.writeFile(textPath, '# Preview')
+    await fs.writeFile(imagePath, new Uint8Array([0x89, 0x50, 0x4e, 0x47]))
+    await fs.writeFile(archivePath, 'archive')
+
+    const textResponse = await app.request(`/api/files/preview?${query(textPath)}`)
+    expect(textResponse.status).toBe(200)
+    expect(textResponse.headers.get('content-type')).toBe('text/plain; charset=utf-8')
+    expect(textResponse.headers.get('content-disposition')).toContain('inline')
+    expect(textResponse.headers.get('x-content-type-options')).toBe('nosniff')
+    expect(await textResponse.text()).toBe('# Preview')
+
+    const imageResponse = await app.request(`/api/files/preview?${query(imagePath)}`)
+    expect(imageResponse.status).toBe(200)
+    expect(imageResponse.headers.get('content-type')).toBe('image/png')
+    expect(Array.from(await imageResponse.bytes())).toEqual([0x89, 0x50, 0x4e, 0x47])
+
+    const unsupportedResponse = await app.request(`/api/files/preview?${query(archivePath)}`)
+    expect(unsupportedResponse.status).toBe(415)
+    expect(await unsupportedResponse.json()).toMatchObject({ error: 'unsupported' })
+
+    const downloadResponse = await app.request(`/api/files/download?${query(archivePath)}`)
+    expect(downloadResponse.status).toBe(200)
+    expect(await downloadResponse.text()).toBe('archive')
+  })
+
+  test('truncates large text previews without truncating downloads', async () => {
+    const largePath = path.join(tempRoot, 'large.log')
+    const size = 1024 * 1024 + 17
+    await fs.writeFile(largePath, 'x'.repeat(size))
+
+    const previewResponse = await app.request(`/api/files/preview?${query(largePath)}`)
+    expect(previewResponse.status).toBe(200)
+    expect(previewResponse.headers.get('x-agentboard-preview-truncated')).toBe('true')
+    expect((await previewResponse.bytes()).byteLength).toBe(1024 * 1024)
+
+    const downloadResponse = await app.request(`/api/files/download?${query(largePath)}`)
+    expect(downloadResponse.status).toBe(200)
+    expect((await downloadResponse.bytes()).byteLength).toBe(size)
+  })
+
   test('rejects another Unix user and paths outside the session directory', async () => {
     const wrongUser = await app.request(`/api/files?sessionId=${session.id}&systemUser=other`)
     expect(wrongUser.status).toBe(403)
@@ -108,6 +152,10 @@ describe('session file manager routes', () => {
       const traversal = await app.request(`/api/files?${query(sibling)}`)
       expect(traversal.status).toBe(403)
       expect(await traversal.json()).toMatchObject({ error: 'forbidden' })
+      const previewTraversal = await app.request(
+        `/api/files/preview?${query(path.join(sibling, 'outside.txt'))}`
+      )
+      expect(previewTraversal.status).toBe(403)
     } finally {
       await fs.rm(sibling, { recursive: true, force: true })
     }

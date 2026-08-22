@@ -22,7 +22,21 @@ class TerminalMock {
   cols = 80
   rows = 24
   options: Record<string, unknown> = {}
-  buffer = { active: { viewportY: 0, baseY: 0 } }
+  private bufferLine = ''
+  buffer = {
+    active: {
+      viewportY: 0,
+      baseY: 0,
+      getLine: () => ({
+        length: this.bufferLine.length,
+        translateToString: () => this.bufferLine,
+        getCell: (index: number) => ({
+          getWidth: () => 1,
+          getChars: () => this.bufferLine[index] ?? '',
+        }),
+      }),
+    },
+  }
   element: HTMLElement | null = null
   writes: string[] = []
   pasteCalls: string[] = []
@@ -34,6 +48,12 @@ class TerminalMock {
   private dataHandler?: (data: string) => void
   private keyHandler?: (event: KeyboardEvent) => boolean
   private wheelHandler?: (event: WheelEvent) => boolean
+  private linkProvider?: {
+    provideLinks: (
+      lineNumber: number,
+      callback: (links: Array<{ text: string; activate: (event: MouseEvent, text: string) => void }> | undefined) => void
+    ) => void
+  }
 
   constructor(options: Record<string, unknown> = {}) {
     this.options = { ...options }
@@ -62,6 +82,11 @@ class TerminalMock {
   attachCustomWheelEventHandler(handler: (event: WheelEvent) => boolean) {
     this.wheelHandler = handler
     return true
+  }
+
+  registerLinkProvider(provider: typeof this.linkProvider) {
+    this.linkProvider = provider
+    return { dispose: () => { this.linkProvider = undefined } }
   }
 
   write(data: string) {
@@ -113,6 +138,13 @@ class TerminalMock {
     metaKey?: boolean
   }) {
     return this.keyHandler?.(event as KeyboardEvent)
+  }
+
+  emitFilePath(pathLine: string) {
+    this.bufferLine = pathLine
+    let links: Array<{ text: string; activate: (event: MouseEvent, text: string) => void }> = []
+    this.linkProvider?.provideLinks(1, (provided) => { links = provided ?? [] })
+    links[0]?.activate({ preventDefault: () => {} } as MouseEvent, links[0].text)
   }
 }
 
@@ -345,6 +377,8 @@ function TerminalHarness(props: {
   fontFamily?: string
   useWebGL?: boolean
   onScrollChange?: (isAtBottom: boolean) => void
+  onFilePathOpen?: (path: string) => void
+  filePathHint?: string
 }) {
   const { containerRef, isTmuxCopyMode } = useTerminal({
     ...props,
@@ -467,6 +501,33 @@ describe('sanitizeLink', () => {
 })
 
 describe('useTerminal', () => {
+  test('opens a detected terminal file path through the preview callback', async () => {
+    const { container } = createContainerMock()
+    const openedPaths: string[] = []
+    let renderer!: TestRenderer.ReactTestRenderer
+
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <TerminalHarness
+          sessionId="session-1"
+          tmuxTarget="agentboard:@1"
+          sendMessage={() => {}}
+          subscribe={() => () => {}}
+          theme={{ background: '#000' }}
+          fontSize={12}
+          onFilePathOpen={(path) => openedPaths.push(path)}
+        />,
+        { createNodeMock: () => container },
+      )
+      await Promise.resolve()
+    })
+
+    TerminalMock.instances[0]?.emitFilePath('Updated /tmp/alpha/src/App.tsx:18:2')
+    expect(openedPaths).toEqual(['/tmp/alpha/src/App.tsx'])
+
+    act(() => renderer.unmount())
+  })
+
   test('leaves PTY line-feed semantics unchanged in xterm', async () => {
     const { container } = createContainerMock()
     let renderer!: TestRenderer.ReactTestRenderer

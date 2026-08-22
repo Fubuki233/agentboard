@@ -16,6 +16,7 @@ import type { ManagedFileEntry, ManagedFileListing, Session } from '@shared/type
 import { useThemeStore } from '../stores/themeStore'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import FileManagerEntries from './FileManagerEntries'
+import FilePreviewModal from './FilePreviewModal'
 
 export { formatFileSize } from '../lib/fileManagerFormat'
 
@@ -35,6 +36,7 @@ interface UploadResponse extends Record<string, unknown> {
 interface FileManagerModalProps {
   session: Session
   systemUser: string
+  initialPreviewPath?: string | null
   onClose: () => void
 }
 
@@ -59,7 +61,12 @@ async function responseError(response: Response, fallback: string): Promise<Erro
   }
 }
 
-export default function FileManagerModal({ session, systemUser, onClose }: FileManagerModalProps) {
+export default function FileManagerModal({
+  session,
+  systemUser,
+  initialPreviewPath = null,
+  onClose,
+}: FileManagerModalProps) {
   const { t, i18n } = useAppTranslation()
   const theme = useThemeStore((state) => state.theme)
   const [listing, setListing] = useState<ManagedFileListing | null>(null)
@@ -68,6 +75,9 @@ export default function FileManagerModal({ session, systemUser, onClose }: FileM
   const [error, setError] = useState<string | null>(null)
   const [dialog, setDialog] = useState<FileDialog>(null)
   const [showUploader, setShowUploader] = useState(false)
+  const [previewFile, setPreviewFile] = useState<{ path: string; name?: string } | null>(
+    initialPreviewPath ? { path: initialPreviewPath } : null
+  )
   const [mutating, setMutating] = useState(false)
   const dialogInputRef = useRef<HTMLInputElement>(null)
 
@@ -134,13 +144,14 @@ export default function FileManagerModal({ session, systemUser, onClose }: FileM
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
       event.preventDefault()
-      if (showUploader) setShowUploader(false)
+      if (previewFile) setPreviewFile(null)
+      else if (showUploader) setShowUploader(false)
       else if (dialog) setDialog(null)
       else onClose()
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [dialog, onClose, showUploader])
+  }, [dialog, onClose, previewFile, showUploader])
 
   useEffect(() => {
     if (dialog?.type === 'folder' || dialog?.type === 'rename') {
@@ -310,6 +321,7 @@ export default function FileManagerModal({ session, systemUser, onClose }: FileM
                 sessionId={session.id}
                 systemUser={systemUser}
                 onOpenDirectory={(path) => void loadFiles(path)}
+                onPreview={(entry) => setPreviewFile({ path: entry.path, name: entry.name })}
                 onRename={(entry) => setDialog({ type: 'rename', entry, value: entry.name })}
                 onDelete={(entry) => setDialog({ type: 'delete', entry })}
               />
@@ -396,6 +408,16 @@ export default function FileManagerModal({ session, systemUser, onClose }: FileM
             </div>
           </form>
         </div>
+      )}
+
+      {previewFile && (
+        <FilePreviewModal
+          sessionId={session.id}
+          systemUser={systemUser}
+          path={previewFile.path}
+          name={previewFile.name}
+          onClose={() => setPreviewFile(null)}
+        />
       )}
     </div>
   )

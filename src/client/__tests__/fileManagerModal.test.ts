@@ -3,6 +3,7 @@ import { createElement } from 'react'
 import { renderToStaticMarkup } from 'react-dom/server'
 import { formatFileSize } from '../components/FileManagerModal'
 import FileManagerEntries from '../components/FileManagerEntries'
+import FilePreviewModal from '../components/FilePreviewModal'
 
 describe('file manager formatting', () => {
   test('formats byte sizes for the file table', () => {
@@ -25,12 +26,28 @@ describe('file manager formatting', () => {
       sessionId: 'session-1',
       systemUser: 'tester',
       onOpenDirectory: () => {},
+      onPreview: () => {},
       onRename: () => {},
       onDelete: () => {},
     }))
 
     expect(html).toContain('data-testid="mobile-file-list"')
+    expect(html).toContain('aria-label="Preview report.txt"')
     expect(html).toContain('download="report.txt"')
     expect(html).not.toContain('min-w-[620px]')
+  })
+
+  test('keeps download available when a detected file type cannot be previewed', () => {
+    const html = renderToStaticMarkup(createElement(FilePreviewModal, {
+      sessionId: 'session-1',
+      systemUser: 'tester',
+      path: '/project/archive.zip',
+      onClose: () => {},
+    }))
+
+    expect(html).toContain('data-testid="file-preview-modal"')
+    expect(html).toContain('Preview is not available for this file type')
+    expect(html).toContain('download="archive.zip"')
+    expect(html).toContain('/api/files/download?')
   })
 })
