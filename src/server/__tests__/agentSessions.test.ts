@@ -1,5 +1,10 @@
 import { describe, expect, test } from 'bun:test'
-import { deriveDisplayName, toAgentSession } from '../agentSessions'
+import {
+  deriveDisplayName,
+  isAutomaticCodexDisplayName,
+  resolveAgentSessionDisplayName,
+  toAgentSession,
+} from '../agentSessions'
 import type { AgentSessionRecord } from '../db'
 
 const baseRecord: AgentSessionRecord = {
@@ -38,5 +43,54 @@ describe('agentSessions', () => {
     )
     expect(deriveDisplayName('/projects/alpha', 'session-12345678')).toBe('alpha')
     expect(deriveDisplayName('', 'session-12345678')).toBe('session-')
+  })
+
+  test('uses the Codex CLI title for automatically named Codex sessions', () => {
+    const record = {
+      ...baseRecord,
+      agentType: 'codex' as const,
+      sessionId: '01a0275b-1234-5678-9abc-def012345678',
+      displayName: 'codex-20260822-104459-2472682',
+    }
+
+    expect(isAutomaticCodexDisplayName(record)).toBe(true)
+    expect(
+      resolveAgentSessionDisplayName(record, () => ({
+        name: null,
+        title: '  Fix\n the   login page  ',
+      }))
+    ).toBe('Fix the login page')
+  })
+
+  test('prefers a Codex /rename name and preserves an AgentBoard custom name', () => {
+    const generated = {
+      ...baseRecord,
+      agentType: 'codex' as const,
+      displayName: 'bold-arch',
+    }
+    expect(
+      resolveAgentSessionDisplayName(generated, () => ({
+        name: 'CLI custom name',
+        title: 'Original title',
+      }))
+    ).toBe('CLI custom name')
+
+    const custom = { ...generated, displayName: 'release-api' }
+    expect(isAutomaticCodexDisplayName(custom)).toBe(false)
+    expect(
+      resolveAgentSessionDisplayName(custom, () => ({
+        name: null,
+        title: 'Original title',
+      }))
+    ).toBe('release-api')
+  })
+
+  test('keeps existing names when Codex has no indexed title', () => {
+    const record = {
+      ...baseRecord,
+      agentType: 'codex' as const,
+      displayName: '42',
+    }
+    expect(resolveAgentSessionDisplayName(record, () => null)).toBe('42')
   })
 })

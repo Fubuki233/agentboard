@@ -10,6 +10,7 @@ import { useSessionStore } from './stores/sessionStore'
 import {
   useSettingsStore,
   useSettingsHasHydrated,
+  resolveSystemUserPathPreferences,
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
 } from './stores/settingsStore'
@@ -44,7 +45,21 @@ function filterAgentSessions(
   return next
 }
 
-export default function App() {
+interface AppProps {
+  authUsername?: string
+  onSignOut?: () => void
+  systemUsers?: string[]
+  systemUser?: string
+  onSystemUserChange?: (username: string) => void
+}
+
+export default function App({
+  authUsername,
+  onSignOut,
+  systemUsers = [],
+  systemUser,
+  onSystemUserChange,
+}: AppProps = {}) {
   const [isModalOpen, setIsModalOpen] = useState(false)
   const [newSessionInitialHost, setNewSessionInitialHost] = useState<string | undefined>(undefined)
   const [newSessionInitialPath, setNewSessionInitialPath] = useState<string | undefined>(undefined)
@@ -94,16 +109,36 @@ export default function App() {
 
   const theme = useThemeStore((state) => state.theme)
   const settingsHydrated = useSettingsHasHydrated()
-  const defaultProjectDir = useSettingsStore(
+  const legacyDefaultProjectDir = useSettingsStore(
     (state) => state.defaultProjectDir
   )
   const commandPresets = useSettingsStore((state) => state.commandPresets)
   const defaultPresetId = useSettingsStore((state) => state.defaultPresetId)
-  const lastProjectPath = useSettingsStore((state) => state.lastProjectPath)
-  const setLastProjectPath = useSettingsStore(
-    (state) => state.setLastProjectPath
+  const legacyLastProjectPath = useSettingsStore((state) => state.lastProjectPath)
+  const legacyRecentPaths = useSettingsStore((state) => state.recentPaths)
+  const systemUserPaths = useSettingsStore((state) => state.systemUserPaths)
+  const setSystemUserLastProjectPath = useSettingsStore(
+    (state) => state.setSystemUserLastProjectPath
   )
-  const addRecentPath = useSettingsStore((state) => state.addRecentPath)
+  const addSystemUserRecentPath = useSettingsStore(
+    (state) => state.addSystemUserRecentPath
+  )
+  const systemUserPathPreferences = useMemo(
+    () => resolveSystemUserPathPreferences(systemUserPaths, systemUser, {
+      defaultProjectDir: legacyDefaultProjectDir,
+      lastProjectPath: legacyLastProjectPath,
+      recentPaths: legacyRecentPaths,
+    }),
+    [
+      legacyDefaultProjectDir,
+      legacyLastProjectPath,
+      legacyRecentPaths,
+      systemUser,
+      systemUserPaths,
+    ]
+  )
+  const defaultProjectDir = systemUserPathPreferences.defaultProjectDir
+  const lastProjectPath = systemUserPathPreferences.lastProjectPath
   const shortcutModifier = useSettingsStore((state) => state.shortcutModifier)
   const sidebarWidth = useSettingsStore((state) => state.sidebarWidth)
   const setSidebarWidth = useSettingsStore((state) => state.setSidebarWidth)
@@ -326,7 +361,12 @@ export default function App() {
           setSessions([message.session, ...currentSessions])
         }
         setSelectedSessionId(message.session.id)
-        addRecentPath(message.session.projectPath)
+        if (
+          !message.session.remote ||
+          (message.session.systemUser && message.session.systemUser === systemUser)
+        ) {
+          addSystemUserRecentPath(systemUser, message.session.projectPath)
+        }
 
         // Auto-add to filter if filters are active and project isn't included
         const { projectFilters, setProjectFilters } = useSettingsStore.getState()
@@ -488,7 +528,7 @@ export default function App() {
   }, [
     selectedSessionId,
     selectedHibernatingSessionId,
-    addRecentPath,
+    addSystemUserRecentPath,
     clearExitingSession,
     sendMessage,
     setSelectedSessionId,
@@ -503,6 +543,7 @@ export default function App() {
     setHostLabel,
     setPreferWindowName,
     subscribe,
+    systemUser,
     updateSession,
   ])
 
@@ -534,10 +575,19 @@ export default function App() {
 
   // Track last viewed project path
   useEffect(() => {
-    if (selectedSession?.projectPath && !selectedSession.remote) {
-      setLastProjectPath(selectedSession.projectPath)
+    if (
+      selectedSession?.projectPath &&
+      selectedSession.systemUser === systemUser
+    ) {
+      setSystemUserLastProjectPath(systemUser, selectedSession.projectPath)
     }
-  }, [selectedSession?.projectPath, selectedSession?.remote, setLastProjectPath])
+  }, [
+    selectedSession?.projectPath,
+    selectedSession?.remote,
+    selectedSession?.systemUser,
+    setSystemUserLastProjectPath,
+    systemUser,
+  ])
 
   const sessionSortMode = useSettingsStore((state) => state.sessionSortMode)
   const sessionSortDirection = useSettingsStore(
@@ -884,7 +934,7 @@ export default function App() {
     host?: string
   ) => {
     sendMessage({ type: 'session-create', projectPath, name, command, host })
-    if (!host) setLastProjectPath(projectPath)
+    if (!host) setSystemUserLastProjectPath(systemUser, projectPath)
   }
 
   const handleResumeSession = (sessionId: string) => {
@@ -902,13 +952,21 @@ export default function App() {
   const handleDuplicateSession = useCallback((sessionId: string) => {
     const session = sessions.find((s) => s.id === sessionId)
     if (!session) return
+    const isRoutedSystemUserSession = Boolean(
+      session.remote &&
+      session.systemUser &&
+      session.systemUser === systemUser &&
+      session.host === hostLabel
+    )
     sendMessage({
       type: 'session-create',
       projectPath: session.projectPath,
       command: session.command || undefined,
-      host: session.remote && session.host ? session.host : undefined,
+      host: session.remote && session.host && !isRoutedSystemUserSession
+        ? session.host
+        : undefined,
     })
-  }, [sessions, sendMessage])
+  }, [hostLabel, sessions, sendMessage, systemUser])
 
   const handleMoveToHistory = useCallback((sessionId: string) => {
     sendMessage({ type: 'session-move-to-history', sessionId })
@@ -944,6 +1002,9 @@ export default function App() {
           onNewSession={handleNewSession}
           onOpenSettings={handleOpenSettings}
           tailscaleIp={serverInfo?.tailscaleIp ?? null}
+          authUsername={authUsername}
+          systemUser={systemUser}
+          onSignOut={onSignOut}
         />
         <SessionList
           sessions={sessions}
@@ -988,6 +1049,8 @@ export default function App() {
         onKillSession={handleKillSession}
         onRenameSession={handleRenameSession}
         onOpenSettings={handleOpenSettings}
+        authUsername={authUsername}
+        onSignOut={onSignOut}
         onResumeSession={handleResumeSession}
         onHibernateSession={handleHibernateSession}
         onMoveToHistory={handleMoveToHistory}
@@ -1004,7 +1067,13 @@ export default function App() {
         commandPresets={commandPresets}
         defaultPresetId={defaultPresetId}
         lastProjectPath={lastProjectPath}
-        activeProjectPath={selectedSession && !selectedSession.remote ? selectedSession.projectPath : undefined}
+        activeProjectPath={
+          selectedSession &&
+          !selectedSession.remote &&
+          selectedSession.systemUser === systemUser
+            ? selectedSession.projectPath
+            : undefined
+        }
         remoteHosts={remoteHostStatuses}
         remoteAllowControl={remoteAllowControl}
         initialHost={newSessionInitialHost}
@@ -1015,6 +1084,9 @@ export default function App() {
       <SettingsModal
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
+        systemUsers={systemUsers}
+        systemUser={systemUser}
+        onSystemUserChange={onSystemUserChange}
       />
 
       <ToastViewport />

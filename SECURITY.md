@@ -33,5 +33,12 @@ Instead, please report them via:
 
 Agentboard provides a web-based interface to tmux terminal sessions. By design, it grants terminal access to connected clients.
 
+- The default `127.0.0.1` listener can run without authentication.
+- Non-loopback listeners fail closed unless `AGENTBOARD_AUTH_PASSWORD_HASH` and `AGENTBOARD_ALLOWED_HOSTS` are configured. External Host allowlist entries also require authentication on a loopback listener.
+- HTTP APIs and WebSockets share the same in-memory login session. WebSocket upgrades also validate `Host` and browser `Origin`.
+- Passwords are verified against Argon2id or bcrypt hashes and are never accepted as plaintext configuration. Failed logins are rate-limited per connecting address.
+- Login cookies are HttpOnly and SameSite=Strict. Enable HTTPS and `AGENTBOARD_AUTH_SECURE_COOKIE=true` for any public-internet deployment.
+- An authenticated Agentboard user has terminal access as the operating-system account running Agentboard. Network authentication should be combined with least privilege, firewall/VPN controls, and a dedicated host or account where practical.
+
 ---
-Last updated: February 2026
+Last updated: August 2026

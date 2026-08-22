@@ -1,5 +1,6 @@
 import os from 'node:os'
 import path from 'node:path'
+import { isValidSystemUsername, parseSystemUsers } from './systemUsers'
 
 const terminalModeRaw = process.env.TERMINAL_MODE
 const terminalMode =
@@ -95,6 +96,25 @@ const codexHomeDir =
   process.env.CODEX_HOME || path.join(homeDir, '.codex')
 
 const hostLabel = process.env.AGENTBOARD_HOST?.trim() || os.hostname()
+const localSystemUser = os.userInfo().username
+const systemUsers = parseSystemUsers(
+  process.env.AGENTBOARD_SYSTEM_USERS,
+  localSystemUser
+)
+
+const systemUserSshHostRaw = process.env.AGENTBOARD_SYSTEM_USER_SSH_HOST?.trim() || '127.0.0.1'
+const systemUserSshPortRaw = Number(process.env.AGENTBOARD_SYSTEM_USER_SSH_PORT)
+const systemUserSshPort = Number.isInteger(systemUserSshPortRaw) && systemUserSshPortRaw > 0 && systemUserSshPortRaw <= 65535
+  ? systemUserSshPortRaw
+  : 22
+const systemUserSshOpts = process.env.AGENTBOARD_SYSTEM_USER_SSH_OPTS || ''
+
+for (const value of (process.env.AGENTBOARD_SYSTEM_USERS ?? '').split(',')) {
+  const username = value.trim()
+  if (username && !isValidSystemUsername(username)) {
+    console.warn(`[agentboard] Ignoring invalid or forbidden system user: "${username}"`)
+  }
+}
 
 // RFC 1123 hostname validation
 // Each label: 1-63 chars, alphanumeric + hyphen, no leading/trailing hyphen
@@ -168,10 +188,34 @@ const pasteImageMaxBytes = Number.isFinite(pasteImageMaxBytesRaw) && pasteImageM
   ? Math.floor(pasteImageMaxBytesRaw)
   : 40 * 1024 * 1024
 
+const tlsCert = process.env.TLS_CERT || ''
+const tlsKey = process.env.TLS_KEY || ''
+const authSessionHoursRaw = Number(process.env.AGENTBOARD_AUTH_SESSION_HOURS)
+const authSessionHours = Number.isFinite(authSessionHoursRaw) && authSessionHoursRaw >= 0.25
+  ? Math.min(authSessionHoursRaw, 168)
+  : 12
+const authSecureCookieRaw = process.env.AGENTBOARD_AUTH_SECURE_COOKIE
+const authSecureCookie = authSecureCookieRaw === undefined
+  ? Boolean(tlsCert && tlsKey)
+  : authSecureCookieRaw === 'true' || authSecureCookieRaw === '1'
+const authAllowedHosts = (process.env.AGENTBOARD_ALLOWED_HOSTS || '')
+  .split(',')
+  .map((value) => value.trim())
+  .filter(Boolean)
+const authAllowedOrigins = (process.env.AGENTBOARD_ALLOWED_ORIGINS || '')
+  .split(',')
+  .map((value) => value.trim())
+  .filter(Boolean)
+
 export const config = {
   port: Number(process.env.PORT) || 4040,
   hostname: resolveBindHostname(),
   hostLabel,
+  localSystemUser,
+  systemUsers,
+  systemUserSshHost: systemUserSshHostRaw,
+  systemUserSshPort,
+  systemUserSshOpts,
   tmuxSession: process.env.TMUX_SESSION || 'agentboard',
   refreshIntervalMs: Number(process.env.REFRESH_INTERVAL_MS) || 2000,
   discoverPrefixes: (process.env.DISCOVER_PREFIXES || '')
@@ -196,11 +240,23 @@ export const config = {
     process.env.AGENTBOARD_CLAUDE_NO_FLICKER !== 'false',
   terminalMode,
   terminalMonitorTargets: process.env.TERMINAL_MONITOR_TARGETS !== 'false',
-  // Allow killing external (discovered) sessions from UI
+  // Allow killing all external (discovered) local sessions from the UI.
   allowKillExternal: process.env.ALLOW_KILL_EXTERNAL === 'true',
+  // Safer alternative: allow only external local tmux sessions whose session
+  // names begin with one of these comma-separated prefixes.
+  allowKillExternalPrefixes: (process.env.ALLOW_KILL_EXTERNAL_PREFIXES || '')
+    .split(',')
+    .map((value) => value.trim())
+    .filter(Boolean),
   // TLS config - set both to enable HTTPS
-  tlsCert: process.env.TLS_CERT || '',
-  tlsKey: process.env.TLS_KEY || '',
+  tlsCert,
+  tlsKey,
+  authUsername: process.env.AGENTBOARD_AUTH_USERNAME?.trim() || 'agentboard',
+  authPasswordHash: process.env.AGENTBOARD_AUTH_PASSWORD_HASH?.trim() || '',
+  authSessionTtlMs: authSessionHours * 60 * 60 * 1000,
+  authSecureCookie,
+  authAllowedHosts,
+  authAllowedOrigins,
   logPollIntervalMs,
   logPollMax,
   rgThreads,

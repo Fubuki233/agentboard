@@ -42,6 +42,7 @@ const {
   normalizePreset,
   getFullCommand,
   generatePresetId,
+  resolveSystemUserPathPreferences,
   resolveDefaultPresetId,
 } = settingsModule
 
@@ -52,6 +53,8 @@ beforeEach(() => {
     defaultCommand: DEFAULT_COMMAND,
     lastProjectPath: null,
     recentPaths: [],
+    systemUserPaths: {},
+    selectedSystemUser: null,
     sessionSortMode: 'created',
     sessionSortDirection: 'desc',
     commandPresets: DEFAULT_PRESETS.map((preset) => ({ ...preset })),
@@ -76,6 +79,13 @@ describe('useSettingsStore', () => {
     expect(state.recentPaths).toEqual([])
     expect(state.projectFilters).toEqual([])
     expect(state.hostFilters).toEqual([])
+    expect(state.selectedSystemUser).toBeNull()
+  })
+
+  test('stores the selected system user in browser settings', () => {
+    useSettingsStore.getState().setSelectedSystemUser('sr')
+    expect(useSettingsStore.getState().selectedSystemUser).toBe('sr')
+    expect(storage.getItem('agentboard-settings')).toContain('"selectedSystemUser":"sr"')
   })
 
   test('updates default project dir', () => {
@@ -110,6 +120,58 @@ describe('useSettingsStore', () => {
       '/four',
       '/two',
     ])
+  })
+
+  test('keeps project paths isolated by selected Unix user', () => {
+    const {
+      setSystemUserDefaultProjectDir,
+      setSystemUserLastProjectPath,
+      addSystemUserRecentPath,
+    } = useSettingsStore.getState()
+
+    setSystemUserDefaultProjectDir('zyh', '/home/zyh/code')
+    setSystemUserLastProjectPath('zyh', '/home/zyh/code/agentboard')
+    addSystemUserRecentPath('zyh', '/home/zyh/code/agentboard')
+    setSystemUserDefaultProjectDir('sr', '/home/sr/work')
+    addSystemUserRecentPath('sr', '/home/sr/work/project')
+
+    const paths = useSettingsStore.getState().systemUserPaths
+    expect(resolveSystemUserPathPreferences(paths, 'zyh')).toEqual({
+      defaultProjectDir: '/home/zyh/code',
+      lastProjectPath: '/home/zyh/code/agentboard',
+      recentPaths: ['/home/zyh/code/agentboard'],
+    })
+    expect(resolveSystemUserPathPreferences(paths, 'sr')).toEqual({
+      defaultProjectDir: '/home/sr/work',
+      lastProjectPath: null,
+      recentPaths: ['/home/sr/work/project'],
+    })
+    expect(resolveSystemUserPathPreferences(paths, 'mzt')).toEqual({
+      defaultProjectDir: '~',
+      lastProjectPath: null,
+      recentPaths: [],
+    })
+  })
+
+  test('does not store another Unix user home in path preferences', () => {
+    const {
+      setSystemUserDefaultProjectDir,
+      setSystemUserLastProjectPath,
+      addSystemUserRecentPath,
+    } = useSettingsStore.getState()
+
+    setSystemUserDefaultProjectDir('sr', '/home/zyh/code')
+    setSystemUserLastProjectPath('sr', '/home/zyh/code/agentboard')
+    addSystemUserRecentPath('sr', '/home/zyh/code/agentboard')
+
+    expect(resolveSystemUserPathPreferences(
+      useSettingsStore.getState().systemUserPaths,
+      'sr'
+    )).toEqual({
+      defaultProjectDir: '~',
+      lastProjectPath: null,
+      recentPaths: [],
+    })
   })
 
   test('updates session sort preferences', () => {
@@ -385,7 +447,7 @@ describe('preset migration', () => {
 describe('settings persistence migration', () => {
   test('runs the hibernating/history expansion rename for v5 persisted state', async () => {
     const options = useSettingsStore.persist.getOptions()
-    expect(options.version).toBe(6)
+    expect(options.version).toBe(9)
     if (!options.migrate) {
       throw new Error('Expected settings migration to be configured')
     }
@@ -399,6 +461,68 @@ describe('settings persistence migration', () => {
 
     expect(migrated.historySessionsExpanded).toBe(true)
     expect(migrated.hibernatingSessionsExpanded).toBe(false)
+  })
+
+  test('moves legacy project paths under the selected Unix user', async () => {
+    const options = useSettingsStore.persist.getOptions()
+    if (!options.migrate) {
+      throw new Error('Expected settings migration to be configured')
+    }
+
+    const migrated = await Promise.resolve(options.migrate({
+      selectedSystemUser: 'zyh',
+      defaultProjectDir: '/home/zyh/code',
+      lastProjectPath: '/home/zyh/code/agentboard',
+      recentPaths: ['/home/zyh/code/agentboard'],
+      commandPresets: DEFAULT_PRESETS.map((preset) => ({ ...preset })),
+      defaultPresetId: 'claude',
+    }, 7)) as Record<string, unknown>
+
+    expect(migrated.systemUserPaths).toEqual({
+      zyh: {
+        defaultProjectDir: '/home/zyh/code',
+        lastProjectPath: '/home/zyh/code/agentboard',
+        recentPaths: ['/home/zyh/code/agentboard'],
+      },
+    })
+  })
+
+  test('removes cross-user home paths written before user switching was isolated', async () => {
+    const options = useSettingsStore.persist.getOptions()
+    if (!options.migrate) {
+      throw new Error('Expected settings migration to be configured')
+    }
+
+    const migrated = await Promise.resolve(options.migrate({
+      selectedSystemUser: 'sr',
+      systemUserPaths: {
+        zyh: {
+          defaultProjectDir: '/home/zyh/code',
+          lastProjectPath: '/home/zyh/code/agentboard',
+          recentPaths: ['/home/zyh/code/agentboard'],
+        },
+        sr: {
+          defaultProjectDir: '/home/zyh/code',
+          lastProjectPath: '/home/zyh/code/agentboard',
+          recentPaths: ['/home/zyh/code/agentboard', '/home/sr/work'],
+        },
+      },
+      commandPresets: DEFAULT_PRESETS.map((preset) => ({ ...preset })),
+      defaultPresetId: 'claude',
+    }, 8)) as Record<string, unknown>
+
+    expect(migrated.systemUserPaths).toEqual({
+      zyh: {
+        defaultProjectDir: '/home/zyh/code',
+        lastProjectPath: '/home/zyh/code/agentboard',
+        recentPaths: ['/home/zyh/code/agentboard'],
+      },
+      sr: {
+        defaultProjectDir: '~',
+        lastProjectPath: null,
+        recentPaths: ['/home/sr/work'],
+      },
+    })
   })
 })
 

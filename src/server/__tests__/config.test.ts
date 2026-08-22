@@ -24,6 +24,10 @@ const ORIGINAL_ENV = {
   CODEX_RESUME_CMD: process.env.CODEX_RESUME_CMD,
   PI_RESUME_CMD: process.env.PI_RESUME_CMD,
   AGENTBOARD_HOST: process.env.AGENTBOARD_HOST,
+  AGENTBOARD_SYSTEM_USERS: process.env.AGENTBOARD_SYSTEM_USERS,
+  AGENTBOARD_SYSTEM_USER_SSH_HOST: process.env.AGENTBOARD_SYSTEM_USER_SSH_HOST,
+  AGENTBOARD_SYSTEM_USER_SSH_PORT: process.env.AGENTBOARD_SYSTEM_USER_SSH_PORT,
+  AGENTBOARD_SYSTEM_USER_SSH_OPTS: process.env.AGENTBOARD_SYSTEM_USER_SSH_OPTS,
   AGENTBOARD_REMOTE_HOSTS: process.env.AGENTBOARD_REMOTE_HOSTS,
   AGENTBOARD_REMOTE_POLL_MS: process.env.AGENTBOARD_REMOTE_POLL_MS,
   AGENTBOARD_REMOTE_TIMEOUT_MS: process.env.AGENTBOARD_REMOTE_TIMEOUT_MS,
@@ -33,6 +37,12 @@ const ORIGINAL_ENV = {
   AGENTBOARD_TMUX_TIMEOUT_MS: process.env.AGENTBOARD_TMUX_TIMEOUT_MS,
   AGENTBOARD_TMUX_MUTATION_TIMEOUT_MS: process.env.AGENTBOARD_TMUX_MUTATION_TIMEOUT_MS,
   AGENTBOARD_PASTE_IMAGE_MAX_BYTES: process.env.AGENTBOARD_PASTE_IMAGE_MAX_BYTES,
+  AGENTBOARD_AUTH_USERNAME: process.env.AGENTBOARD_AUTH_USERNAME,
+  AGENTBOARD_AUTH_PASSWORD_HASH: process.env.AGENTBOARD_AUTH_PASSWORD_HASH,
+  AGENTBOARD_AUTH_SESSION_HOURS: process.env.AGENTBOARD_AUTH_SESSION_HOURS,
+  AGENTBOARD_AUTH_SECURE_COOKIE: process.env.AGENTBOARD_AUTH_SECURE_COOKIE,
+  AGENTBOARD_ALLOWED_HOSTS: process.env.AGENTBOARD_ALLOWED_HOSTS,
+  AGENTBOARD_ALLOWED_ORIGINS: process.env.AGENTBOARD_ALLOWED_ORIGINS,
 }
 
 const ENV_KEYS = Object.keys(ORIGINAL_ENV) as Array<keyof typeof ORIGINAL_ENV>
@@ -75,6 +85,11 @@ async function loadConfig(tag: string) {
     codexResumeCmd: string
     piResumeCmd: string
     hostLabel: string
+    localSystemUser: string
+    systemUsers: string[]
+    systemUserSshHost: string
+    systemUserSshPort: number
+    systemUserSshOpts: string
     remoteHosts: string[]
     remotePollMs: number
     remoteTimeoutMs: number
@@ -84,6 +99,12 @@ async function loadConfig(tag: string) {
     tmuxTimeoutMs: number
     tmuxMutationTimeoutMs: number
     pasteImageMaxBytes: number
+    authUsername: string
+    authPasswordHash: string
+    authSessionTtlMs: number
+    authSecureCookie: boolean
+    authAllowedHosts: string[]
+    authAllowedOrigins: string[]
   }
 }
 
@@ -119,6 +140,11 @@ describe('config', () => {
     expect(config.codexResumeCmd).toBe('codex resume {sessionId}')
     expect(config.piResumeCmd).toBe('pi --session {logFilePath}')
     expect(config.hostLabel).toBe(os.hostname())
+    expect(config.localSystemUser).toBe(os.userInfo().username)
+    expect(config.systemUsers).toEqual([os.userInfo().username])
+    expect(config.systemUserSshHost).toBe('127.0.0.1')
+    expect(config.systemUserSshPort).toBe(22)
+    expect(config.systemUserSshOpts).toBe('')
     expect(config.remoteHosts).toEqual([])
     expect(config.remotePollMs).toBe(2000)
     expect(config.remoteTimeoutMs).toBe(4000)
@@ -128,6 +154,12 @@ describe('config', () => {
     expect(config.tmuxTimeoutMs).toBe(3000)
     expect(config.tmuxMutationTimeoutMs).toBe(15000)
     expect(config.pasteImageMaxBytes).toBe(40 * 1024 * 1024)
+    expect(config.authUsername).toBe('agentboard')
+    expect(config.authPasswordHash).toBe('')
+    expect(config.authSessionTtlMs).toBe(12 * 60 * 60 * 1000)
+    expect(config.authSecureCookie).toBe(false)
+    expect(config.authAllowedHosts).toEqual([])
+    expect(config.authAllowedOrigins).toEqual([])
   })
 
   test('parses env overrides and trims discover prefixes', async () => {
@@ -153,6 +185,10 @@ describe('config', () => {
     process.env.CODEX_RESUME_CMD = 'codex --resume={sessionId}'
     process.env.PI_RESUME_CMD = 'pi --session={logFilePath}'
     process.env.AGENTBOARD_HOST = 'blade'
+    process.env.AGENTBOARD_SYSTEM_USERS = 'zyh,sr,root,mzt,zyh'
+    process.env.AGENTBOARD_SYSTEM_USER_SSH_HOST = 'localhost'
+    process.env.AGENTBOARD_SYSTEM_USER_SSH_PORT = '233'
+    process.env.AGENTBOARD_SYSTEM_USER_SSH_OPTS = '-o StrictHostKeyChecking=yes'
     process.env.AGENTBOARD_REMOTE_HOSTS = 'mba,carbon,worm'
     process.env.AGENTBOARD_REMOTE_POLL_MS = '12000'
     process.env.AGENTBOARD_REMOTE_TIMEOUT_MS = '9000'
@@ -162,6 +198,12 @@ describe('config', () => {
     process.env.AGENTBOARD_TMUX_TIMEOUT_MS = '4500'
     process.env.AGENTBOARD_TMUX_MUTATION_TIMEOUT_MS = '12000'
     process.env.AGENTBOARD_PASTE_IMAGE_MAX_BYTES = '4096'
+    process.env.AGENTBOARD_AUTH_USERNAME = 'operator'
+    process.env.AGENTBOARD_AUTH_PASSWORD_HASH = '$argon2id$example'
+    process.env.AGENTBOARD_AUTH_SESSION_HOURS = '24'
+    process.env.AGENTBOARD_AUTH_SECURE_COOKIE = 'true'
+    process.env.AGENTBOARD_ALLOWED_HOSTS = 'console.example.com, 100.64.0.4 '
+    process.env.AGENTBOARD_ALLOWED_ORIGINS = 'https://console.example.com, https://console-alt.example.com '
 
     const config = await loadConfig('overrides')
     expect(config.port).toBe(9090)
@@ -186,6 +228,10 @@ describe('config', () => {
     expect(config.codexResumeCmd).toBe('codex --resume={sessionId}')
     expect(config.piResumeCmd).toBe('pi --session={logFilePath}')
     expect(config.hostLabel).toBe('blade')
+    expect(config.systemUsers).toEqual(['zyh', 'sr', 'mzt'])
+    expect(config.systemUserSshHost).toBe('localhost')
+    expect(config.systemUserSshPort).toBe(233)
+    expect(config.systemUserSshOpts).toBe('-o StrictHostKeyChecking=yes')
     expect(config.remoteHosts).toEqual(['mba', 'carbon', 'worm'])
     expect(config.remotePollMs).toBe(12000)
     expect(config.remoteTimeoutMs).toBe(9000)
@@ -195,6 +241,15 @@ describe('config', () => {
     expect(config.tmuxTimeoutMs).toBe(4500)
     expect(config.tmuxMutationTimeoutMs).toBe(12000)
     expect(config.pasteImageMaxBytes).toBe(4096)
+    expect(config.authUsername).toBe('operator')
+    expect(config.authPasswordHash).toBe('$argon2id$example')
+    expect(config.authSessionTtlMs).toBe(24 * 60 * 60 * 1000)
+    expect(config.authSecureCookie).toBe(true)
+    expect(config.authAllowedHosts).toEqual(['console.example.com', '100.64.0.4'])
+    expect(config.authAllowedOrigins).toEqual([
+      'https://console.example.com',
+      'https://console-alt.example.com',
+    ])
   })
 
   test('ignores ambient HOSTNAME that echoes the machine hostname', async () => {

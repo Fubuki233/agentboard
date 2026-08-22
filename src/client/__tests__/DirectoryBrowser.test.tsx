@@ -116,7 +116,11 @@ function makeListing(
 
 beforeEach(async () => {
   setupWindow()
-  useSettingsStore.setState({ recentPaths: [] })
+  useSettingsStore.setState({
+    recentPaths: [],
+    systemUserPaths: {},
+    selectedSystemUser: null,
+  })
 
   if (!DirectoryBrowser) {
     DirectoryBrowser = (await import('../components/DirectoryBrowser')).DirectoryBrowser
@@ -126,7 +130,11 @@ beforeEach(async () => {
 afterEach(() => {
   globalAny.fetch = originalFetch
   globalAny.window = originalWindow
-  useSettingsStore.setState({ recentPaths: [] })
+  useSettingsStore.setState({
+    recentPaths: [],
+    systemUserPaths: {},
+    selectedSystemUser: null,
+  })
 })
 
 describe('DirectoryBrowser', () => {
@@ -378,6 +386,49 @@ describe('DirectoryBrowser', () => {
       await resolveAndFlush(controller)
 
       expect(controller.calls[1]).toContain('path=%2Ftwo')
+    } finally {
+      await cleanup(renderer)
+    }
+  })
+
+  test('uses the selected Unix user for directory requests and recent paths', async () => {
+    useSettingsStore.setState({
+      selectedSystemUser: 'sr',
+      systemUserPaths: {
+        zyh: {
+          defaultProjectDir: '/home/zyh',
+          lastProjectPath: null,
+          recentPaths: ['/home/zyh/project'],
+        },
+        sr: {
+          defaultProjectDir: '~',
+          lastProjectPath: '/home/sr/work',
+          recentPaths: ['/home/sr/work'],
+        },
+      },
+    })
+    const controller = createFetchController([
+      createJsonResponse(makeListing({ path: '/home/sr', parent: '/home' })),
+    ])
+
+    const renderer = await createBrowser(
+      <DirectoryBrowser
+        initialPath="~"
+        onSelect={() => {}}
+        onCancel={() => {}}
+      />
+    )
+    try {
+      await resolveAndFlush(controller)
+
+      expect(controller.calls[0]).toContain('path=~')
+      expect(controller.calls[0]).toContain('systemUser=sr')
+      const recentButtons = renderer.root.findAllByProps({
+        'data-testid': 'directory-recent',
+      })
+      expect(recentButtons.map((button) => button.props['data-recent-path'])).toEqual([
+        '/home/sr/work',
+      ])
     } finally {
       await cleanup(renderer)
     }

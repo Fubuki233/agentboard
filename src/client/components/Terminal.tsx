@@ -49,6 +49,8 @@ interface TerminalProps {
   onHibernateSession?: (sessionId: string) => void
   onMoveToHistory?: (sessionId: string) => void
   onOpenSettings: () => void
+  authUsername?: string
+  onSignOut?: () => void
   loading?: boolean
   error?: string | null
 }
@@ -109,6 +111,8 @@ export default function Terminal({
   onHibernateSession,
   onMoveToHistory,
   onOpenSettings,
+  authUsername,
+  onSignOut,
   loading = false,
   error = null,
 }: TerminalProps) {
@@ -1344,7 +1348,7 @@ export default function Terminal({
           )}
 
           {/* More menu - mobile only (desktop has settings in sidebar header) */}
-          {session && (
+          {(session || onSignOut) && (
             <div className="relative md:hidden" ref={moreMenuRef}>
               <button
                 onClick={() => setShowMoreMenu(!showMoreMenu)}
@@ -1357,7 +1361,7 @@ export default function Terminal({
 
               {showMoreMenu && (
                 <div className="absolute right-0 top-full mt-1 z-20 min-w-[140px] rounded-md border border-border bg-elevated shadow-lg py-1">
-                  {canControl && (
+                  {session && canControl && (
                     <button
                       onClick={handleStartRename}
                       className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary"
@@ -1385,6 +1389,19 @@ export default function Terminal({
                     <Settings01Icon width={14} height={14} />
                     Settings
                   </button>
+                  {onSignOut && (
+                    <button
+                      onClick={() => {
+                        setShowMoreMenu(false)
+                        onSignOut()
+                      }}
+                      className="flex min-h-[44px] w-full items-center justify-between gap-2 border-t border-border px-3 py-2 text-left text-sm text-danger hover:bg-danger/10"
+                      title={authUsername ? `Signed in as ${authUsername}` : 'Sign out'}
+                    >
+                      <span>Sign out</span>
+                      {authUsername && <span className="max-w-[80px] truncate text-[10px] text-muted">{authUsername}</span>}
+                    </button>
+                  )}
                 </div>
               )}
             </div>

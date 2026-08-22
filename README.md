@@ -42,6 +42,8 @@ Run your desktop/server, then connect from your phone or laptop over Tailscale/L
 - **Status inference** — reads pane content and Claude/Codex JSONL logs to determine if each agent is *working*, *waiting for input*, or *asking for permission*
 - **Live terminal** — streams I/O through the server so you can interact with any session from any device
 - **Hibernating and History sessions** — keeps dormant agent sessions in the sidebar and wakes them on demand; startup does not auto-wake dormant sessions
+- **Persistent sidebar organization** — pin active sessions to the top or move them into a collapsible Hidden section; preferences are stored per selected Unix user in the browser
+- **Native Codex titles** — locally indexed Codex sessions reuse the title (or `/rename` name) maintained by Codex CLI instead of an Agentboard-generated number or random name
 
 ### Desktop
 | Terminal | Sessions | Hibernating |
@@ -81,9 +83,13 @@ Or run directly:
 npx @gbasin/agentboard
 ```
 
-Then open `http://localhost:4040` (or `http://<your-machine>:4040` from another device).
+Then open `http://localhost:4040`. Remote-device access requires the authentication setup below.
 
 For persistent deployment, see [systemd/README.md](systemd/README.md) (Linux) or [launchd/README.md](launchd/README.md) (macOS).
+
+### Design proposals
+
+- [Localization, Android APK, and push notification implementation plan (简体中文)](docs/localization-android-push-plan.zh-CN.md)
 
 ### From source
 
@@ -150,6 +156,8 @@ HOSTNAME=127.0.0.1
 TMUX_SESSION=agentboard
 REFRESH_INTERVAL_MS=5000
 DISCOVER_PREFIXES=work,external
+ALLOW_KILL_EXTERNAL_PREFIXES=codex-
+# ALLOW_KILL_EXTERNAL=true
 PRUNE_WS_SESSIONS=true
 AGENTBOARD_PREFER_WINDOW_NAME=false
 TERMINAL_MODE=pty
@@ -162,6 +170,10 @@ AGENTBOARD_DB_PATH=~/.agentboard/agentboard.db
 AGENTBOARD_INACTIVE_MAX_AGE_HOURS=24
 AGENTBOARD_EXCLUDE_PROJECTS=<empty>,/workspace
 AGENTBOARD_HOST=blade
+AGENTBOARD_SYSTEM_USERS=zyh,sr,mzt
+AGENTBOARD_SYSTEM_USER_SSH_HOST=127.0.0.1
+AGENTBOARD_SYSTEM_USER_SSH_PORT=22
+AGENTBOARD_SYSTEM_USER_SSH_OPTS=-o StrictHostKeyChecking=yes
 AGENTBOARD_REMOTE_HOSTS=mba,carbon,worm
 AGENTBOARD_REMOTE_POLL_MS=2000
 AGENTBOARD_REMOTE_TIMEOUT_MS=4000
@@ -171,13 +183,67 @@ AGENTBOARD_REMOTE_ALLOW_ATTACH=false
 AGENTBOARD_REMOTE_ALLOW_CONTROL=false
 AGENTBOARD_LOG_WATCH_MODE=watch
 AGENTBOARD_PASTE_IMAGE_MAX_BYTES=41943040
+AGENTBOARD_AUTH_USERNAME=agentboard
+AGENTBOARD_AUTH_PASSWORD_HASH=<argon2id-or-bcrypt-hash>
+AGENTBOARD_AUTH_SESSION_HOURS=12
+AGENTBOARD_ALLOWED_HOSTS=console.example.com,100.64.0.4
+AGENTBOARD_ALLOWED_ORIGINS=https://console.example.com
+AGENTBOARD_AUTH_SECURE_COOKIE=true
 ```
 
-`HOSTNAME` controls which interfaces the server binds to (default `127.0.0.1` for localhost-only). With the default localhost binding, if Tailscale is detected the server also binds to your Tailscale IP automatically. Set to `0.0.0.0` to listen on all interfaces. A `HOSTNAME` that merely equals the machine hostname is treated as auto-exported by the environment (containers and some CI images do this) and ignored with a warning, keeping the localhost default.
+`HOSTNAME` controls which interfaces the server binds to (default `127.0.0.1` for localhost-only). When authentication is configured and Tailscale is detected, the default localhost binding also listens on the detected Tailscale IP. Set `HOSTNAME=0.0.0.0` to listen on all interfaces. A `HOSTNAME` that merely equals the machine hostname is treated as auto-exported by the environment (containers and some CI images do this) and ignored with a warning, keeping the localhost default.
 
-> **Security note:** Agentboard has no built-in authentication. Anyone who can reach the server has full access to your terminal sessions, including the ability to run commands as your user. The default localhost binding is safe. Tailscale provides network-level auth for remote access. Avoid setting `HOSTNAME=0.0.0.0` on untrusted networks (public WiFi, shared LANs) without an additional access control layer.
+### Authentication and remote access
+
+Agentboard grants shell access as the account running the server. It therefore refuses non-loopback bindings unless password authentication and an explicit Host allowlist are configured; external Host allowlist entries also require authentication when the server itself binds to loopback behind a proxy. With no password hash, it remains usable at `127.0.0.1` but will not create its automatic Tailscale listener.
+
+Generate an Argon2id password hash without putting the password in shell history:
+
+```bash
+read -rsp "Agentboard password: " AGENTBOARD_PASSWORD; echo
+printf '%s' "$AGENTBOARD_PASSWORD" | bun run auth:hash
+unset AGENTBOARD_PASSWORD
+```
+
+Set the printed value as `AGENTBOARD_AUTH_PASSWORD_HASH`; plaintext password configuration is deliberately unsupported. For example, direct Tailscale access can use:
+
+```bash
+AGENTBOARD_AUTH_USERNAME=agentboard
+AGENTBOARD_AUTH_PASSWORD_HASH='$argon2id$...'
+```
+
+The detected Tailscale IP is added to the Host allowlist automatically. For a LAN bind or public reverse proxy, also set:
+
+```bash
+HOSTNAME=0.0.0.0
+AGENTBOARD_ALLOWED_HOSTS=console.example.com,192.0.2.10
+AGENTBOARD_ALLOWED_ORIGINS=https://console.example.com
+AGENTBOARD_AUTH_SECURE_COOKIE=true
+```
+
+`AGENTBOARD_ALLOWED_HOSTS` contains hostnames or IP addresses without ports. `AGENTBOARD_ALLOWED_ORIGINS` contains complete origins and is normally only needed behind a reverse proxy. `AGENTBOARD_AUTH_SECURE_COOKIE` defaults to `true` when Agentboard's built-in TLS is configured; set it explicitly when TLS terminates at a reverse proxy. Login sessions are HttpOnly, SameSite=Strict, stored only in server memory, and default to 12 hours (`AGENTBOARD_AUTH_SESSION_HOURS`, range 0.25–168). Restarting Agentboard signs all devices out.
+
+For direct public-internet exposure, put Agentboard behind HTTPS, restrict inbound traffic where possible, and use a strong unique password. Authentication reduces exposure but does not turn a full shell into a low-risk public service.
+
+### Shared login with isolated Unix users
+
+`AGENTBOARD_SYSTEM_USERS` enables a browser-local server-user selector on both the login and Settings screens. It accepts a comma-separated allowlist of regular Unix usernames; `root` is always rejected. Everyone can keep using the same Agentboard web account, while each browser stores its selected Unix user independently in local storage.
+
+The Agentboard service account reaches non-service users through passwordless localhost SSH, so every selected user gets that Unix account's own home directory, permissions, tmux server, sessions, and sockets. Configure the localhost target with `AGENTBOARD_SYSTEM_USER_SSH_HOST`, `AGENTBOARD_SYSTEM_USER_SSH_PORT`, and optional `AGENTBOARD_SYSTEM_USER_SSH_OPTS`. The service account's public key must be present in each allowed user's `~/.ssh/authorized_keys`.
+
+Session snapshots, live updates, attach/input, creation, rename, and termination are scoped on the server to the WebSocket's selected user. Switching users reconnects the workspace and changes the directory browser, default project directory, recent paths, and new-session target to that user's home. Directory browsing and session creation for a routed user are server-validated to stay inside that user's resolved home directory, including after symlink resolution.
+
+Agent history/hibernate data and Codex CLI title lookup remain available only for the Agentboard service account's locally indexed sessions; other selected users expose their live tmux sessions. Agent credentials are owned by each Unix account and are not copied or modified by Agentboard.
+
+### Sidebar organization and Codex titles
+
+Use an active session's context menu to pin it above the normal active-session list or move it to the collapsible **Hidden** section. Pin and Hide preferences persist in browser local storage, are isolated by selected Unix user, and survive refreshes and later sign-ins on that browser profile. Hidden sessions keep running normally and still surface permission-request counts.
+
+For locally indexed Codex sessions whose current Agentboard label is automatic, Agentboard reads Codex CLI's read-only `~/.codex/state_5.sqlite` index and displays the explicit `/rename` name first, then Codex's generated conversation title. A user-defined Agentboard name always wins. If the Codex index or title is unavailable, the existing Agentboard label is retained.
 
 `DISCOVER_PREFIXES` lets you discover and control windows from other tmux sessions. If unset, all sessions except the managed one are discovered.
+
+Externally-discovered local sessions are protected from UI termination by default. `ALLOW_KILL_EXTERNAL_PREFIXES` enables termination only for tmux session names beginning with one of its comma-separated prefixes (for example, `codex-`). `ALLOW_KILL_EXTERNAL=true` is the broader alternative that enables termination for every external local session. The same rule applies to localhost sessions routed through `AGENTBOARD_SYSTEM_USERS`; externally-discovered sessions on ordinary remote hosts remain protected.
 
 `PRUNE_WS_SESSIONS` removes orphaned `agentboard-ws-*` tmux sessions on startup (set to `false` to disable).
 

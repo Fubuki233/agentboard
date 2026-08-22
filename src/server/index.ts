@@ -7,6 +7,7 @@ import { createInterface } from 'node:readline'
 import { Hono, type Context } from 'hono'
 import { serveStatic } from 'hono/bun'
 import { config, isValidHostname } from './config'
+import { AuthManager } from './auth'
 import { ensureTmux } from './prerequisites'
 import { SessionManager } from './SessionManager'
 import { SessionRegistry } from './SessionRegistry'
@@ -16,7 +17,7 @@ import {
   type ClaimCurrentWindowPatch,
 } from './db'
 import { LogPoller } from './logPoller'
-import { toAgentSession } from './agentSessions'
+import { resolveAgentSessionDisplayName, toAgentSession } from './agentSessions'
 import { getLogSearchDirs } from './logDiscovery'
 import {
   DEFAULT_SCROLLBACK_LINES,
@@ -74,6 +75,17 @@ import {
   splitTmuxLines,
   withTmuxUtf8Flag,
 } from './tmuxFormat'
+import {
+  buildSystemUserSshTarget,
+  getSessionSystemUser,
+  sessionBelongsToSystemUser,
+} from './systemUsers'
+import {
+  buildRemoteDirectoryListScript,
+  isPathWithinHome,
+  parseResolvedSystemUserPath,
+  REMOTE_SYSTEM_USER_PATH_RESOLVE_SCRIPT,
+} from './systemUserPaths'
 
 function checkPortAvailable(port: number): void {
   let result: ReturnType<typeof Bun.spawnSync>
@@ -474,6 +486,17 @@ function createConnectionId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 }
 
+const auth = new AuthManager({
+  username: config.authUsername,
+  passwordHash: config.authPasswordHash,
+  sessionTtlMs: config.authSessionTtlMs,
+  secureCookie: config.authSecureCookie,
+  allowedHosts: config.authAllowedHosts,
+  allowedOrigins: config.authAllowedOrigins,
+  bindHostname: config.hostname,
+})
+auth.assertSafeDeployment(config.hostname)
+
 checkPortAvailable(config.port)
 ensureTmux()
 const resolvedTerminalMode = resolveTerminalMode()
@@ -483,6 +506,39 @@ logger.info('terminal_mode_resolved', {
 })
 
 const app = new Hono()
+const requestClientKeys = new WeakMap<Request, string>()
+
+app.use('*', async (c, next) => {
+  await next()
+  c.header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self'")
+  c.header('Referrer-Policy', 'no-referrer')
+  c.header('X-Content-Type-Options', 'nosniff')
+  c.header('X-Frame-Options', 'DENY')
+  if (config.tlsCert && config.tlsKey) {
+    c.header('Strict-Transport-Security', 'max-age=31536000')
+  }
+})
+
+app.use('/api/*', async (c, next) => {
+  const pathname = new URL(c.req.url).pathname
+  const isPublic = pathname === '/api/health' ||
+    pathname === '/api/auth/status' ||
+    pathname === '/api/auth/login' ||
+    pathname === '/api/auth/logout'
+
+  if (auth.required && !['GET', 'HEAD', 'OPTIONS'].includes(c.req.method)) {
+    if (!auth.isOriginAllowed(c.req.raw)) {
+      return c.json({ error: 'Request origin is not allowed.' }, 403)
+    }
+  }
+
+  if (!isPublic && !auth.authenticate(c.req.raw).authenticated) {
+    c.header('Cache-Control', 'no-store')
+    return c.json({ error: 'Authentication required.' }, 401)
+  }
+  await next()
+  if (auth.required) c.header('Cache-Control', 'no-store')
+})
 const db = initDatabase()
 
 // Read mouse mode setting from DB (default: true)
@@ -586,9 +642,12 @@ interface WSData {
   // (baseline read, in-flight poll) captures the generation at launch and bails
   // if it no longer matches, so a stale completion can't mutate a newer watch.
   clipboardWatchGen: number
+  authSessionId: string | null
+  systemUser: string
 }
 
 const sockets = new Set<ServerWebSocket<WSData>>()
+const sessionOwnerById = new Map<string, string>()
 const localHostLabel = config.hostLabel
 const CLIPBOARD_BUFFER_POLL_MS = 750
 const CLIPBOARD_BUFFER_MAX_BYTES = 512 * 1024
@@ -614,11 +673,57 @@ function stampLocalSession(session: Session): Session {
     ...session,
     host: localHostLabel,
     remote: false,
+    systemUser: config.localSystemUser,
   }
 }
 
 function stampLocalSessions(sessions: Session[]): Session[] {
   return sessions.map(stampLocalSession)
+}
+
+function getSystemUserSshTarget(username: string): string {
+  return buildSystemUserSshTarget(username, config.systemUserSshHost)
+}
+
+function isSystemUserRoutedSession(session: Session): boolean {
+  const username = getSessionSystemUser(session, config.localSystemUser)
+  return username !== config.localSystemUser && config.systemUsers.includes(username)
+}
+
+function getSessionSshTarget(session: Session): string | null {
+  if (isSystemUserRoutedSession(session)) {
+    return getSystemUserSshTarget(getSessionSystemUser(session, config.localSystemUser))
+  }
+  return session.remote && session.host ? session.host : null
+}
+
+function canAttachSession(session: Session): boolean {
+  return !session.remote || isSystemUserRoutedSession(session) || config.remoteAllowAttach
+}
+
+function canControlSession(session: Session): boolean {
+  return !session.remote || isSystemUserRoutedSession(session) || config.remoteAllowControl
+}
+
+function canSocketAccessSession(ws: ServerWebSocket<WSData>, session: Session): boolean {
+  return sessionBelongsToSystemUser(
+    session,
+    ws.data.systemUser,
+    config.localSystemUser
+  )
+}
+
+function sessionsForSystemUser(username: string): Session[] {
+  return registry.getAll().filter((session) =>
+    sessionBelongsToSystemUser(session, username, config.localSystemUser)
+  )
+}
+
+function resolveAllowedSystemUser(requested: string | undefined): string | null {
+  const username = requested?.trim() || config.systemUsers[0] || config.localSystemUser
+  return username !== 'root' && config.systemUsers.includes(username)
+    ? username
+    : null
 }
 
 // Remote session create is optimistic (we broadcast `session-created` immediately),
@@ -636,19 +741,50 @@ const remoteSessionNameOverrides = new Map<string, { name: string; setAt: number
 
 const wakeInFlight = new Set<string>()
 
+const systemUserSshTargets = new Map(
+  config.systemUsers
+    .filter((username) => username !== config.localSystemUser)
+    .map((username) => [username, getSystemUserSshTarget(username)] as const)
+)
+const systemUserBySshTarget = new Map(
+  Array.from(systemUserSshTargets, ([username, target]) => [target, username] as const)
+)
+
+function stampConfiguredRemoteSession(session: Session): Session {
+  return {
+    ...session,
+    systemUser: config.localSystemUser,
+  }
+}
+
+function stampRoutedSystemUserSession(session: Session): Session | null {
+  const username = session.host ? systemUserBySshTarget.get(session.host) : undefined
+  if (!username) return null
+  return {
+    ...session,
+    host: localHostLabel,
+    remote: true,
+    systemUser: username,
+  }
+}
+
 function mergeRemoteSessions(sessions: Session[]): Session[] {
-  const remoteSessions = remotePoller?.getSessions() ?? []
+  const remoteSessions = (remotePoller?.getSessions() ?? []).map(stampConfiguredRemoteSession)
+  const routedSystemUserSessions = (systemUserPoller?.getSessions() ?? [])
+    .map(stampRoutedSystemUserSession)
+    .filter((session): session is Session => session !== null)
+  const allRemoteSessions = [...remoteSessions, ...routedSystemUserSessions]
   const needsMerge =
     protectedRemoteSessionIds.size > 0 ||
     remoteSessionTombstones.size > 0 ||
     remoteSessionNameOverrides.size > 0
   if (!needsMerge) {
-    return [...stampLocalSessions(sessions), ...remoteSessions]
+    return [...stampLocalSessions(sessions), ...allRemoteSessions]
   }
 
   const now = Date.now()
-  const remoteIds = new Set(remoteSessions.map((session) => session.id))
-  const remoteById = new Map(remoteSessions.map((session) => [session.id, session]))
+  const remoteIds = new Set(allRemoteSessions.map((session) => session.id))
+  const remoteById = new Map(allRemoteSessions.map((session) => [session.id, session]))
   const byId = new Map(registry.getAll().map((session) => [session.id, session]))
   const protectedSessions: Session[] = []
 
@@ -700,7 +836,7 @@ function mergeRemoteSessions(sessions: Session[]): Session[] {
   }
 
   const mergedRemote: Session[] = []
-  for (const session of remoteSessions) {
+  for (const session of allRemoteSessions) {
     const killedAt = remoteSessionTombstones.get(session.id)
     if (killedAt && now - killedAt <= REMOTE_SESSION_MUTATION_TTL_MS) {
       continue
@@ -718,6 +854,7 @@ function mergeRemoteSessions(sessions: Session[]): Session[] {
 
 let hostStatuses: HostStatus[] = []
 let hostStatusSnapshot = ''
+let systemUserHostStatuses = new Map<string, HostStatus>()
 
 function updateHostStatuses(remoteStatuses: HostStatus[]) {
   const next = [
@@ -735,6 +872,27 @@ function updateHostStatuses(remoteStatuses: HostStatus[]) {
   broadcast({ type: 'host-status', hosts: hostStatuses })
 }
 
+function updateSystemUserHostStatuses(statuses: HostStatus[]) {
+  systemUserHostStatuses = new Map(
+    statuses.flatMap((status) => {
+      const username = systemUserBySshTarget.get(status.host)
+      return username ? [[username, status] as const] : []
+    })
+  )
+  broadcast({ type: 'host-status', hosts: [] })
+}
+
+function hostStatusesForSystemUser(username: string): HostStatus[] {
+  if (username === config.localSystemUser) return hostStatuses
+  const status = systemUserHostStatuses.get(username)
+  return [{
+    host: localHostLabel,
+    ok: status?.ok ?? false,
+    lastUpdated: status?.lastUpdated ?? new Date(0).toISOString(),
+    error: status?.error,
+  }]
+}
+
 const remotePoller = (config.remoteHosts?.length ?? 0) > 0
   ? new RemoteSessionPoller({
       hosts: config.remoteHosts,
@@ -748,11 +906,30 @@ const remotePoller = (config.remoteHosts?.length ?? 0) > 0
     })
   : null
 
+const systemUserPoller = systemUserSshTargets.size > 0
+  ? new RemoteSessionPoller({
+      hosts: Array.from(systemUserSshTargets.values()),
+      pollIntervalMs: config.remotePollMs,
+      timeoutMs: config.remoteTimeoutMs,
+      staleAfterMs: config.remoteStaleMs,
+      sshOptions: `-p ${config.systemUserSshPort} ${config.systemUserSshOpts}`.trim(),
+      tmuxSessionPrefix: config.tmuxSession,
+      discoverPrefixes: config.discoverPrefixes,
+      missingTmuxServerIsEmpty: true,
+      onUpdate: updateSystemUserHostStatuses,
+    })
+  : null
+
 if (remotePoller) {
   remotePoller.start()
   updateHostStatuses(remotePoller.getHostStatuses())
 } else {
   updateHostStatuses([])
+}
+
+if (systemUserPoller) {
+  systemUserPoller.start()
+  updateSystemUserHostStatuses(systemUserPoller.getHostStatuses())
 }
 
 // Lock map for Enter-key lastUserMessage capture: tmuxWindow -> expiry timestamp
@@ -1058,7 +1235,7 @@ export function hydrateSessionsWithAgentSessions(
       // Use log-based agentType if command-based detection failed
       agentType: session.agentType ?? agentSession.agentType,
       agentSessionId: agentSession.sessionId,
-      agentSessionName: agentSession.displayName,
+      agentSessionName: resolveAgentSessionDisplayName(agentSession),
       logFilePath: agentSession.logFilePath,
       lastUserMessage: agentSession.lastUserMessage ?? session.lastUserMessage,
       // Use persisted log times (survives server restarts, works when tmux lacks creation time)
@@ -1388,6 +1565,85 @@ registry.on('agent-sessions-active', (active) => {
   broadcast({ type: 'agent-sessions-active', active })
 })
 
+app.get('/api/auth/status', (c) => {
+  const identity = auth.authenticate(c.req.raw)
+  c.header('Cache-Control', 'no-store')
+  c.header('Vary', 'Cookie')
+  return c.json({
+    required: auth.required,
+    authenticated: identity.authenticated,
+    systemUsers: config.systemUsers,
+    defaultSystemUser: config.systemUsers[0] ?? config.localSystemUser,
+    ...(identity.authenticated && identity.username
+      ? { username: identity.username }
+      : {}),
+  })
+})
+
+app.post('/api/auth/login', async (c) => {
+  c.header('Cache-Control', 'no-store')
+  const contentLength = Number(c.req.header('content-length') ?? '0')
+  if (Number.isFinite(contentLength) && contentLength > 4096) {
+    return c.json({ error: 'Request body is too large.' }, 413)
+  }
+
+  let body: { username?: unknown; password?: unknown }
+  try {
+    const rawBody = await c.req.text()
+    if (rawBody.length > 4096) {
+      return c.json({ error: 'Request body is too large.' }, 413)
+    }
+    body = JSON.parse(rawBody) as { username?: unknown; password?: unknown }
+  } catch {
+    return c.json({ error: 'Invalid request body.' }, 400)
+  }
+
+  if (
+    typeof body.username !== 'string' ||
+    typeof body.password !== 'string' ||
+    body.username.length > 128 ||
+    body.password.length > 1024
+  ) {
+    return c.json({ error: 'Username and password are required.' }, 400)
+  }
+
+  const clientKey = requestClientKeys.get(c.req.raw) ?? 'unknown'
+  const result = await auth.login(body.username, body.password, clientKey)
+  if (!result.ok) {
+    if (result.status === 429) {
+      c.header('Retry-After', String(result.retryAfterSeconds))
+      return c.json({
+        error: result.error,
+        retryAfterSeconds: result.retryAfterSeconds,
+      }, 429)
+    }
+    return c.json({ error: result.error }, 401)
+  }
+
+  if (auth.required) c.header('Set-Cookie', auth.sessionCookie(result.token))
+  return c.json({
+    required: auth.required,
+    authenticated: true,
+    username: result.username,
+    systemUsers: config.systemUsers,
+    defaultSystemUser: config.systemUsers[0] ?? config.localSystemUser,
+  })
+})
+
+app.post('/api/auth/logout', (c) => {
+  const sessionId = auth.logout(c.req.raw)
+  if (sessionId) {
+    for (const socket of sockets) {
+      if (socket.data.authSessionId === sessionId) {
+        socket.close(4401, 'Signed out')
+      }
+    }
+  }
+  c.header('Cache-Control', 'no-store')
+  c.header('Set-Cookie', auth.clearSessionCookie())
+  return c.json({ ok: true })
+})
+
 app.post('/api/client-log', async (c) => {
   try {
     const body = await c.req.json() as { level?: string; event: string; data?: Record<string, unknown> }
@@ -1400,7 +1656,11 @@ app.post('/api/client-log', async (c) => {
 })
 
 app.get('/api/health', (c) => c.json({ ok: true }))
-app.get('/api/sessions', (c) => c.json(registry.getAll()))
+app.get('/api/sessions', (c) => {
+  const systemUser = resolveAllowedSystemUser(c.req.query('systemUser'))
+  if (!systemUser) return c.json({ error: 'System user is not allowed' }, 403)
+  return c.json(sessionsForSystemUser(systemUser))
+})
 
 app.get('/api/session-preview/:sessionId', async (c) => {
   const sessionId = c.req.param('sessionId')
@@ -1459,7 +1719,7 @@ app.get('/api/session-preview/:sessionId', async (c) => {
 
     return c.json({
       sessionId,
-      displayName: record.displayName,
+      displayName: resolveAgentSessionDisplayName(record),
       projectPath: record.projectPath,
       agentType: record.agentType,
       lastActivityAt: record.lastActivityAt,
@@ -1473,8 +1733,44 @@ app.get('/api/session-preview/:sessionId', async (c) => {
     return c.json({ error: 'Unable to read log file' }, 500)
   }
 })
+const REMOTE_DIRECTORY_LIST_SCRIPT = buildRemoteDirectoryListScript(
+  MAX_DIRECTORY_ENTRIES
+)
+
+async function listDirectoriesForSystemUser(
+  username: string,
+  requestedPath: string
+): Promise<DirectoryListing | DirectoryErrorResponse> {
+  const sshTarget = getSystemUserSshTarget(username)
+  const result = await runRemoteSsh(
+    sshTarget,
+    `python3 -c ${shellQuote(REMOTE_DIRECTORY_LIST_SCRIPT)} ${shellQuote(requestedPath)}`,
+    username
+  )
+  if (result.exitCode !== 0) {
+    return {
+      error: 'internal_error',
+      message: result.stderr.trim() || 'Unable to list directory',
+    }
+  }
+  try {
+    return JSON.parse(result.stdout) as DirectoryListing | DirectoryErrorResponse
+  } catch {
+    return { error: 'internal_error', message: 'Invalid directory response' }
+  }
+}
+
 app.get('/api/directories', async (c) => {
   const requestedPath = c.req.query('path') ?? '~'
+  const systemUser = resolveAllowedSystemUser(c.req.query('systemUser'))
+
+  if (!systemUser) {
+    const payload: DirectoryErrorResponse = {
+      error: 'forbidden',
+      message: 'System user is not allowed',
+    }
+    return c.json(payload, 403)
+  }
 
   if (requestedPath.length > MAX_FIELD_LENGTH) {
     const payload: DirectoryErrorResponse = {
@@ -1491,6 +1787,19 @@ app.get('/api/directories', async (c) => {
       message: 'Path is required',
     }
     return c.json(payload, 400)
+  }
+
+  if (systemUser !== config.localSystemUser) {
+    const payload = await listDirectoriesForSystemUser(systemUser, trimmedPath)
+    if ('error' in payload) {
+      const status = payload.error === 'forbidden'
+        ? 403
+        : payload.error === 'not_found'
+          ? 404
+          : 500
+      return c.json(payload, status)
+    }
+    return c.json(payload)
   }
 
   const start = Date.now()
@@ -1612,7 +1921,10 @@ app.get('/api/directories', async (c) => {
 app.get('/api/server-info', (c) => {
   // For 0.0.0.0, detect Tailscale IP for display (already listening on all interfaces).
   // For localhost, only report if we successfully bound to the Tailscale IP.
-  const tsIp = config.hostname === '0.0.0.0' ? getTailscaleIp() : boundTailscaleIp
+  const detectedIp = config.hostname === '0.0.0.0' ? getTailscaleIp() : null
+  const tsIp = boundTailscaleIp ?? (
+    detectedIp && auth.isHostAllowedValue(detectedIp) ? detectedIp : null
+  )
   return c.json({
     port: config.port,
     tailscaleIp: tsIp,
@@ -1954,11 +2266,43 @@ const tlsOptions = tlsEnabled
   ? { tls: { cert: Bun.file(config.tlsCert), key: Bun.file(config.tlsKey) } }
   : {}
 
+function securityError(message: string, status: 401 | 403 | 421): Response {
+  return new Response(message, {
+    status,
+    headers: {
+      'Cache-Control': 'no-store',
+      'Content-Type': 'text/plain; charset=utf-8',
+      'Referrer-Policy': 'no-referrer',
+      'X-Content-Type-Options': 'nosniff',
+      'X-Frame-Options': 'DENY',
+    },
+  })
+}
+
 function serverFetch(req: Request, server: Server<WSData>) {
   const url = new URL(req.url)
+  if (!auth.isHostAllowed(req)) {
+    return securityError('Misdirected request', 421)
+  }
+
+  const requestIp =
+    typeof server.requestIP === 'function' ? server.requestIP(req) : null
+  requestClientKeys.set(req, requestIp?.address ?? 'unknown')
+
   if (url.pathname === '/ws') {
-    const requestIp =
-      typeof server.requestIP === 'function' ? server.requestIP(req) : null
+    if (!auth.isOriginAllowed(req)) {
+      return securityError('WebSocket origin is not allowed', 403)
+    }
+    const identity = auth.authenticate(req)
+    if (!identity.authenticated) {
+      return securityError('Authentication required', 401)
+    }
+    const systemUser = resolveAllowedSystemUser(
+      url.searchParams.get('systemUser') ?? undefined
+    )
+    if (!systemUser) {
+      return securityError('System user is not allowed', 403)
+    }
     if (
       server.upgrade(req, {
         data: {
@@ -1978,6 +2322,8 @@ function serverFetch(req: Request, server: Server<WSData>) {
           clipboardBufferArmedUntil: 0,
           clipboardArmedAtSec: 0,
           clipboardWatchGen: 0,
+          authSessionId: identity.sessionId,
+          systemUser,
         },
       })
     ) {
@@ -1995,32 +2341,49 @@ const websocketHandlers = {
   perMessageDeflate: true,
   open(ws: ServerWebSocket<WSData>) {
     sockets.add(ws)
-    send(ws, { type: 'sessions', sessions: registry.getAll() })
-    send(ws, { type: 'host-status', hosts: hostStatuses })
+    send(ws, { type: 'sessions', sessions: sessionsForSystemUser(ws.data.systemUser) })
+    send(ws, { type: 'host-status', hosts: hostStatusesForSystemUser(ws.data.systemUser) })
+    const routedSystemUser = ws.data.systemUser !== config.localSystemUser
     send(ws, {
       type: 'server-config',
-      remoteAllowControl: config.remoteAllowControl,
-      remoteAllowAttach: config.remoteAllowAttach,
+      remoteAllowControl: routedSystemUser || config.remoteAllowControl,
+      remoteAllowAttach: routedSystemUser || config.remoteAllowAttach,
       hostLabel: config.hostLabel,
       preferWindowName: config.preferWindowName,
       clientLogLevel: logLevel,
+      systemUsers: config.systemUsers,
+      systemUser: ws.data.systemUser,
     })
     const agentSessions = registry.getAgentSessions()
     send(ws, {
       type: 'agent-sessions',
-      active: agentSessions.active,
-      hibernating: agentSessions.hibernating,
-      history: agentSessions.history,
+      active: routedSystemUser ? [] : agentSessions.active,
+      hibernating: routedSystemUser ? [] : agentSessions.hibernating,
+      history: routedSystemUser ? [] : agentSessions.history,
     })
-    initializePersistentTerminal(ws)
+    if (!routedSystemUser) initializePersistentTerminal(ws)
   },
   message(ws: ServerWebSocket<WSData>, message: string | BufferSource) {
+    if (!auth.isSessionValid(ws.data.authSessionId)) {
+      ws.close(4401, 'Authentication expired')
+      return
+    }
     handleMessage(ws, message)
   },
   close(ws: ServerWebSocket<WSData>) {
     cleanupTerminals(ws)
     sockets.delete(ws)
   },
+}
+
+if (auth.required) {
+  setInterval(() => {
+    for (const socket of sockets) {
+      if (!auth.isSessionValid(socket.data.authSessionId)) {
+        socket.close(4401, 'Authentication expired')
+      }
+    }
+  }, 60_000)
 }
 
 Bun.serve<WSData>({
@@ -2032,12 +2395,18 @@ Bun.serve<WSData>({
 })
 
 // When bound to localhost, also listen on the Tailscale interface if available.
-// This allows remote access over Tailscale without exposing the LAN interface.
+// Remote terminal access is only enabled when authentication is configured.
 let boundTailscaleIp: string | null = null
 if (config.hostname === '127.0.0.1') {
   const detectedIp = getTailscaleIp()
-  if (detectedIp) {
+  if (detectedIp && !auth.required) {
+    logger.warn('tailscale_bind_skipped', {
+      ip: detectedIp,
+      reason: 'authentication_required',
+    })
+  } else if (detectedIp) {
     try {
+      auth.addAllowedHost(detectedIp)
       Bun.serve<WSData>({
         port: config.port,
         hostname: detectedIp,
@@ -2062,7 +2431,8 @@ logger.info('server_started', {
   tailscaleUrl: (() => {
     // For 0.0.0.0, detect Tailscale for display only (already listening on all interfaces).
     // For localhost, only show if we successfully bound to the Tailscale IP.
-    const tsIp = boundTailscaleIp ?? (config.hostname === '0.0.0.0' ? getTailscaleIp() : null)
+    const detectedIp = config.hostname === '0.0.0.0' ? getTailscaleIp() : null
+    const tsIp = boundTailscaleIp ?? (detectedIp && auth.isHostAllowedValue(detectedIp) ? detectedIp : null)
     return tsIp ? `${protocol}://${tsIp}:${config.port}` : null
   })(),
 })
@@ -2088,6 +2458,7 @@ async function cleanupAllTerminals() {
   await Promise.allSettled(disposePromises)
   logPoller.stop()
   remotePoller?.stop()
+  systemUserPoller?.stop()
   db.close()
 }
 
@@ -2367,9 +2738,65 @@ function cleanupTerminals(ws: ServerWebSocket<WSData>) {
 }
 
 function broadcast(message: ServerMessage) {
-  const payload = JSON.stringify(message)
+  if (message.type === 'sessions') {
+    for (const session of message.sessions) {
+      sessionOwnerById.set(
+        session.id,
+        getSessionSystemUser(session, config.localSystemUser)
+      )
+    }
+  } else if (message.type === 'session-update' || message.type === 'session-created') {
+    sessionOwnerById.set(
+      message.session.id,
+      getSessionSystemUser(message.session, config.localSystemUser)
+    )
+  }
+
   for (const socket of sockets) {
-    socket.send(payload)
+    let scoped: ServerMessage | null = message
+    switch (message.type) {
+      case 'sessions':
+        scoped = {
+          type: 'sessions',
+          sessions: message.sessions.filter((session) => canSocketAccessSession(socket, session)),
+        }
+        break
+      case 'session-update':
+      case 'session-created':
+        if (!canSocketAccessSession(socket, message.session)) scoped = null
+        break
+      case 'session-removed':
+        if (sessionOwnerById.get(message.sessionId) !== socket.data.systemUser) scoped = null
+        break
+      case 'host-status':
+        scoped = {
+          type: 'host-status',
+          hosts: hostStatusesForSystemUser(socket.data.systemUser),
+        }
+        break
+      case 'agent-sessions':
+      case 'agent-sessions-active':
+      case 'session-orphaned':
+      case 'session-activated':
+        if (socket.data.systemUser !== config.localSystemUser) scoped = null
+        break
+      case 'server-config': {
+        const routedSystemUser = socket.data.systemUser !== config.localSystemUser
+        scoped = {
+          ...message,
+          remoteAllowControl: routedSystemUser || message.remoteAllowControl,
+          remoteAllowAttach: routedSystemUser || message.remoteAllowAttach,
+          systemUsers: config.systemUsers,
+          systemUser: socket.data.systemUser,
+        }
+        break
+      }
+    }
+    if (scoped) socket.send(JSON.stringify(scoped))
+  }
+
+  if (message.type === 'session-removed') {
+    sessionOwnerById.delete(message.sessionId)
   }
 }
 
@@ -2403,6 +2830,24 @@ function handleMessage(
     return
   }
 
+  if ('sessionId' in message && typeof message.sessionId === 'string') {
+    const scopedSession = registry.get(message.sessionId)
+    if (scopedSession && !canSocketAccessSession(ws, scopedSession)) {
+      send(ws, { type: 'error', message: 'Session is not available for the selected server user' })
+      return
+    }
+  }
+
+  if (
+    ws.data.systemUser !== config.localSystemUser &&
+    (message.type === 'session-wake' ||
+      message.type === 'session-hibernate' ||
+      message.type === 'session-move-to-history')
+  ) {
+    send(ws, { type: 'error', message: 'Session history is not available for this server user' })
+    return
+  }
+
   switch (message.type) {
     case 'ping':
       send(ws, message.seq != null ? { type: 'pong', seq: message.seq } : { type: 'pong' })
@@ -2411,7 +2856,24 @@ function handleMessage(
       refreshSessions()
       return
     case 'session-create':
-      if (message.host) {
+      if (ws.data.systemUser !== config.localSystemUser) {
+        if (message.host) {
+          send(ws, { type: 'error', message: 'Remote host selection is not available for this server user' })
+          return
+        }
+        const sshTarget = getSystemUserSshTarget(ws.data.systemUser)
+        fireAndForget(
+          handleRemoteCreate(
+            sshTarget,
+            message.projectPath,
+            message.name,
+            message.command,
+            ws,
+            ws.data.systemUser
+          ),
+          'handleSystemUserCreate'
+        )
+      } else if (message.host) {
         fireAndForget(handleRemoteCreate(message.host, message.projectPath, message.name, message.command, ws), 'handleRemoteCreate')
       } else {
         try {
@@ -2499,27 +2961,37 @@ async function handleRemoteCreate(
   projectPath: string,
   name: string | undefined,
   command: string | undefined,
-  ws: ServerWebSocket<WSData>
+  ws: ServerWebSocket<WSData>,
+  systemUser?: string
 ) {
-  if (!config.remoteAllowControl) {
+  const routedSystemUser = Boolean(
+    systemUser &&
+    systemUser === ws.data.systemUser &&
+    systemUser !== config.localSystemUser &&
+    config.systemUsers.includes(systemUser)
+  )
+  if (!routedSystemUser && !config.remoteAllowControl) {
     send(ws, { type: 'error', message: 'Remote session creation is disabled' })
     return
   }
-  if (!isValidHostname(host)) {
+  if (!routedSystemUser && !isValidHostname(host)) {
     send(ws, { type: 'error', message: 'Invalid hostname' })
     return
   }
-  if (!config.remoteHosts.includes(host)) {
+  if (!routedSystemUser && !config.remoteHosts.includes(host)) {
     send(ws, { type: 'error', message: 'Host is not in the configured remote hosts list' })
     return
   }
-  const trimmedPath = projectPath.trim()
+  let trimmedPath = projectPath.trim()
   if (!trimmedPath) {
     send(ws, { type: 'error', message: 'Project path is required' })
     return
   }
   // Path must be absolute and not contain control characters
-  if (!trimmedPath.startsWith('/')) {
+  const isRoutedHomePath = routedSystemUser && (
+    trimmedPath === '~' || trimmedPath.startsWith('~/')
+  )
+  if (!trimmedPath.startsWith('/') && !isRoutedHomePath) {
     send(ws, { type: 'error', message: 'Project path must be an absolute path (starting with /)' })
     return
   }
@@ -2536,8 +3008,34 @@ async function handleRemoteCreate(
   }
 
   try {
+    if (routedSystemUser) {
+      const resolveResult = await runRemoteSsh(
+        host,
+        `python3 -c ${shellQuote(REMOTE_SYSTEM_USER_PATH_RESOLVE_SCRIPT)} ${shellQuote(trimmedPath)}`,
+        systemUser
+      )
+      const resolvedPath = resolveResult.exitCode === 0
+        ? parseResolvedSystemUserPath(resolveResult.stdout)
+        : null
+      if (!resolvedPath) {
+        send(ws, { type: 'error', message: `Unable to resolve home directory for ${systemUser}` })
+        return
+      }
+      if (
+        !resolvedPath.withinHome ||
+        !isPathWithinHome(resolvedPath.home, resolvedPath.path)
+      ) {
+        send(ws, {
+          type: 'error',
+          message: `Project path must stay within ${resolvedPath.home}`,
+        })
+        return
+      }
+      trimmedPath = resolvedPath.path
+    }
+
     // Validate path exists on remote host
-    const testResult = await runRemoteSsh(host, `test -d ${shellQuote(trimmedPath)}`)
+    const testResult = await runRemoteSsh(host, `test -d ${shellQuote(trimmedPath)}`, systemUser)
     if (testResult.exitCode !== 0) {
       send(ws, { type: 'error', message: `Directory does not exist on ${host}: ${trimmedPath}` })
       return
@@ -2545,14 +3043,14 @@ async function handleRemoteCreate(
 
     // Check if tmux session already exists on remote
     const tmuxSession = config.tmuxSession
-    const hasSessionResult = await runRemoteTmux(host, ['has-session', '-t', tmuxSession])
+    const hasSessionResult = await runRemoteTmux(host, ['has-session', '-t', tmuxSession], systemUser)
     const sessionExists = hasSessionResult.exitCode === 0
 
     const windowCommand = normalizePaneStartCommand(command?.trim() || '') || 'claude'
     // Wrap in interactive login shell so .bashrc PATH is available
     // (non-interactive shells skip .bashrc due to [ -z "$PS1" ] && return guard).
     // Fall back to raw command on systems without bash (e.g. Alpine).
-    const bashCheck = await runRemoteSsh(host, 'command -v bash')
+    const bashCheck = await runRemoteSsh(host, 'command -v bash', systemUser)
     const wrappedCommand = bashCheck.exitCode === 0
       ? `bash -lic ${shellQuote(windowCommand)}`
       : windowCommand
@@ -2569,7 +3067,7 @@ async function handleRemoteCreate(
         ...noFlickerEnv,
         '-F', buildTmuxFormat(['#{window_index}', '#{window_id}']),
         '-t', tmuxSession, '-n', windowName, '-c', trimmedPath, wrappedCommand,
-      ])
+      ], systemUser)
     } else {
       // Session doesn't exist — create it with the desired window directly
       // (avoids an orphan window 0 from a separate new-session call)
@@ -2578,7 +3076,7 @@ async function handleRemoteCreate(
         ...noFlickerEnv,
         '-F', buildTmuxFormat(['#{window_index}', '#{window_id}']),
         '-s', tmuxSession, '-n', windowName, '-c', trimmedPath, wrappedCommand,
-      ])
+      ], systemUser)
     }
     if (createResult.exitCode !== 0) {
       const stderr = createResult.stderr?.trim() ?? 'Unknown error'
@@ -2603,7 +3101,7 @@ async function handleRemoteCreate(
     // Verify the window actually persists. When adding a new window to an existing session,
     // `tmux has-session -t <session>` can still succeed even if the new window exited
     // immediately (and was cleaned up by tmux).
-    const verifyResult = await runRemoteTmux(host, ['has-session', '-t', `${tmuxSession}:${stableTarget}`])
+    const verifyResult = await runRemoteTmux(host, ['has-session', '-t', `${tmuxSession}:${stableTarget}`], systemUser)
     if (verifyResult.exitCode !== 0) {
       logger.warn('remote_window_exited_immediately', {
         host,
@@ -2631,8 +3129,9 @@ async function handleRemoteCreate(
       lastActivity: new Date(now).toISOString(),
       createdAt: new Date(now).toISOString(),
       source: 'managed',
-      host,
+      host: routedSystemUser ? localHostLabel : host,
       remote: true,
+      systemUser: systemUser ?? config.localSystemUser,
       command: windowCommand,
     }
 
@@ -2653,13 +3152,18 @@ async function handleRemoteCreate(
 async function handleCancelCopyMode(sessionId: string, ws: ServerWebSocket<WSData>) {
   const session = registry.get(sessionId)
   if (!session) return
-  if (session.remote && !config.remoteAllowAttach) return
+  if (!canAttachSession(session)) return
 
   try {
     // Exit tmux copy-mode quietly.
     const target = resolveCopyModeTarget(sessionId, ws, session)
-    if (session.remote && session.host) {
-      await runRemoteTmux(session.host, ['send-keys', '-X', '-t', target, 'cancel'])
+    const sshTarget = getSessionSshTarget(session)
+    if (sshTarget) {
+      await runRemoteTmux(
+        sshTarget,
+        ['send-keys', '-X', '-t', target, 'cancel'],
+        session.systemUser
+      )
     } else {
       Bun.spawnSync(['tmux', 'send-keys', '-X', '-t', target, 'cancel'], {
         stdout: 'pipe',
@@ -2675,7 +3179,7 @@ async function handleCancelCopyMode(sessionId: string, ws: ServerWebSocket<WSDat
 async function handleCheckCopyMode(sessionId: string, ws: ServerWebSocket<WSData>) {
   const session = registry.get(sessionId)
   if (!session) return
-  if (session.remote && !config.remoteAllowAttach) return
+  if (!canAttachSession(session)) return
 
   try {
     const target = resolveCopyModeTarget(sessionId, ws, session)
@@ -2685,8 +3189,13 @@ async function handleCheckCopyMode(sessionId: string, ws: ServerWebSocket<WSData
     //   mouse_any_flag-> the in-pane app requested mouse tracking (owns the mouse)
     const fmt = '#{pane_in_mode},#{alternate_on},#{mouse_any_flag}'
     let output: string
-    if (session.remote && session.host) {
-      const result = await runRemoteTmux(session.host, ['display-message', '-p', '-t', target, fmt])
+    const sshTarget = getSessionSshTarget(session)
+    if (sshTarget) {
+      const result = await runRemoteTmux(
+        sshTarget,
+        ['display-message', '-p', '-t', target, fmt],
+        session.systemUser
+      )
       output = result.stdout?.trim() ?? ''
     } else {
       const result = Bun.spawnSync(
@@ -2777,6 +3286,18 @@ function sendKillFailed(
   send(ws, { type: 'kill-failed', sessionId, message })
 }
 
+function canKillExternalLocalSession(tmuxWindow: string): boolean {
+  if (config.allowKillExternal) return true
+
+  const separatorIndex = tmuxWindow.indexOf(':')
+  const sessionName = separatorIndex >= 0
+    ? tmuxWindow.slice(0, separatorIndex)
+    : tmuxWindow
+  return config.allowKillExternalPrefixes.some((prefix) =>
+    sessionName.startsWith(prefix)
+  )
+}
+
 async function handleKill(
   sessionId: string,
   ws: ServerWebSocket<WSData>,
@@ -2792,7 +3313,7 @@ async function handleKill(
     sendKillFailed(ws, sessionId, 'Session not found', auditFields, startedAt, 'not_found')
     return
   }
-  if (session.remote && !config.remoteAllowControl) {
+  if (session.remote && !canControlSession(session)) {
     sendKillFailed(
       ws,
       sessionId,
@@ -2803,8 +3324,12 @@ async function handleKill(
     )
     return
   }
-  if (session.remote && config.remoteAllowControl && session.host) {
-    if (session.source !== 'managed') {
+  const sessionSshTarget = getSessionSshTarget(session)
+  if (session.remote && canControlSession(session) && sessionSshTarget) {
+    if (
+      session.source !== 'managed' &&
+      !(isSystemUserRoutedSession(session) && canKillExternalLocalSession(session.tmuxWindow))
+    ) {
       sendKillFailed(
         ws,
         sessionId,
@@ -2816,7 +3341,11 @@ async function handleKill(
       return
     }
     try {
-      const result = await runRemoteTmux(session.host, ['kill-window', '-t', session.tmuxWindow])
+      const result = await runRemoteTmux(
+        sessionSshTarget,
+        ['kill-window', '-t', session.tmuxWindow],
+        session.systemUser
+      )
       if (result.exitCode !== 0) {
         const stderr = result.stderr?.trim() ?? 'Unknown error'
         sendKillFailed(ws, sessionId, stderr, auditFields, startedAt, 'remote_kill_failed')
@@ -2842,7 +3371,10 @@ async function handleKill(
     }
     return
   }
-  if (session.source !== 'managed' && !config.allowKillExternal) {
+  if (
+    session.source !== 'managed' &&
+    !canKillExternalLocalSession(session.tmuxWindow)
+  ) {
     sendKillFailed(
       ws,
       sessionId,
@@ -2984,11 +3516,12 @@ async function handleRename(
       return
     }
   }
-  if (session.remote && !config.remoteAllowControl) {
+  if (session.remote && !canControlSession(session)) {
     send(ws, { type: 'error', message: 'Remote sessions are read-only' })
     return
   }
-  if (session.remote && config.remoteAllowControl && session.host) {
+  const sessionSshTarget = getSessionSshTarget(session)
+  if (session.remote && canControlSession(session) && sessionSshTarget) {
     if (session.source !== 'managed') {
       send(ws, { type: 'error', message: 'Cannot rename external remote sessions' })
       return
@@ -3003,7 +3536,11 @@ async function handleRename(
       return
     }
     try {
-      const result = await runRemoteTmux(session.host, ['rename-window', '-t', session.tmuxWindow, trimmed])
+      const result = await runRemoteTmux(
+        sessionSshTarget,
+        ['rename-window', '-t', session.tmuxWindow, trimmed],
+        session.systemUser
+      )
       if (result.exitCode !== 0) {
         const stderr = result.stderr?.trim() ?? 'Unknown error'
         send(ws, { type: 'error', message: stderr })
@@ -3382,7 +3919,7 @@ function hydrateWakeSession(
     ...session,
     agentType: session.agentType ?? record.agentType,
     agentSessionId: record.sessionId,
-    agentSessionName: record.displayName,
+    agentSessionName: resolveAgentSessionDisplayName(record),
     logFilePath: record.logFilePath,
     lastUserMessage: record.lastUserMessage ?? session.lastUserMessage,
     lastActivity: record.lastActivityAt,
@@ -3913,14 +4450,15 @@ async function ensureCorrectProxyType(
     return null
   }
 
-  const needsSsh = session.remote === true && !!session.host
+  const sshTarget = getSessionSshTarget(session)
+  const needsSsh = Boolean(sshTarget)
   const currentHost = ws.data.terminalHost
 
   // Same type — reuse existing proxy
   if (!needsSsh && !currentHost) {
     return ensurePersistentTerminal(ws, attachSeq)
   }
-  if (needsSsh && currentHost === session.host) {
+  if (needsSsh && currentHost === sshTarget) {
     if (ws.data.terminal) {
       const terminal = ws.data.terminal
       try {
@@ -3960,7 +4498,12 @@ async function ensureCorrectProxyType(
   }
 
   if (needsSsh) {
-    return createAndStartSshProxy(ws, session.host!, attachSeq)
+    return createAndStartSshProxy(
+      ws,
+      sshTarget!,
+      attachSeq,
+      session.systemUser
+    )
   } else {
     return ensurePersistentTerminal(ws, attachSeq)
   }
@@ -3969,9 +4512,10 @@ async function ensureCorrectProxyType(
 async function createAndStartSshProxy(
   ws: ServerWebSocket<WSData>,
   host: string,
-  attachSeq: number
+  attachSeq: number,
+  systemUser?: string
 ): Promise<ITerminalProxy | null> {
-  const sshOptions = sshOptionsForHost()
+  const sshOptions = sshOptionsForHost(systemUser)
   const sessionName = `${config.tmuxSession}-ws-${ws.data.connectionId}`
 
   const terminal = new SshTerminalProxy({
@@ -4065,7 +4609,7 @@ async function attachTerminalPersistent(
     }
     return
   }
-  if (session.remote && !config.remoteAllowAttach) {
+  if (!canAttachSession(session)) {
     const host = session.host ? ` on ${session.host}` : ''
     if (isTerminalAttachCurrent(ws, attachSeq)) {
       sendTerminalError(ws, sessionId, 'ERR_INVALID_WINDOW', `Remote session${host} is read-only`, false)
@@ -4139,8 +4683,13 @@ async function attachTerminalPersistent(
   }
 
   // Capture scrollback history BEFORE switching to avoid race with live output
-  const history = session.remote && session.host
-    ? await captureTmuxHistoryRemote(effectiveTarget, session.host)
+  const historySshTarget = getSessionSshTarget(session)
+  const history = historySshTarget
+    ? await captureTmuxHistoryRemote(
+        effectiveTarget,
+        historySshTarget,
+        session.systemUser
+      )
     : captureTmuxHistory(effectiveTarget)
 
   const tCapture = performance.now()
@@ -4257,7 +4806,12 @@ function captureTmuxHistory(target: string): string | null {
   }
 }
 
-function sshOptionsForHost(): string[] {
+function sshOptionsForHost(systemUser?: string): string[] {
+  const routedSystemUser = Boolean(
+    systemUser &&
+    systemUser !== config.localSystemUser &&
+    config.systemUsers.includes(systemUser)
+  )
   return [
     '-o', 'BatchMode=yes',
     '-o', 'ConnectTimeout=3',
@@ -4265,13 +4819,15 @@ function sshOptionsForHost(): string[] {
     // Users can still enable multiplexing for poller connections via ~/.ssh/config.
     '-o', 'ControlMaster=no',
     '-o', 'ControlPath=none',
-    ...splitSshOptions(config.remoteSshOpts),
+    ...(routedSystemUser
+      ? ['-p', String(config.systemUserSshPort), ...splitSshOptions(config.systemUserSshOpts)]
+      : splitSshOptions(config.remoteSshOpts)),
   ]
 }
 
-async function runRemoteTmux(host: string, args: string[]): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+async function runRemoteTmux(host: string, args: string[], systemUser?: string): Promise<{ exitCode: number; stdout: string; stderr: string }> {
   const remoteCmd = `tmux -u ${args.map(a => shellQuote(a)).join(' ')}`
-  const opts = sshOptionsForHost()
+  const opts = sshOptionsForHost(systemUser)
   const proc = Bun.spawn(['ssh', ...opts, host, remoteCmd], { stdout: 'pipe', stderr: 'pipe' })
 
   const timeout = setTimeout(() => { try { proc.kill() } catch {} }, 10_000)
@@ -4287,8 +4843,8 @@ async function runRemoteTmux(host: string, args: string[]): Promise<{ exitCode: 
   }
 }
 
-async function runRemoteSsh(host: string, remoteCmd: string): Promise<{ exitCode: number; stdout: string; stderr: string }> {
-  const opts = sshOptionsForHost()
+async function runRemoteSsh(host: string, remoteCmd: string, systemUser?: string): Promise<{ exitCode: number; stdout: string; stderr: string }> {
+  const opts = sshOptionsForHost(systemUser)
   const proc = Bun.spawn(['ssh', ...opts, host, remoteCmd], { stdout: 'pipe', stderr: 'pipe' })
 
   const timeout = setTimeout(() => { try { proc.kill() } catch {} }, 10_000)
@@ -4304,12 +4860,12 @@ async function runRemoteSsh(host: string, remoteCmd: string): Promise<{ exitCode
   }
 }
 
-async function captureTmuxHistoryRemote(target: string, host: string): Promise<string | null> {
+async function captureTmuxHistoryRemote(target: string, host: string, systemUser?: string): Promise<string | null> {
   try {
     const colorArgs = config.terminalColorsEnabled ? ['-e'] : []
     const result = await runRemoteTmux(host, [
       'capture-pane', '-t', target, '-p', '-J', ...colorArgs,
-    ])
+    ], systemUser)
     if (result.exitCode !== 0) return null
     const output = result.stdout ?? ''
     if (output.trim().length === 0) return null
@@ -4342,7 +4898,7 @@ function handleTerminalInputPersistent(
   }
 
   const session = registry.get(sessionId)
-  if (session?.remote && !config.remoteAllowAttach) return
+  if (session && !canAttachSession(session)) return
 
   if (!session?.remote && containsClipboardArmingMouseInput(data)) {
     const now = Date.now()
@@ -4376,7 +4932,7 @@ function handleTerminalPastePersistent(
   }
 
   const session = registry.get(sessionId)
-  if (session?.remote && !config.remoteAllowAttach) return
+  if (session && !canAttachSession(session)) return
 
   // Pasting stages text in the pane's input; it is NOT a submit, so unlike
   // terminal-input we deliberately skip the Enter/"working" status heuristics.
@@ -4394,7 +4950,7 @@ function handleTerminalResizePersistent(
   }
 
   const session = registry.get(sessionId)
-  if (session?.remote && !config.remoteAllowAttach) return
+  if (session && !canAttachSession(session)) return
 
   ws.data.terminal?.resize(cols, rows)
 }

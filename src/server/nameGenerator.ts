@@ -55,12 +55,29 @@ const NOUNS = [
   'yew', 'yoke', 'zeal', 'zenith', 'zinc', 'zone',
 ]
 
+const ADJECTIVE_SET = new Set(ADJECTIVES)
+const NOUN_SET = new Set(NOUNS)
+
 function pick<T>(arr: T[]): T {
   return arr[Math.floor(Math.random() * arr.length)]
 }
 
 export function generateSessionName(): string {
   return `${pick(ADJECTIVES)}-${pick(NOUNS)}`
+}
+
+export function isGeneratedSessionName(name: string): boolean {
+  const [adjective, noun, suffix, ...rest] = name.trim().split('-')
+  if (
+    !adjective ||
+    !noun ||
+    rest.length > 0 ||
+    !ADJECTIVE_SET.has(adjective) ||
+    !NOUN_SET.has(noun)
+  ) {
+    return false
+  }
+  return suffix === undefined || /^[a-z0-9]{1,8}$/.test(suffix)
 }
 
 const MAX_RETRIES = 100

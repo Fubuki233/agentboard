@@ -11,6 +11,9 @@ interface HeaderProps {
   onNewSession: () => void
   onOpenSettings: () => void
   tailscaleIp: string | null
+  authUsername?: string
+  systemUser?: string
+  onSignOut?: () => void
 }
 
 const statusDot: Record<ConnectionStatus, string> = {
@@ -25,6 +28,9 @@ export default function Header({
   onNewSession,
   onOpenSettings,
   tailscaleIp,
+  authUsername,
+  systemUser,
+  onSignOut,
 }: HeaderProps) {
   const [copied, setCopied] = useState(false)
   const shortcutModifier = useSettingsStore((state) => state.shortcutModifier)
@@ -46,6 +52,11 @@ export default function Header({
         </h1>
         <div className="flex items-center gap-1.5 text-xs text-muted">
           <span className={`h-2 w-2 rounded-full ${statusDot[connectionStatus]}`} />
+          {systemUser && (
+            <span className="font-mono text-[10px] text-secondary" title="Server user">
+              {systemUser}
+            </span>
+          )}
           {tailscaleIp && (
             <button
               onClick={handleCopyTailscaleUrl}
@@ -60,6 +71,15 @@ export default function Header({
       </div>
 
       <div className="flex items-center gap-1.5">
+        {onSignOut && (
+          <button
+            onClick={onSignOut}
+            className="mr-0.5 h-7 rounded border border-border px-2 text-[10px] uppercase tracking-wider text-muted transition-colors hover:bg-hover hover:text-primary"
+            title={authUsername ? `Signed in as ${authUsername}` : 'Sign out'}
+          >
+            Sign out
+          </button>
+        )}
         <button
           onClick={onNewSession}
           className="flex h-7 w-7 items-center justify-center rounded bg-accent text-white hover:bg-accent/90 active:scale-95 transition-all"

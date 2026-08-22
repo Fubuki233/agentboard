@@ -1,4 +1,5 @@
 import { afterAll, describe, expect, test, mock } from 'bun:test'
+import { renderToStaticMarkup } from 'react-dom/server'
 import TestRenderer, { act } from 'react-test-renderer'
 import type { Session } from '@shared/types'
 
@@ -204,9 +205,10 @@ mock.module('../hooks/useWebSocket', () => ({
   }),
 }))
 
-const [{ default: App }, { default: Header }, { default: SessionList }, { default: Terminal }, { default: TerminalControls }, { default: NewSessionModal }, { default: SettingsModal }, { default: DPad }, { default: NumPad }, { useSessionStore }] =
+const [{ default: App }, { default: AuthGate }, { default: Header }, { default: SessionList }, { default: Terminal }, { default: TerminalControls }, { default: NewSessionModal }, { default: SettingsModal }, { default: DPad }, { default: NumPad }, { useSessionStore }] =
   await Promise.all([
     import('../App'),
+    import('../components/AuthGate'),
     import('../components/Header'),
     import('../components/SessionList'),
     import('../components/Terminal'),
@@ -250,6 +252,20 @@ function renderMarkup(element: JSX.Element): string {
 }
 
 describe('component rendering', () => {
+  test('renders a minimal login gate', () => {
+    const html = renderToStaticMarkup(<AuthGate />)
+
+    expect(html).toContain('Login')
+    expect(html).not.toContain('AGENTBOARD')
+    expect(html).not.toContain('Remote console / auth gate')
+    expect(html).not.toContain('Session cookie')
+    expect(html).not.toContain('HttpOnly')
+    expect(html).toContain('border-r')
+    expect(html).toContain('border-b')
+    expect(html).toContain('border-t')
+    expect(html).toContain('bg-approval')
+  })
+
   test('renders app shell', () => {
     const html = renderMarkup(<App />)
     expect(html).toContain('AGENTBOARD')

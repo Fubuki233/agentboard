@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import {
   DEFAULT_PROJECT_DIR,
+  DEFAULT_SYSTEM_USER_PROJECT_DIR,
   MAX_PRESETS,
   FONT_OPTIONS,
+  resolveSystemUserPathPreferences,
   useSettingsStore,
   type CommandPreset,
   type FontOption,
@@ -20,19 +22,44 @@ interface SettingsChangeFlags {
   webglChanged: boolean
 }
 
+const EMPTY_SYSTEM_USERS: string[] = []
+
 interface SettingsModalProps {
   isOpen: boolean
   onClose: (flags?: SettingsChangeFlags) => void
+  systemUsers?: string[]
+  systemUser?: string
+  onSystemUserChange?: (username: string) => void
 }
 
 export default function SettingsModal({
   isOpen,
   onClose,
+  systemUsers = EMPTY_SYSTEM_USERS,
+  systemUser,
+  onSystemUserChange,
 }: SettingsModalProps) {
-  const defaultProjectDir = useSettingsStore((state) => state.defaultProjectDir)
+  const selectedSystemUser = useSettingsStore((state) => state.selectedSystemUser)
+  const setSelectedSystemUser = useSettingsStore((state) => state.setSelectedSystemUser)
+  const legacyDefaultProjectDir = useSettingsStore((state) => state.defaultProjectDir)
+  const legacyLastProjectPath = useSettingsStore((state) => state.lastProjectPath)
+  const legacyRecentPaths = useSettingsStore((state) => state.recentPaths)
+  const systemUserPaths = useSettingsStore((state) => state.systemUserPaths)
   const setDefaultProjectDir = useSettingsStore(
     (state) => state.setDefaultProjectDir
   )
+  const setSystemUserDefaultProjectDir = useSettingsStore(
+    (state) => state.setSystemUserDefaultProjectDir
+  )
+  const defaultProjectDir = resolveSystemUserPathPreferences(
+    systemUserPaths,
+    selectedSystemUser ?? systemUser,
+    {
+      defaultProjectDir: legacyDefaultProjectDir,
+      lastProjectPath: legacyLastProjectPath,
+      recentPaths: legacyRecentPaths,
+    }
+  ).defaultProjectDir
   const commandPresets = useSettingsStore((state) => state.commandPresets)
   const setCommandPresets = useSettingsStore((state) => state.setCommandPresets)
   const defaultPresetId = useSettingsStore((state) => state.defaultPresetId)
@@ -113,6 +140,9 @@ export default function SettingsModal({
   const [draftTheme, setDraftTheme] = useState<Theme>(theme)
   const [draftSoundOnPermission, setDraftSoundOnPermission] = useState(soundOnPermission)
   const [draftSoundOnIdle, setDraftSoundOnIdle] = useState(soundOnIdle)
+  const [draftSystemUser, setDraftSystemUser] = useState(
+    selectedSystemUser ?? systemUser ?? ''
+  )
 
   // Server-side settings (fetched from API)
   const [tmuxMouseMode, setTmuxMouseMode] = useState(true)
@@ -140,6 +170,7 @@ export default function SettingsModal({
     }
 
     if (isOpen) {
+      setDraftSystemUser(selectedSystemUser ?? systemUser ?? systemUsers[0] ?? '')
       setDraftDir(defaultProjectDir)
       setDraftPresets(commandPresets)
       setDraftDefaultPresetId(defaultPresetId)
@@ -240,6 +271,9 @@ export default function SettingsModal({
     theme,
     soundOnPermission,
     soundOnIdle,
+    selectedSystemUser,
+    systemUser,
+    systemUsers,
     isOpen,
   ])
 
@@ -266,7 +300,18 @@ export default function SettingsModal({
     event.preventDefault()
     const trimmedDir = draftDir.trim()
     const webglChanged = draftUseWebGL !== useWebGL
-    setDefaultProjectDir(trimmedDir || DEFAULT_PROJECT_DIR)
+    const systemUserChanged = Boolean(
+      draftSystemUser && draftSystemUser !== selectedSystemUser
+    )
+    if (draftSystemUser) {
+      setSelectedSystemUser(draftSystemUser)
+      setSystemUserDefaultProjectDir(
+        draftSystemUser,
+        trimmedDir || DEFAULT_SYSTEM_USER_PROJECT_DIR
+      )
+    } else {
+      setDefaultProjectDir(trimmedDir || DEFAULT_PROJECT_DIR)
+    }
     setCommandPresets(draftPresets)
     setDefaultPresetId(draftDefaultPresetId)
     setSessionSortMode(draftSortMode)
@@ -285,6 +330,7 @@ export default function SettingsModal({
     setSoundOnPermission(draftSoundOnPermission)
     setSoundOnIdle(draftSoundOnIdle)
     onClose({ webglChanged })
+    if (systemUserChanged) onSystemUserChange?.(draftSystemUser)
   }
 
   const handleUpdatePreset = (presetId: string, updates: Partial<CommandPreset>) => {
@@ -413,6 +459,33 @@ export default function SettingsModal({
         <div className="flex-1 overflow-y-auto px-6 pb-4">
 
         <div className="mt-5 space-y-4">
+          {systemUsers.length > 0 && (
+            <div className="border-b border-border pb-4">
+              <label className="mb-1.5 block text-xs text-secondary">
+                Server User
+              </label>
+              <select
+                value={draftSystemUser}
+                onChange={(event) => {
+                  const nextSystemUser = event.target.value
+                  setDraftSystemUser(nextSystemUser)
+                  setDraftDir(resolveSystemUserPathPreferences(
+                    systemUserPaths,
+                    nextSystemUser
+                  ).defaultProjectDir)
+                }}
+                className="input h-[40px]"
+                aria-label="Server user"
+              >
+                {systemUsers.map((username) => (
+                  <option key={username} value={username}>{username}</option>
+                ))}
+              </select>
+              <p className="mt-1.5 text-[10px] leading-4 text-muted">
+                Saved in this browser. Switching reloads the workspace and opens that user's isolated tmux sessions.
+              </p>
+            </div>
+          )}
           <div>
             <label className="mb-1.5 block text-xs text-secondary">
               Default Project Directory
@@ -420,7 +493,11 @@ export default function SettingsModal({
             <input
               value={draftDir}
               onChange={(event) => setDraftDir(event.target.value)}
-              placeholder={DEFAULT_PROJECT_DIR}
+              placeholder={
+                draftSystemUser
+                  ? DEFAULT_SYSTEM_USER_PROJECT_DIR
+                  : DEFAULT_PROJECT_DIR
+              }
               className="input"
               autoFocus
             />

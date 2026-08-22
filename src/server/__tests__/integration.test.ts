@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import net from 'node:net'
+import { createBrowserWebSocket } from './websocketTestClient'
 import path from 'node:path'
 import os from 'node:os'
 import {
@@ -238,7 +239,7 @@ async function waitForWebSocketSessions(
   timeoutMs = 5000
 ): Promise<{ type: string; sessions: unknown[] }> {
   return await new Promise((resolve, reject) => {
-    const socket = new WebSocket(`ws://${testHost}:${port}/ws`)
+    const socket = createBrowserWebSocket(`ws://${testHost}:${port}/ws`)
     const timeout = setTimeout(() => {
       socket.close()
       reject(new Error('Timed out waiting for sessions message'))

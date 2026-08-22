@@ -33,6 +33,11 @@ import { copyText } from '../utils/copyText'
 import { composeSortableTransform } from '../utils/sortableTransform'
 import { useSettingsStore } from '../stores/settingsStore'
 import { useSessionStore } from '../stores/sessionStore'
+import {
+  getSystemUserKey,
+  normalizeSessionSidebarPreferences,
+  useSessionSidebarStore,
+} from '../stores/sessionSidebarStore'
 import { getEffectiveModifier, getModifierDisplay } from '../utils/device'
 import { useCounterBump } from '../hooks/useCounterBump'
 import { useExitCleanup } from '../hooks/useExitCleanup'
@@ -200,6 +205,36 @@ export default function SessionList({
   const setProjectFilters = useSettingsStore((state) => state.setProjectFilters)
   const hostFilters = useSettingsStore((state) => state.hostFilters)
   const setHostFilters = useSettingsStore((state) => state.setHostFilters)
+  const selectedSystemUser = useSettingsStore((state) => state.selectedSystemUser)
+  const preferencesBySystemUser = useSessionSidebarStore(
+    (state) => state.preferencesBySystemUser
+  )
+  const togglePinnedSession = useSessionSidebarStore(
+    (state) => state.togglePinnedSession
+  )
+  const setSessionHidden = useSessionSidebarStore(
+    (state) => state.setSessionHidden
+  )
+  const setHiddenExpanded = useSessionSidebarStore(
+    (state) => state.setHiddenExpanded
+  )
+  const pruneMissingSessions = useSessionSidebarStore(
+    (state) => state.pruneMissingSessions
+  )
+  const sidebarPreferences = useMemo(
+    () => normalizeSessionSidebarPreferences(
+      preferencesBySystemUser[getSystemUserKey(selectedSystemUser)]
+    ),
+    [preferencesBySystemUser, selectedSystemUser]
+  )
+  const pinnedSessionIds = useMemo(
+    () => new Set(sidebarPreferences.pinnedSessionIds),
+    [sidebarPreferences.pinnedSessionIds]
+  )
+  const hiddenSessionIds = useMemo(
+    () => new Set(sidebarPreferences.hiddenSessionIds),
+    [sidebarPreferences.hiddenSessionIds]
+  )
 
   // Get exiting sessions from store (for kill-failed rollback only)
   const exitingSessions = useSessionStore((state) => state.exitingSessions)
@@ -209,6 +244,11 @@ export default function SessionList({
 
   // Clean up exiting session state after animations
   useExitCleanup(sessions, exitingSessions, clearExitingSession, EXIT_DURATION)
+
+  useEffect(() => {
+    if (loading) return
+    pruneMissingSessions(selectedSystemUser, sessions.map((session) => session.id))
+  }, [loading, pruneMissingSessions, selectedSystemUser, sessions])
 
 
   // Clean up manualSessionOrder when sessions are removed
@@ -240,7 +280,13 @@ export default function SessionList({
 
   // Don't add exiting sessions back to the list - let AnimatePresence handle
   // the exit animation naturally. This prevents the 250ms delay before animation starts.
-  const sortedSessions = sortedActive
+  const sortedSessions = useMemo(
+    () => [
+      ...sortedActive.filter((session) => pinnedSessionIds.has(session.id)),
+      ...sortedActive.filter((session) => !pinnedSessionIds.has(session.id)),
+    ],
+    [pinnedSessionIds, sortedActive]
+  )
 
   const uniqueProjects = useMemo(
     () => getUniqueProjects(sessions, dormantSessions),
@@ -271,7 +317,7 @@ export default function SessionList({
   // Auto-show host info when multiple hosts are present
   const showHostInfo = useMemo(() => uniqueHosts.length > 1, [uniqueHosts])
 
-  const filteredSessions = useMemo(() => {
+  const filteredAllSessions = useMemo(() => {
     let next = sortedSessions
     if (projectFilters.length > 0) {
       next = next.filter((session) => projectFilters.includes(session.projectPath))
@@ -281,6 +327,16 @@ export default function SessionList({
     }
     return next
   }, [sortedSessions, projectFilters, hostFilters])
+
+  const filteredSessions = useMemo(
+    () => filteredAllSessions.filter((session) => !hiddenSessionIds.has(session.id)),
+    [filteredAllSessions, hiddenSessionIds]
+  )
+
+  const filteredHiddenSessions = useMemo(
+    () => filteredAllSessions.filter((session) => hiddenSessionIds.has(session.id)),
+    [filteredAllSessions, hiddenSessionIds]
+  )
 
   const filterKey = useMemo(
     () => {
@@ -570,6 +626,8 @@ export default function SessionList({
                             useSafariLayoutFallback={useSafariLayoutFallback}
                             isSelected={session.id === selectedSessionId}
                             isEditing={session.id === editingSessionId}
+                            isPinned={pinnedSessionIds.has(session.id)}
+                            isHidden={false}
                             showSessionIdPrefix={showSessionIdPrefix}
                             showProjectName={showProjectName}
                             showLastUserMessage={showLastUserMessage}
@@ -579,6 +637,8 @@ export default function SessionList({
                             onStartEdit={canControl ? () => setEditingSessionId(session.id) : undefined}
                             onCancelEdit={() => setEditingSessionId(null)}
                             onRename={(newName) => handleRename(session.id, newName)}
+                            onTogglePin={() => togglePinnedSession(selectedSystemUser, session.id)}
+                            onToggleHidden={() => setSessionHidden(selectedSystemUser, session.id, true)}
                             onHibernate={
                               canHibernate
                                 ? () => onHibernate?.(session.agentSessionId!.trim())
@@ -597,6 +657,79 @@ export default function SessionList({
                   </div>
                 </SortableContext>
               </DndContext>
+            )}
+
+            {filteredHiddenSessions.length > 0 && (
+              <div className="border-t border-border">
+                <button
+                  type="button"
+                  onClick={() => setHiddenExpanded(
+                    selectedSystemUser,
+                    !sidebarPreferences.hiddenExpanded
+                  )}
+                  className="flex w-full items-center justify-between px-3 py-2 text-left text-xs font-medium uppercase tracking-wider text-muted hover:text-primary"
+                  aria-expanded={sidebarPreferences.hiddenExpanded}
+                >
+                  <span className="flex items-center gap-2">
+                    {sidebarPreferences.hiddenExpanded ? (
+                      <ChevronDownIcon className="h-4 w-4" />
+                    ) : (
+                      <ChevronRightIcon className="h-4 w-4" />
+                    )}
+                    Hidden
+                  </span>
+                  <span className="w-8 text-right text-xs text-muted">
+                    {filteredHiddenSessions.length}
+                  </span>
+                </button>
+                {sidebarPreferences.hiddenExpanded && (
+                  <div className="py-1">
+                    {filteredHiddenSessions.map((session) => {
+                      const isRemote = session.remote === true
+                      const isManaged = session.source === 'managed'
+                      const canControl = !isRemote || (remoteAllowControl && isManaged)
+                      const canHibernate = Boolean(
+                        onHibernate &&
+                        !isRemote &&
+                        isManaged &&
+                        session.agentSessionId?.trim()
+                      )
+                      return (
+                        <SessionRow
+                          key={session.id}
+                          session={session}
+                          isSelected={session.id === selectedSessionId}
+                          isEditing={session.id === editingSessionId}
+                          isPinned={pinnedSessionIds.has(session.id)}
+                          isHidden
+                          isSortable={false}
+                          showSessionIdPrefix={showSessionIdPrefix}
+                          showProjectName={showProjectName}
+                          showLastUserMessage={showLastUserMessage}
+                          showHostInfo={showHostInfo}
+                          onSelect={() => onSelect(session.id)}
+                          onStartEdit={canControl ? () => setEditingSessionId(session.id) : undefined}
+                          onCancelEdit={() => setEditingSessionId(null)}
+                          onRename={(newName) => handleRename(session.id, newName)}
+                          onTogglePin={() => togglePinnedSession(selectedSystemUser, session.id)}
+                          onToggleHidden={() => setSessionHidden(selectedSystemUser, session.id, false)}
+                          onHibernate={
+                            canHibernate
+                              ? () => onHibernate?.(session.agentSessionId!.trim())
+                              : undefined
+                          }
+                          onKill={
+                            onKill && canControl
+                              ? () => onKill(session.id, 'session_list_context_menu')
+                              : undefined
+                          }
+                          onDuplicate={onDuplicate && canControl ? () => onDuplicate(session.id) : undefined}
+                        />
+                      )
+                    })}
+                  </div>
+                )}
+              </div>
             )}
 
             {filteredHibernatingSessions.length > 0 && (
@@ -724,6 +857,8 @@ interface SortableSessionItemProps {
   useSafariLayoutFallback: boolean
   isSelected: boolean
   isEditing: boolean
+  isPinned: boolean
+  isHidden: boolean
   showSessionIdPrefix: boolean
   showProjectName: boolean
   showLastUserMessage: boolean
@@ -733,6 +868,8 @@ interface SortableSessionItemProps {
   onStartEdit?: () => void
   onCancelEdit: () => void
   onRename: (newName: string) => void
+  onTogglePin: () => void
+  onToggleHidden: () => void
   onHibernate?: () => void
   onKill?: () => void
   onDuplicate?: () => void
@@ -746,6 +883,8 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
   useSafariLayoutFallback,
   isSelected,
   isEditing,
+  isPinned,
+  isHidden,
   showSessionIdPrefix,
   showProjectName,
   showLastUserMessage,
@@ -755,6 +894,8 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
   onStartEdit,
   onCancelEdit,
   onRename,
+  onTogglePin,
+  onToggleHidden,
   onHibernate,
   onKill,
   onDuplicate,
@@ -768,6 +909,7 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
     isDragging,
   } = useSortable({
     id: session.id,
+    disabled: isPinned,
     animateLayoutChanges: ({ isSorting, wasDragging }) => isSorting || wasDragging,
   })
 
@@ -853,15 +995,20 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
         session={session}
         isSelected={isSelected}
         isEditing={isEditing}
+        isPinned={isPinned}
+        isHidden={isHidden}
         showSessionIdPrefix={showSessionIdPrefix}
         showProjectName={showProjectName}
         showLastUserMessage={showLastUserMessage}
         showHostInfo={showHostInfo}
         isDragging={isDragging}
+        isSortable={!isPinned}
         onSelect={onSelect}
         onStartEdit={onStartEdit}
         onCancelEdit={onCancelEdit}
         onRename={onRename}
+        onTogglePin={onTogglePin}
+        onToggleHidden={onToggleHidden}
         onHibernate={onHibernate}
         onKill={onKill}
         onDuplicate={onDuplicate}
@@ -879,15 +1026,20 @@ interface SessionRowProps {
   session: Session
   isSelected: boolean
   isEditing: boolean
+  isPinned: boolean
+  isHidden: boolean
   showSessionIdPrefix: boolean
   showProjectName: boolean
   showLastUserMessage: boolean
   showHostInfo: boolean
   isDragging?: boolean
+  isSortable?: boolean
   onSelect: () => void
   onStartEdit?: () => void
   onCancelEdit: () => void
   onRename: (newName: string) => void
+  onTogglePin: () => void
+  onToggleHidden: () => void
   onHibernate?: () => void
   onKill?: () => void
   onDuplicate?: () => void
@@ -897,15 +1049,20 @@ function SessionRow({
   session,
   isSelected,
   isEditing,
+  isPinned,
+  isHidden,
   showSessionIdPrefix,
   showProjectName,
   showLastUserMessage,
   showHostInfo,
   isDragging = false,
+  isSortable = true,
   onSelect,
   onStartEdit,
   onCancelEdit,
   onRename,
+  onTogglePin,
+  onToggleHidden,
   onHibernate,
   onKill,
   onDuplicate,
@@ -1039,11 +1196,13 @@ function SessionRow({
 
   return (
     <div
-      className={`session-row group cursor-pointer select-none px-3 py-2 ${isSelected ? 'selected' : ''} ${isDragging ? 'cursor-grabbing shadow-lg ring-1 ring-accent/30 bg-elevated' : 'cursor-grab'}`}
+      className={`session-row group cursor-pointer select-none px-3 py-2 ${isSelected ? 'selected' : ''} ${isDragging ? 'cursor-grabbing shadow-lg ring-1 ring-accent/30 bg-elevated' : isSortable ? 'cursor-grab' : ''}`}
       role="button"
       tabIndex={0}
       data-testid="session-card"
       data-session-id={session.id}
+      data-pinned={isPinned ? 'true' : undefined}
+      data-hidden={isHidden ? 'true' : undefined}
       onClick={isDragging ? undefined : onSelect}
       onKeyDown={(e) => {
         if (e.key === 'Enter' || e.key === ' ') onSelect()
@@ -1075,6 +1234,15 @@ function SessionRow({
           ) : (
             <span className="min-w-0 flex-1 truncate text-sm font-medium text-primary">
               {displayName}
+            </span>
+          )}
+          {isPinned && (
+            <span
+              className="shrink-0 rounded border border-accent/30 px-1 py-0.5 text-[9px] font-semibold uppercase tracking-wide text-accent"
+              aria-label="Pinned"
+              title="Pinned to the top of Active sessions"
+            >
+              Top
             </span>
           )}
           {sessionIdPrefix && (
@@ -1157,6 +1325,29 @@ function SessionRow({
               Duplicate
             </button>
           )}
+          <button
+            onClick={(e) => {
+              e.stopPropagation()
+              setContextMenu(null)
+              onTogglePin()
+            }}
+            className="w-full px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary"
+            role="menuitem"
+          >
+            {isPinned ? 'Unpin' : 'Pin to top'}
+          </button>
+          <button
+            onClick={(e) => {
+              e.stopPropagation()
+              setContextMenu(null)
+              onToggleHidden()
+            }}
+            className="w-full px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary"
+            role="menuitem"
+            title={isHidden ? 'Return this running session to Active' : 'Keep this session running in the Hidden section'}
+          >
+            {isHidden ? 'Show in Active' : 'Hide'}
+          </button>
           {onHibernate && (
             <button
               onClick={(e) => {

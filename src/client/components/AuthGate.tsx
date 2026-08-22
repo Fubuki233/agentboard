@@ -1,0 +1,221 @@
+import { useCallback, useEffect, useState } from 'react'
+import type { FormEvent } from 'react'
+import type { AuthStatusResponse } from '@shared/auth'
+import App from '../App'
+import {
+  AUTH_REQUIRED_EVENT,
+  getAuthStatus,
+  login,
+  logout,
+} from '../lib/auth'
+import { disconnectWebSocket } from '../hooks/useWebSocket'
+import { useSettingsStore } from '../stores/settingsStore'
+
+type GateState = 'loading' | 'authenticated' | 'unauthenticated' | 'error'
+
+export default function AuthGate() {
+  const [gateState, setGateState] = useState<GateState>('loading')
+  const [status, setStatus] = useState<AuthStatusResponse | null>(null)
+  const [username, setUsername] = useState('')
+  const [password, setPassword] = useState('')
+  const [error, setError] = useState<string | null>(null)
+  const [submitting, setSubmitting] = useState(false)
+  const selectedSystemUser = useSettingsStore((state) => state.selectedSystemUser)
+  const setSelectedSystemUser = useSettingsStore((state) => state.setSelectedSystemUser)
+
+  const applyAvailableSystemUser = useCallback((nextStatus: AuthStatusResponse) => {
+    const current = useSettingsStore.getState().selectedSystemUser
+    const availableUsers = nextStatus.systemUsers ?? []
+    const nextUser = availableUsers.includes(current ?? '')
+      ? current
+      : nextStatus.defaultSystemUser ?? availableUsers[0] ?? null
+    setSelectedSystemUser(nextUser)
+  }, [setSelectedSystemUser])
+
+  const refresh = useCallback(async () => {
+    setError(null)
+    setGateState('loading')
+    try {
+      const nextStatus = await getAuthStatus()
+      applyAvailableSystemUser(nextStatus)
+      setStatus(nextStatus)
+      setGateState(nextStatus.authenticated ? 'authenticated' : 'unauthenticated')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Unable to reach Agentboard.')
+      setGateState('error')
+    }
+  }, [applyAvailableSystemUser])
+
+  useEffect(() => {
+    void refresh()
+  }, [refresh])
+
+  useEffect(() => {
+    const handleAuthRequired = () => {
+      disconnectWebSocket()
+      setPassword('')
+      setError('Your session expired. Sign in again to continue.')
+      setGateState('unauthenticated')
+    }
+    window.addEventListener(AUTH_REQUIRED_EVENT, handleAuthRequired)
+    return () => window.removeEventListener(AUTH_REQUIRED_EVENT, handleAuthRequired)
+  }, [])
+
+  const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
+    event.preventDefault()
+    if (submitting) return
+    setSubmitting(true)
+    setError(null)
+    try {
+      const nextStatus = await login({ username, password })
+      applyAvailableSystemUser(nextStatus)
+      setStatus(nextStatus)
+      setPassword('')
+      setGateState('authenticated')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Sign in failed.')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleSignOut = useCallback(async () => {
+    setError(null)
+    try {
+      await logout()
+      disconnectWebSocket()
+      setStatus((current) => ({
+        required: true,
+        authenticated: false,
+        systemUsers: current?.systemUsers,
+        defaultSystemUser: current?.defaultSystemUser,
+      }))
+      setPassword('')
+      setGateState('unauthenticated')
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Sign out failed.')
+    }
+  }, [])
+
+  if (gateState === 'authenticated') {
+    return (
+      <>
+        <App
+          authUsername={status?.required ? status.username : undefined}
+          onSignOut={status?.required ? handleSignOut : undefined}
+          systemUsers={status?.systemUsers ?? []}
+          systemUser={selectedSystemUser ?? status?.defaultSystemUser}
+          onSystemUserChange={() => {
+            disconnectWebSocket()
+            window.location.reload()
+          }}
+        />
+        {error && (
+          <div className="fixed bottom-4 left-1/2 z-50 w-[calc(100%_-_2rem)] max-w-sm -translate-x-1/2 border border-danger/40 bg-elevated px-4 py-3 text-xs text-danger shadow-xl" role="alert">
+            {error}
+          </div>
+        )}
+      </>
+    )
+  }
+
+  return (
+    <main className="relative flex min-h-[100dvh] w-full items-center justify-center overflow-y-auto bg-base px-5 py-10 text-primary sm:px-8">
+      <div className="pointer-events-none absolute inset-y-0 left-0 hidden w-16 border-r border-border-subtle sm:block" aria-hidden="true">
+        <span className="absolute left-[29px] top-[18%] h-2 w-2 bg-accent" />
+        <span className="absolute left-[31px] top-[calc(18%+8px)] h-[64%] w-px bg-border" />
+        <span className="absolute bottom-[18%] left-[29px] h-2 w-2 border border-muted" />
+      </div>
+
+      <section className="w-full max-w-[420px] border border-border bg-elevated shadow-2xl shadow-black/30" aria-labelledby="auth-title">
+        <div className="flex min-h-[37px] items-center justify-end border-b border-border px-5 py-3" aria-hidden="true">
+          <span className={`h-1.5 w-1.5 ${gateState === 'error' ? 'bg-danger' : gateState === 'loading' ? 'bg-approval' : 'bg-working'}`} />
+        </div>
+
+        <div className="px-5 py-7 sm:px-8 sm:py-9">
+          <h1 id="auth-title" className="text-xl font-semibold tracking-tight text-primary">Login</h1>
+
+          {gateState === 'loading' && (
+            <div className="mt-8 h-px w-full overflow-hidden bg-border" role="status" aria-label="Checking authentication">
+              <div className="h-full w-1/3 bg-accent motion-safe:animate-pulse" />
+            </div>
+          )}
+
+          {gateState === 'error' && (
+            <div className="mt-7">
+              <p className="border-l-2 border-danger bg-danger/10 px-3 py-2 text-xs leading-5 text-danger" role="alert">
+                {error}
+              </p>
+              <button type="button" className="btn btn-primary mt-4 h-[44px] w-full" onClick={() => void refresh()}>
+                Retry connection
+              </button>
+            </div>
+          )}
+
+          {gateState === 'unauthenticated' && (
+            <form className="mt-7 space-y-4" onSubmit={handleSubmit}>
+              <label className="block">
+                <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.1em] text-secondary">Server user</span>
+                <select
+                  className="input h-[44px]"
+                  name="systemUser"
+                  value={selectedSystemUser ?? status?.defaultSystemUser ?? ''}
+                  onChange={(event) => setSelectedSystemUser(event.target.value)}
+                  disabled={submitting || !(status?.systemUsers?.length ?? 0)}
+                  required
+                >
+                  {(status?.systemUsers ?? []).map((systemUser) => (
+                    <option key={systemUser} value={systemUser}>{systemUser}</option>
+                  ))}
+                </select>
+                <span className="mt-1.5 block text-[10px] leading-4 text-muted">
+                  Stored only in this browser. Sessions stay isolated by Unix user.
+                </span>
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.1em] text-secondary">Username</span>
+                <input
+                  className="input h-[44px]"
+                  name="username"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  value={username}
+                  onChange={(event) => setUsername(event.target.value)}
+                  disabled={submitting}
+                  required
+                  autoFocus
+                />
+              </label>
+              <label className="block">
+                <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.1em] text-secondary">Password</span>
+                <input
+                  className="input h-[44px]"
+                  name="password"
+                  type="password"
+                  autoComplete="current-password"
+                  value={password}
+                  onChange={(event) => setPassword(event.target.value)}
+                  disabled={submitting}
+                  required
+                />
+              </label>
+
+              {error && (
+                <p className="border-l-2 border-danger bg-danger/10 px-3 py-2 text-xs leading-5 text-danger" role="alert">
+                  {error}
+                </p>
+              )}
+
+              <button type="submit" className="btn btn-primary h-[44px] w-full text-sm" disabled={submitting}>
+                {submitting ? 'Logging in…' : 'Login'}
+              </button>
+            </form>
+          )}
+        </div>
+
+        <div className="min-h-[37px] border-t border-border" aria-hidden="true" />
+      </section>
+    </main>
+  )
+}

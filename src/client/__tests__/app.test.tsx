@@ -172,6 +172,8 @@ beforeEach(() => {
   })
 
   useSettingsStore.setState({
+    selectedSystemUser: null,
+    systemUserPaths: {},
     projectFilters: [],
     sessionSortMode: 'created',
     sessionSortDirection: 'asc',
@@ -196,6 +198,8 @@ afterEach(() => {
   globalAny.ResizeObserver = originalResizeObserver
   globalAny.localStorage = originalLocalStorage
   useSettingsStore.setState({
+    selectedSystemUser: null,
+    systemUserPaths: {},
     projectFilters: [],
     sessionSortMode: 'created',
     sessionSortDirection: 'desc',
@@ -239,6 +243,48 @@ function getKeyHandler() {
 }
 
 describe('App', () => {
+  test('does not carry the selected zyh session path into another Unix user', () => {
+    useSettingsStore.setState({
+      selectedSystemUser: 'sr',
+      systemUserPaths: {
+        zyh: {
+          defaultProjectDir: '/home/zyh/code',
+          lastProjectPath: '/home/zyh/code/agentboard',
+          recentPaths: ['/home/zyh/code/agentboard'],
+        },
+        sr: {
+          defaultProjectDir: '~',
+          lastProjectPath: null,
+          recentPaths: [],
+        },
+      },
+    })
+    useSessionStore.setState({
+      sessions: [{
+        ...baseSession,
+        projectPath: '/home/zyh/code/agentboard',
+        systemUser: 'zyh',
+        remote: false,
+      }],
+      selectedSessionId: baseSession.id,
+    })
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    act(() => {
+      renderer = TestRenderer.create(
+        <App systemUsers={['zyh', 'sr']} systemUser="sr" />
+      )
+    })
+    activeRenderer = renderer
+
+    const srPaths = useSettingsStore.getState().systemUserPaths.sr
+    expect(srPaths.lastProjectPath).toBeNull()
+    const modal = renderer.root.findByType(NewSessionModal)
+    expect(modal.props.defaultProjectDir).toBe('~')
+    expect(modal.props.lastProjectPath).toBeNull()
+    expect(modal.props.activeProjectPath).toBeUndefined()
+  })
+
   test('handles websocket messages and errors', () => {
     let renderer!: TestRenderer.ReactTestRenderer
 

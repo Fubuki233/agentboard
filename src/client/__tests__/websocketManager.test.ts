@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import type { ServerMessage } from '@shared/types'
 import { WebSocketManager } from '../hooks/useWebSocket'
+import { useSettingsStore } from '../stores/settingsStore'
 
 class FakeWebSocket {
   static CONNECTING = 0
@@ -65,6 +66,7 @@ let intervals: IntervalEntry[] = []
 let nextTimerId = 1
 let visibilityListeners: Array<() => void> = []
 let pageshowListeners: Array<(e: { persisted: boolean }) => void> = []
+let dispatchedEvents: string[] = []
 let mockVisibilityState = 'visible'
 
 function makeWindowMock() {
@@ -94,6 +96,10 @@ function makeWindowMock() {
     },
     removeEventListener: (event: string, handler: (...args: unknown[]) => void) => {
       if (event === 'pageshow') pageshowListeners = pageshowListeners.filter((h) => h !== handler)
+    },
+    dispatchEvent: (event: Event) => {
+      dispatchedEvents.push(event.type)
+      return true
     },
   } as typeof window
 }
@@ -154,6 +160,7 @@ beforeEach(() => {
   nextTimerId = 1
   visibilityListeners = []
   pageshowListeners = []
+  dispatchedEvents = []
   mockVisibilityState = 'visible'
   FakeWebSocket.instances = []
 
@@ -163,12 +170,39 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  useSettingsStore.getState().setSelectedSystemUser(null)
   globalAny.window = originalWindow
   globalAny.WebSocket = originalWebSocket
   globalAny.document = originalDocument
 })
 
 describe('WebSocketManager', () => {
+  test('connects with the browser-local system user selection', () => {
+    useSettingsStore.getState().setSelectedSystemUser('sr')
+    const manager = new WebSocketManager()
+
+    manager.connect()
+
+    expect(FakeWebSocket.instances[0]?.url).toBe(
+      'ws://localhost:1234/ws?systemUser=sr'
+    )
+  })
+
+  test('stops reconnecting and requests login after an authentication close', () => {
+    const manager = new WebSocketManager()
+    const statuses: string[] = []
+    manager.subscribeStatus((status) => statuses.push(status))
+    manager.connect()
+    const ws = FakeWebSocket.instances[0]!
+    ws.triggerOpen()
+
+    ws.onclose?.({ code: 4401, reason: 'Authentication expired', wasClean: true } as CloseEvent)
+
+    expect(statuses.at(-1)).toBe('disconnected')
+    expect(dispatchedEvents).toContain('agentboard:auth-required')
+    expect(timers.filter((timer) => timer.delay >= 1000)).toHaveLength(0)
+  })
+
   test('connects and emits status updates', () => {
     const manager = new WebSocketManager()
     const statuses: string[] = []
