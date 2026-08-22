@@ -58,6 +58,7 @@ export interface RemoteSessionPollerOptions {
   sshOptions?: string
   tmuxSessionPrefix: string
   discoverPrefixes: string[]
+  missingTmuxServerIsEmpty?: boolean
   onUpdate?: (hosts: HostStatus[]) => void
 }
 
@@ -69,6 +70,7 @@ export class RemoteSessionPoller {
   private readonly sshOptions: string[]
   private readonly tmuxSessionPrefix: string
   private readonly discoverPrefixes: string[]
+  private readonly missingTmuxServerIsEmpty: boolean
   private readonly onUpdate?: (hosts: HostStatus[]) => void
   private timer: Timer | null = null
   private inFlight = false
@@ -86,6 +88,7 @@ export class RemoteSessionPoller {
     ]
     this.tmuxSessionPrefix = options.tmuxSessionPrefix
     this.discoverPrefixes = options.discoverPrefixes
+    this.missingTmuxServerIsEmpty = options.missingTmuxServerIsEmpty ?? false
     this.onUpdate = options.onUpdate
   }
 
@@ -146,21 +149,40 @@ export class RemoteSessionPoller {
     this.inFlight = true
     try {
       const results = await Promise.allSettled(
-        this.hosts.map((host) => pollHost(host, this.sshOptions, this.timeoutMs, this.tmuxSessionPrefix, this.discoverPrefixes))
+        this.hosts.map((host) => pollHost(
+          host,
+          this.sshOptions,
+          this.timeoutMs,
+          this.tmuxSessionPrefix,
+          this.discoverPrefixes,
+          this.missingTmuxServerIsEmpty
+        ))
       )
 
       results.forEach((result, index) => {
         const host = this.hosts[index]
         if (!host) return
+        const previous = this.snapshots.get(host)
+        let next: RemoteHostSnapshot
         if (result.status === 'fulfilled') {
-          this.snapshots.set(host, result.value)
+          next = result.value
         } else {
-          this.snapshots.set(host, {
+          next = {
             host,
             sessions: [],
             ok: false,
             error: result.reason instanceof Error ? result.reason.message : String(result.reason),
             updatedAt: Date.now(),
+          }
+        }
+        this.snapshots.set(host, next)
+        if (
+          !next.ok &&
+          (previous?.ok !== false || previous.error !== next.error)
+        ) {
+          logger.warn('remote_host_poll_failed', {
+            host,
+            message: next.error ?? 'Remote host poll failed',
           })
         }
       })
@@ -338,7 +360,8 @@ async function pollHost(
   sshOptions: string[],
   timeoutMs: number,
   tmuxSessionPrefix: string,
-  discoverPrefixes: string[]
+  discoverPrefixes: string[],
+  missingTmuxServerIsEmpty: boolean
 ): Promise<RemoteHostSnapshot> {
   const args = ['ssh', ...sshOptions, host, `tmux -u list-windows -a -F ${shellQuote(TMUX_LIST_FORMAT)}`]
   const proc = Bun.spawn(args, { stdout: 'pipe', stderr: 'pipe' })
@@ -361,7 +384,18 @@ async function pollHost(
 
   if (exitCode !== 0) {
     const message = stderr.trim() || `ssh exited with code ${exitCode}`
-    logger.warn('remote_host_poll_failed', { host, message })
+    if (
+      missingTmuxServerIsEmpty &&
+      exitCode === 1 &&
+      isMissingTmuxServerError(message)
+    ) {
+      return {
+        host,
+        sessions: [],
+        ok: true,
+        updatedAt: Date.now(),
+      }
+    }
     return {
       host,
       sessions: [],
@@ -384,6 +418,10 @@ async function pollHost(
     ok: true,
     updatedAt: Date.now(),
   }
+}
+
+function isMissingTmuxServerError(message: string): boolean {
+  return /(?:error connecting to .*\(No such file or directory\)|no server running on |failed to connect to server: No such file or directory)/i.test(message)
 }
 
 function parseTmuxWindows(
@@ -528,4 +566,5 @@ export {
   enrichSessionsWithStatus,
   cleanupRemoteContentCache,
   remoteContentCache,
+  isMissingTmuxServerError,
 }

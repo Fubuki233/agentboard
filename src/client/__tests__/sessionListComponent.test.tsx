@@ -4,6 +4,7 @@ import type { AgentSession, Session } from '@shared/types'
 import SessionList from '../components/SessionList'
 import { useSettingsStore } from '../stores/settingsStore'
 import { useSessionStore } from '../stores/sessionStore'
+import { useSessionSidebarStore } from '../stores/sessionSidebarStore'
 
 const globalAny = globalThis as typeof globalThis & {
   setTimeout?: typeof setTimeout
@@ -51,6 +52,17 @@ function makeAgentSession(overrides: Partial<AgentSession> = {}): AgentSession {
   }
 }
 
+function instanceContainsText(
+  instance: TestRenderer.ReactTestInstance,
+  text: string
+): boolean {
+  return instance.children.some((child) =>
+    typeof child === 'string'
+      ? child.includes(text)
+      : instanceContainsText(child, text)
+  )
+}
+
 // The window/document stubs live in beforeAll/afterAll, NOT beforeEach:
 // rendering SessionList schedules async framer-motion frame callbacks that
 // can fire between tests, and a per-test restore would put back
@@ -95,7 +107,10 @@ beforeEach(() => {
     showSessionIdPrefix: false,
     projectFilters: [],
     hostFilters: [],
+    selectedSystemUser: 'zyh',
   })
+
+  useSessionSidebarStore.setState({ preferencesBySystemUser: {} })
 
   useSessionStore.setState({
     exitingSessions: new Map(),
@@ -115,7 +130,9 @@ afterEach(() => {
     showSessionIdPrefix: false,
     projectFilters: [],
     hostFilters: [],
+    selectedSystemUser: null,
   })
+  useSessionSidebarStore.setState({ preferencesBySystemUser: {} })
   useSessionStore.setState({
     exitingSessions: new Map(),
   })
@@ -249,6 +266,151 @@ describe('SessionList component', () => {
     act(() => {
       renderer.unmount()
     })
+  })
+
+  test('pins and hides running sessions locally for the selected system user', () => {
+    const killCalls: string[] = []
+    const sessions = [
+      makeSession({
+        id: 'older',
+        name: 'older',
+        createdAt: '2024-01-01T00:00:00.000Z',
+      }),
+      makeSession({
+        id: 'newer',
+        name: 'newer',
+        createdAt: '2024-01-02T00:00:00.000Z',
+      }),
+    ]
+
+    useSettingsStore.setState({
+      selectedSystemUser: 'zyh',
+      sessionSortMode: 'created',
+      sessionSortDirection: 'asc',
+    })
+
+    const renderer = TestRenderer.create(
+      <SessionList
+        sessions={sessions}
+        selectedSessionId="newer"
+        loading={false}
+        error={null}
+        onSelect={() => {}}
+        onRename={() => {}}
+        onKill={(sessionId) => killCalls.push(sessionId)}
+      />
+    )
+
+    const openMenu = (sessionId: string) => {
+      const matchingCards = renderer.root.findAllByProps({ 'data-testid': 'session-card' })
+        .filter((candidate) => candidate.props['data-session-id'] === sessionId)
+      const card = matchingCards.find((candidate) => candidate.props['data-hidden'] === 'true')
+        ?? matchingCards[matchingCards.length - 1]
+      if (!card) throw new Error(`Missing session card ${sessionId}`)
+      act(() => {
+        card.props.onContextMenu({
+          preventDefault: () => {},
+          stopPropagation: () => {},
+          clientX: 10,
+          clientY: 20,
+        })
+      })
+      return renderer.root.findByProps({ role: 'menu' })
+    }
+
+    const clickMenuItem = (label: string) => {
+      const menu = renderer.root.findByProps({ role: 'menu' })
+      const item = menu.findAllByProps({ role: 'menuitem' }).find((button) =>
+        instanceContainsText(button, label)
+      )
+      if (!item) throw new Error(`Missing menu item ${label}`)
+      act(() => item.props.onClick({ stopPropagation: () => {} }))
+    }
+
+    openMenu('newer')
+    clickMenuItem('Pin to top')
+
+    let cards = renderer.root.findAllByProps({ 'data-testid': 'session-card' })
+    expect(cards.map((card) => card.props['data-session-id'])).toEqual(['newer', 'older'])
+    expect(cards[0].props['data-pinned']).toBe('true')
+
+    openMenu('newer')
+    clickMenuItem('Hide')
+
+    cards = renderer.root.findAllByProps({ 'data-testid': 'session-card' })
+    const hiddenCard = cards.find((card) =>
+      card.props['data-session-id'] === 'newer' && card.props['data-hidden'] === 'true'
+    )
+    expect(hiddenCard?.props['data-hidden']).toBe('true')
+    expect(JSON.stringify(renderer.toJSON())).toContain('Hidden')
+    expect(killCalls).toEqual([])
+
+    // A different Unix user in the same browser gets an independent sidebar view.
+    act(() => {
+      useSettingsStore.setState({ selectedSystemUser: 'sr' })
+    })
+    cards = renderer.root.findAllByProps({ 'data-testid': 'session-card' })
+    const srActiveCards = cards.filter((card) => card.props['data-hidden'] !== 'true')
+    expect(srActiveCards.map((card) => card.props['data-session-id'])).toEqual(['older', 'newer'])
+
+    // Switching back restores zyh's local hidden section and allows recovery.
+    act(() => {
+      useSettingsStore.setState({ selectedSystemUser: 'zyh' })
+    })
+    openMenu('newer')
+    clickMenuItem('Show in Active')
+    cards = renderer.root.findAllByProps({ 'data-testid': 'session-card' })
+    const restoredActiveCards = cards.filter((card) => card.props['data-hidden'] !== 'true')
+    expect(restoredActiveCards.map((card) => card.props['data-session-id'])).toEqual(['newer', 'older'])
+
+    act(() => renderer.unmount())
+  })
+
+  test('keeps a persisted hidden session through an empty reconnect snapshot', () => {
+    useSessionSidebarStore.setState({
+      preferencesBySystemUser: {
+        zyh: {
+          pinnedSessionIds: [],
+          hiddenSessionIds: [baseSession.id],
+          hiddenExpanded: true,
+        },
+      },
+    })
+
+    const renderer = TestRenderer.create(
+      <SessionList
+        sessions={[]}
+        selectedSessionId={null}
+        loading={false}
+        error={null}
+        onSelect={() => {}}
+        onRename={() => {}}
+      />
+    )
+
+    expect(
+      useSessionSidebarStore.getState().preferencesBySystemUser.zyh.hiddenSessionIds
+    ).toEqual([baseSession.id])
+
+    act(() => {
+      renderer.update(
+        <SessionList
+          sessions={[baseSession]}
+          selectedSessionId={null}
+          loading={false}
+          error={null}
+          onSelect={() => {}}
+          onRename={() => {}}
+        />
+      )
+    })
+
+    const hiddenCard = renderer.root.findAllByProps({
+      'data-testid': 'session-card',
+    }).find((card) => card.props['data-session-id'] === baseSession.id)
+    expect(hiddenCard?.props['data-hidden']).toBe('true')
+
+    act(() => renderer.unmount())
   })
 
   test('renders hibernating subsection and selects hibernating sessions', () => {

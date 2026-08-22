@@ -2,6 +2,8 @@ export interface AuthStatusResponse {
   required: boolean
   authenticated: boolean
   username?: string
+  systemUsers?: string[]
+  defaultSystemUser?: string
 }
 
 export interface AuthErrorResponse {

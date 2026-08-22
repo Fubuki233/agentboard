@@ -4,6 +4,8 @@ import { persist, createJSONStorage } from 'zustand/middleware'
 import { safeStorage } from '../utils/storage'
 
 const DEFAULT_PROJECT_DIR = '~/Documents/GitHub'
+const DEFAULT_SYSTEM_USER_PROJECT_DIR = '~'
+const DEFAULT_SYSTEM_USER_KEY = '__default__'
 const DEFAULT_COMMAND = 'claude'
 const MAX_PRESETS = 50
 
@@ -45,6 +47,87 @@ export function getFontFamily(fontOption: FontOption, customFontFamily: string):
 export type SessionSortMode = 'status' | 'created' | 'manual'
 export type SessionSortDirection = 'asc' | 'desc'
 export type ShortcutModifier = 'ctrl-option' | 'ctrl-shift' | 'cmd-option' | 'cmd-shift'
+
+export interface SystemUserPathPreferences {
+  defaultProjectDir: string
+  lastProjectPath: string | null
+  recentPaths: string[]
+}
+
+export function getSystemUserPathKey(systemUser: string | null | undefined): string {
+  return systemUser?.trim() || DEFAULT_SYSTEM_USER_KEY
+}
+
+export function isSystemUserPathPreferenceAllowed(
+  systemUser: string | null | undefined,
+  value: string
+): boolean {
+  const username = systemUser?.trim()
+  const candidate = value.trim()
+  if (!username || !candidate || candidate === '~' || candidate.startsWith('~/')) {
+    return true
+  }
+  if (candidate === '/home') return false
+  if (!candidate.startsWith('/home/')) return true
+  const expectedHome = `/home/${username}`
+  return candidate === expectedHome || candidate.startsWith(`${expectedHome}/`)
+}
+
+function sanitizeSystemUserPathPreferences(
+  systemUser: string,
+  preferences: SystemUserPathPreferences
+): SystemUserPathPreferences {
+  const defaultProjectDir = typeof preferences?.defaultProjectDir === 'string' &&
+    preferences.defaultProjectDir.trim() &&
+    isSystemUserPathPreferenceAllowed(systemUser, preferences.defaultProjectDir)
+    ? preferences.defaultProjectDir
+    : DEFAULT_SYSTEM_USER_PROJECT_DIR
+  const lastProjectPath = typeof preferences?.lastProjectPath === 'string' &&
+    preferences.lastProjectPath.trim() &&
+    isSystemUserPathPreferenceAllowed(systemUser, preferences.lastProjectPath)
+    ? preferences.lastProjectPath
+    : null
+  const recentPaths = Array.isArray(preferences?.recentPaths)
+    ? preferences.recentPaths.filter((entry): entry is string =>
+      typeof entry === 'string' &&
+      entry.trim().length > 0 &&
+      isSystemUserPathPreferenceAllowed(systemUser, entry)
+    ).slice(0, 5)
+    : []
+  return { defaultProjectDir, lastProjectPath, recentPaths }
+}
+
+export function resolveSystemUserPathPreferences(
+  preferencesBySystemUser: Record<string, SystemUserPathPreferences>,
+  systemUser: string | null | undefined,
+  legacy?: Partial<SystemUserPathPreferences>
+): SystemUserPathPreferences {
+  const key = getSystemUserPathKey(systemUser)
+  const rawStored = preferencesBySystemUser[key]
+  const stored = systemUser?.trim() && rawStored
+    ? sanitizeSystemUserPathPreferences(systemUser.trim(), rawStored)
+    : rawStored
+  const fallbackDefault = systemUser?.trim()
+    ? DEFAULT_SYSTEM_USER_PROJECT_DIR
+    : legacy?.defaultProjectDir || DEFAULT_PROJECT_DIR
+  return {
+    defaultProjectDir:
+      typeof stored?.defaultProjectDir === 'string' && stored.defaultProjectDir.trim()
+        ? stored.defaultProjectDir
+        : fallbackDefault,
+    lastProjectPath:
+      typeof stored?.lastProjectPath === 'string' && stored.lastProjectPath.trim()
+        ? stored.lastProjectPath
+        : !systemUser?.trim() && typeof legacy?.lastProjectPath === 'string' && legacy.lastProjectPath.trim()
+          ? legacy.lastProjectPath
+          : null,
+    recentPaths: Array.isArray(stored?.recentPaths)
+      ? stored.recentPaths.filter((path): path is string => typeof path === 'string').slice(0, 5)
+      : !systemUser?.trim() && Array.isArray(legacy?.recentPaths)
+        ? legacy.recentPaths.filter((path): path is string => typeof path === 'string').slice(0, 5)
+        : [],
+  }
+}
 
 // Command preset system
 export interface CommandPreset {
@@ -108,6 +191,8 @@ const SIDEBAR_MAX_WIDTH = 400
 const SIDEBAR_DEFAULT_WIDTH = 240
 
 interface SettingsState {
+  selectedSystemUser: string | null
+  setSelectedSystemUser: (username: string | null) => void
   defaultProjectDir: string
   setDefaultProjectDir: (dir: string) => void
   defaultCommand: string
@@ -116,6 +201,19 @@ interface SettingsState {
   setLastProjectPath: (path: string) => void
   recentPaths: string[]
   addRecentPath: (path: string) => void
+  systemUserPaths: Record<string, SystemUserPathPreferences>
+  setSystemUserDefaultProjectDir: (
+    systemUser: string | null | undefined,
+    dir: string
+  ) => void
+  setSystemUserLastProjectPath: (
+    systemUser: string | null | undefined,
+    path: string
+  ) => void
+  addSystemUserRecentPath: (
+    systemUser: string | null | undefined,
+    path: string
+  ) => void
   sessionSortMode: SessionSortMode
   setSessionSortMode: (mode: SessionSortMode) => void
   sessionSortDirection: SessionSortDirection
@@ -171,6 +269,12 @@ interface SettingsState {
 export const useSettingsStore = create<SettingsState>()(
   persist(
     (set, get) => ({
+      selectedSystemUser: null,
+      setSelectedSystemUser: (username) => set({
+        selectedSystemUser: typeof username === 'string' && username.trim()
+          ? username.trim()
+          : null,
+      }),
       defaultProjectDir: DEFAULT_PROJECT_DIR,
       setDefaultProjectDir: (dir) => set({ defaultProjectDir: dir }),
       defaultCommand: DEFAULT_COMMAND,
@@ -181,6 +285,83 @@ export const useSettingsStore = create<SettingsState>()(
       addRecentPath: (path) => set((state) => ({
         recentPaths: [path, ...state.recentPaths.filter(p => p !== path)].slice(0, 5),
       })),
+      systemUserPaths: {},
+      setSystemUserDefaultProjectDir: (systemUser, dir) => set((state) => {
+        const key = getSystemUserPathKey(systemUser)
+        const current = resolveSystemUserPathPreferences(
+          state.systemUserPaths,
+          systemUser,
+          {
+            defaultProjectDir: state.defaultProjectDir,
+            lastProjectPath: state.lastProjectPath,
+            recentPaths: state.recentPaths,
+          }
+        )
+        return {
+          systemUserPaths: {
+            ...state.systemUserPaths,
+            [key]: {
+              ...current,
+              defaultProjectDir:
+                isSystemUserPathPreferenceAllowed(systemUser, dir)
+                  ? dir.trim() || DEFAULT_SYSTEM_USER_PROJECT_DIR
+                  : DEFAULT_SYSTEM_USER_PROJECT_DIR,
+            },
+          },
+        }
+      }),
+      setSystemUserLastProjectPath: (systemUser, path) => set((state) => {
+        const key = getSystemUserPathKey(systemUser)
+        const current = resolveSystemUserPathPreferences(
+          state.systemUserPaths,
+          systemUser,
+          {
+            defaultProjectDir: state.defaultProjectDir,
+            lastProjectPath: state.lastProjectPath,
+            recentPaths: state.recentPaths,
+          }
+        )
+        return {
+          systemUserPaths: {
+            ...state.systemUserPaths,
+            [key]: {
+              ...current,
+              lastProjectPath:
+                isSystemUserPathPreferenceAllowed(systemUser, path)
+                  ? path.trim() || null
+                  : null,
+            },
+          },
+        }
+      }),
+      addSystemUserRecentPath: (systemUser, path) => set((state) => {
+        const key = getSystemUserPathKey(systemUser)
+        const current = resolveSystemUserPathPreferences(
+          state.systemUserPaths,
+          systemUser,
+          {
+            defaultProjectDir: state.defaultProjectDir,
+            lastProjectPath: state.lastProjectPath,
+            recentPaths: state.recentPaths,
+          }
+        )
+        const trimmedPath = path.trim()
+        if (!trimmedPath || !isSystemUserPathPreferenceAllowed(systemUser, trimmedPath)) {
+          return state
+        }
+        return {
+          systemUserPaths: {
+            ...state.systemUserPaths,
+            [key]: {
+              ...current,
+              recentPaths: [
+                trimmedPath,
+                ...current.recentPaths.filter((entry) => entry !== trimmedPath),
+              ].slice(0, 5),
+            },
+          },
+        }
+      }),
       sessionSortMode: 'created',
       setSessionSortMode: (mode) => set({ sessionSortMode: mode }),
       sessionSortDirection: 'desc',
@@ -267,9 +448,47 @@ export const useSettingsStore = create<SettingsState>()(
     {
       name: 'agentboard-settings',
       storage: createJSONStorage(() => safeStorage),
-      version: 6,
+      version: 9,
       migrate: (persistedState: unknown, version: number) => {
         const state = persistedState as Record<string, unknown>
+        if (version < 8) {
+          const selectedSystemUser = typeof state.selectedSystemUser === 'string'
+            ? state.selectedSystemUser.trim()
+            : ''
+          if (selectedSystemUser) {
+            const existingPaths = state.systemUserPaths && typeof state.systemUserPaths === 'object'
+              ? state.systemUserPaths as Record<string, SystemUserPathPreferences>
+              : {}
+            state.systemUserPaths = {
+              ...existingPaths,
+              [getSystemUserPathKey(selectedSystemUser)]: {
+                defaultProjectDir:
+                  typeof state.defaultProjectDir === 'string' && state.defaultProjectDir.trim()
+                    ? state.defaultProjectDir
+                    : DEFAULT_SYSTEM_USER_PROJECT_DIR,
+                lastProjectPath:
+                  typeof state.lastProjectPath === 'string' && state.lastProjectPath.trim()
+                    ? state.lastProjectPath
+                    : null,
+                recentPaths: Array.isArray(state.recentPaths)
+                  ? state.recentPaths.filter((path): path is string => typeof path === 'string').slice(0, 5)
+                  : [],
+              },
+            }
+          }
+        }
+        if (version < 9 && state.systemUserPaths && typeof state.systemUserPaths === 'object') {
+          const sanitizedPaths: Record<string, SystemUserPathPreferences> = {}
+          for (const [systemUser, preferences] of Object.entries(
+            state.systemUserPaths as Record<string, SystemUserPathPreferences>
+          )) {
+            sanitizedPaths[systemUser] = sanitizeSystemUserPathPreferences(
+              systemUser,
+              preferences
+            )
+          }
+          state.systemUserPaths = sanitizedPaths
+        }
         if (
           typeof state.historySessionsExpanded !== 'boolean' &&
           typeof state.inactiveSessionsExpanded === 'boolean'
@@ -363,8 +582,15 @@ export const useSettingsStore = create<SettingsState>()(
         const missingBuiltIns = DEFAULT_PRESETS.filter(p => p.isBuiltIn && !existingIds.has(p.id))
         const finalPresets = [...trimmedPresets, ...missingBuiltIns]
 
-        if (version < 6) {
-          console.info(`[agentboard:settings] Migrated from v${version} to v6`)
+        if (
+          state.selectedSystemUser !== null &&
+          typeof state.selectedSystemUser !== 'string'
+        ) {
+          state.selectedSystemUser = null
+        }
+
+        if (version < 9) {
+          console.info(`[agentboard:settings] Migrated from v${version} to v9`)
         }
 
         return {
@@ -382,6 +608,7 @@ export const useSettingsStore = create<SettingsState>()(
 
 export {
   DEFAULT_PROJECT_DIR,
+  DEFAULT_SYSTEM_USER_PROJECT_DIR,
   DEFAULT_COMMAND,
   MAX_PRESETS,
   SIDEBAR_MIN_WIDTH,

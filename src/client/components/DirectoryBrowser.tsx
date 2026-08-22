@@ -1,7 +1,10 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { DirectoryListing } from '@shared/types'
 import { FolderIcon } from '@untitledui-icons/react/line'
-import { useSettingsStore } from '../stores/settingsStore'
+import {
+  resolveSystemUserPathPreferences,
+  useSettingsStore,
+} from '../stores/settingsStore'
 
 interface DirectoryBrowserProps {
   onSelect: (path: string) => void
@@ -20,7 +23,17 @@ export function DirectoryBrowser({
   const [loading, setLoading] = useState(true)
   const [highlightIndex, setHighlightIndex] = useState(-1)
   const abortRef = useRef<AbortController | null>(null)
-  const recentPaths = useSettingsStore((state) => state.recentPaths)
+  const legacyRecentPaths = useSettingsStore((state) => state.recentPaths)
+  const systemUserPaths = useSettingsStore((state) => state.systemUserPaths)
+  const selectedSystemUser = useSettingsStore((state) => state.selectedSystemUser)
+  const recentPaths = useMemo(
+    () => resolveSystemUserPathPreferences(
+      systemUserPaths,
+      selectedSystemUser,
+      { recentPaths: legacyRecentPaths }
+    ).recentPaths,
+    [legacyRecentPaths, selectedSystemUser, systemUserPaths]
+  )
 
   const fetchListing = useCallback(async (path: string) => {
     abortRef.current?.abort()
@@ -36,7 +49,11 @@ export function DirectoryBrowser({
 
     try {
       const response = await fetch(
-        `/api/directories?path=${encodeURIComponent(path)}`,
+        `/api/directories?path=${encodeURIComponent(path)}${
+          selectedSystemUser
+            ? `&systemUser=${encodeURIComponent(selectedSystemUser)}`
+            : ''
+        }`,
         { signal }
       )
       if (!response.ok) {
@@ -62,7 +79,7 @@ export function DirectoryBrowser({
         setLoading(false)
       }
     }
-  }, [])
+  }, [selectedSystemUser])
 
   useEffect(() => {
     fetchListing(initialPath || '~')

@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import type { ServerMessage } from '@shared/types'
 import { WebSocketManager } from '../hooks/useWebSocket'
+import { useSettingsStore } from '../stores/settingsStore'
 
 class FakeWebSocket {
   static CONNECTING = 0
@@ -169,12 +170,24 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  useSettingsStore.getState().setSelectedSystemUser(null)
   globalAny.window = originalWindow
   globalAny.WebSocket = originalWebSocket
   globalAny.document = originalDocument
 })
 
 describe('WebSocketManager', () => {
+  test('connects with the browser-local system user selection', () => {
+    useSettingsStore.getState().setSelectedSystemUser('sr')
+    const manager = new WebSocketManager()
+
+    manager.connect()
+
+    expect(FakeWebSocket.instances[0]?.url).toBe(
+      'ws://localhost:1234/ws?systemUser=sr'
+    )
+  })
+
   test('stops reconnecting and requests login after an authentication close', () => {
     const manager = new WebSocketManager()
     const statuses: string[] = []

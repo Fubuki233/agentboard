@@ -10,6 +10,7 @@ import {
   enrichSessionsWithStatus,
   cleanupRemoteContentCache,
   remoteContentCache,
+  isMissingTmuxServerError,
 } from '../remoteSessions'
 import { isValidHostname } from '../config'
 import { TMUX_FIELD_SEPARATOR } from '../tmuxFormat'
@@ -365,6 +366,20 @@ describe('splitSshOptions', () => {
   test('handles multiple quoted arguments', () => {
     const result = splitSshOptions('-o "Option One" -o "Option Two"')
     expect(result).toEqual(['-o', 'Option One', '-o', 'Option Two'])
+  })
+})
+
+describe('isMissingTmuxServerError', () => {
+  test('recognizes an account with no tmux server yet', () => {
+    expect(isMissingTmuxServerError(
+      'error connecting to /tmp/tmux-1003/default (No such file or directory)'
+    )).toBe(true)
+    expect(isMissingTmuxServerError('no server running on /tmp/tmux-1003/default')).toBe(true)
+  })
+
+  test('does not hide SSH authentication or network failures', () => {
+    expect(isMissingTmuxServerError('Permission denied (publickey).')).toBe(false)
+    expect(isMissingTmuxServerError('ssh: connect to host 127.0.0.1 port 233: Connection refused')).toBe(false)
   })
 })
 

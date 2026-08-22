@@ -38,11 +38,14 @@ function createStorage(): Storage {
 beforeEach(() => {
   globalAny.localStorage = createStorage()
   useSettingsStore.setState({
+    selectedSystemUser: null,
     defaultProjectDir: '/projects',
     defaultCommand: 'codex',
     commandPresets: DEFAULT_PRESETS,
     defaultPresetId: 'codex',
     lastProjectPath: null,
+    recentPaths: [],
+    systemUserPaths: {},
     sessionSortMode: 'created',
     sessionSortDirection: 'desc',
     showProjectName: true,
@@ -56,11 +59,14 @@ beforeEach(() => {
 afterEach(() => {
   globalAny.localStorage = originalLocalStorage
   useSettingsStore.setState({
+    selectedSystemUser: null,
     defaultProjectDir: DEFAULT_PROJECT_DIR,
     defaultCommand: 'claude',
     commandPresets: DEFAULT_PRESETS,
     defaultPresetId: 'claude',
     lastProjectPath: null,
+    recentPaths: [],
+    systemUserPaths: {},
     sessionSortMode: 'created',
     sessionSortDirection: 'desc',
     showProjectName: true,
@@ -72,6 +78,71 @@ afterEach(() => {
 })
 
 describe('SettingsModal', () => {
+  test('switches the browser-local server user only after saving settings', async () => {
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const payload = String(input).includes('history-max-age-hours')
+        ? { hours: 24 }
+        : { enabled: true }
+      return new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }) as typeof fetch
+    useSettingsStore.getState().setSelectedSystemUser('zyh')
+    useSettingsStore.setState({
+      systemUserPaths: {
+        zyh: {
+          defaultProjectDir: '/home/zyh/code',
+          lastProjectPath: '/home/zyh/code/agentboard',
+          recentPaths: ['/home/zyh/code/agentboard'],
+        },
+        sr: {
+          defaultProjectDir: '/home/sr/work',
+          lastProjectPath: null,
+          recentPaths: [],
+        },
+      },
+    })
+    const changed: string[] = []
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    try {
+      await act(async () => {
+        renderer = TestRenderer.create(
+          <SettingsModal
+            isOpen
+            onClose={() => {}}
+            systemUsers={['zyh', 'sr']}
+            systemUser="zyh"
+            onSystemUserChange={(username) => changed.push(username)}
+          />
+        )
+        await Promise.resolve()
+      })
+
+      const select = renderer.root.findByProps({ 'aria-label': 'Server user' })
+      await act(async () => {
+        select.props.onChange({ target: { value: 'sr' } })
+      })
+      expect(useSettingsStore.getState().selectedSystemUser).toBe('zyh')
+      expect(renderer.root.findAllByType('input')[0].props.value).toBe('/home/sr/work')
+
+      const form = renderer.root.findByType('form')
+      await act(async () => {
+        form.props.onSubmit({ preventDefault: () => {} })
+      })
+
+      expect(useSettingsStore.getState().selectedSystemUser).toBe('sr')
+      expect(useSettingsStore.getState().systemUserPaths.sr.defaultProjectDir).toBe('/home/sr/work')
+      expect(useSettingsStore.getState().systemUserPaths.zyh.defaultProjectDir).toBe('/home/zyh/code')
+      expect(changed).toEqual(['sr'])
+    } finally {
+      renderer?.unmount()
+      globalThis.fetch = originalFetch
+    }
+  })
+
   test('keeps terminal colors disabled until the initial setting loads', async () => {
     const originalFetch = globalThis.fetch
     let resolveTerminalColors!: (response: Response) => void

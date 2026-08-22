@@ -24,6 +24,10 @@ const ORIGINAL_ENV = {
   CODEX_RESUME_CMD: process.env.CODEX_RESUME_CMD,
   PI_RESUME_CMD: process.env.PI_RESUME_CMD,
   AGENTBOARD_HOST: process.env.AGENTBOARD_HOST,
+  AGENTBOARD_SYSTEM_USERS: process.env.AGENTBOARD_SYSTEM_USERS,
+  AGENTBOARD_SYSTEM_USER_SSH_HOST: process.env.AGENTBOARD_SYSTEM_USER_SSH_HOST,
+  AGENTBOARD_SYSTEM_USER_SSH_PORT: process.env.AGENTBOARD_SYSTEM_USER_SSH_PORT,
+  AGENTBOARD_SYSTEM_USER_SSH_OPTS: process.env.AGENTBOARD_SYSTEM_USER_SSH_OPTS,
   AGENTBOARD_REMOTE_HOSTS: process.env.AGENTBOARD_REMOTE_HOSTS,
   AGENTBOARD_REMOTE_POLL_MS: process.env.AGENTBOARD_REMOTE_POLL_MS,
   AGENTBOARD_REMOTE_TIMEOUT_MS: process.env.AGENTBOARD_REMOTE_TIMEOUT_MS,
@@ -81,6 +85,11 @@ async function loadConfig(tag: string) {
     codexResumeCmd: string
     piResumeCmd: string
     hostLabel: string
+    localSystemUser: string
+    systemUsers: string[]
+    systemUserSshHost: string
+    systemUserSshPort: number
+    systemUserSshOpts: string
     remoteHosts: string[]
     remotePollMs: number
     remoteTimeoutMs: number
@@ -131,6 +140,11 @@ describe('config', () => {
     expect(config.codexResumeCmd).toBe('codex resume {sessionId}')
     expect(config.piResumeCmd).toBe('pi --session {logFilePath}')
     expect(config.hostLabel).toBe(os.hostname())
+    expect(config.localSystemUser).toBe(os.userInfo().username)
+    expect(config.systemUsers).toEqual([os.userInfo().username])
+    expect(config.systemUserSshHost).toBe('127.0.0.1')
+    expect(config.systemUserSshPort).toBe(22)
+    expect(config.systemUserSshOpts).toBe('')
     expect(config.remoteHosts).toEqual([])
     expect(config.remotePollMs).toBe(2000)
     expect(config.remoteTimeoutMs).toBe(4000)
@@ -171,6 +185,10 @@ describe('config', () => {
     process.env.CODEX_RESUME_CMD = 'codex --resume={sessionId}'
     process.env.PI_RESUME_CMD = 'pi --session={logFilePath}'
     process.env.AGENTBOARD_HOST = 'blade'
+    process.env.AGENTBOARD_SYSTEM_USERS = 'zyh,sr,root,mzt,zyh'
+    process.env.AGENTBOARD_SYSTEM_USER_SSH_HOST = 'localhost'
+    process.env.AGENTBOARD_SYSTEM_USER_SSH_PORT = '233'
+    process.env.AGENTBOARD_SYSTEM_USER_SSH_OPTS = '-o StrictHostKeyChecking=yes'
     process.env.AGENTBOARD_REMOTE_HOSTS = 'mba,carbon,worm'
     process.env.AGENTBOARD_REMOTE_POLL_MS = '12000'
     process.env.AGENTBOARD_REMOTE_TIMEOUT_MS = '9000'
@@ -210,6 +228,10 @@ describe('config', () => {
     expect(config.codexResumeCmd).toBe('codex --resume={sessionId}')
     expect(config.piResumeCmd).toBe('pi --session={logFilePath}')
     expect(config.hostLabel).toBe('blade')
+    expect(config.systemUsers).toEqual(['zyh', 'sr', 'mzt'])
+    expect(config.systemUserSshHost).toBe('localhost')
+    expect(config.systemUserSshPort).toBe(233)
+    expect(config.systemUserSshOpts).toBe('-o StrictHostKeyChecking=yes')
     expect(config.remoteHosts).toEqual(['mba', 'carbon', 'worm'])
     expect(config.remotePollMs).toBe(12000)
     expect(config.remoteTimeoutMs).toBe(9000)

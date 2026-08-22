@@ -58,6 +58,11 @@ const defaultConfig = {
   port: 4040,
   hostname: '127.0.0.1',
   hostLabel: 'test-host',
+  localSystemUser: 'test-user',
+  systemUsers: ['test-user'] as string[],
+  systemUserSshHost: '127.0.0.1',
+  systemUserSshPort: 22,
+  systemUserSshOpts: '',
   refreshIntervalMs: 1000,
   tmuxSession: 'agentboard',
   discoverPrefixes: [],
@@ -65,6 +70,8 @@ const defaultConfig = {
   terminalMode: 'pty',
   terminalMonitorTargets: true,
   terminalColorsEnabled: true,
+  allowKillExternal: false,
+  allowKillExternalPrefixes: [] as string[],
   tlsCert: '',
   tlsKey: '',
   rgThreads: 1,
@@ -601,6 +608,7 @@ function createWs() {
       clipboardArmedAtSec: 0,
       clipboardWatchGen: 0,
       authSessionId: null as string | null,
+      systemUser: 'test-user',
     },
     send: (payload: string) => {
       sent.push(JSON.parse(payload) as ServerMessage)
@@ -763,6 +771,89 @@ describe('server message handlers', () => {
     })
   })
 
+  test('scopes websocket snapshots, broadcasts, and mutations to the selected system user', async () => {
+    let killed = false
+    sessionManagerState.killWindow = () => {
+      killed = true
+    }
+    const { serveOptions, registryInstance } = await loadIndex()
+    const otherUserSession: Session = {
+      ...baseSession,
+      id: 'other-user-session',
+      tmuxWindow: 'codex-other:0',
+      systemUser: 'alice',
+    }
+    registryInstance.sessions = [baseSession, otherUserSession]
+
+    const { ws, sent } = createWs()
+    const websocket = serveOptions.websocket
+    if (!websocket) throw new Error('WebSocket handlers not configured')
+    websocket.open?.(ws as never)
+
+    expect(sent.find((message) => message.type === 'sessions')).toEqual({
+      type: 'sessions',
+      sessions: [baseSession],
+    })
+
+    registryInstance.emit('session-update', otherUserSession)
+    expect(sent.some(
+      (message) => message.type === 'session-update' && message.session.id === otherUserSession.id
+    )).toBe(false)
+
+    websocket.message?.(ws as never, JSON.stringify({
+      type: 'session-kill',
+      sessionId: otherUserSession.id,
+    }))
+
+    expect(killed).toBe(false)
+    expect(sent.at(-1)).toEqual({
+      type: 'error',
+      message: 'Session is not available for the selected server user',
+    })
+  })
+
+  test('rejects routed system-user session creation outside that user home', async () => {
+    configState.systemUsers = ['test-user', 'sr']
+    const { serveOptions } = await loadIndex()
+    spawnSyncImpl = ((...args: Parameters<typeof Bun.spawnSync>) => {
+      const command = Array.isArray(args[0]) ? args[0] : [String(args[0])]
+      if (command[0] === 'ssh') {
+        return {
+          exitCode: 0,
+          stdout: Buffer.from(JSON.stringify({
+            home: '/home/sr',
+            path: '/home/zyh/code',
+            withinHome: false,
+          })),
+          stderr: Buffer.from(''),
+        } as ReturnType<typeof Bun.spawnSync>
+      }
+      return {
+        exitCode: 0,
+        stdout: Buffer.from(''),
+        stderr: Buffer.from(''),
+      } as ReturnType<typeof Bun.spawnSync>
+    }) as typeof Bun.spawnSync
+
+    const { ws, sent } = createWs()
+    ws.data.systemUser = 'sr'
+    const websocket = serveOptions.websocket
+    if (!websocket) throw new Error('WebSocket handlers not configured')
+
+    websocket.message?.(ws as never, JSON.stringify({
+      type: 'session-create',
+      projectPath: '/home/zyh/code',
+      command: 'codex',
+    }))
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(sent.at(-1)).toEqual({
+      type: 'error',
+      message: 'Project path must stay within /home/sr',
+    })
+    expect(sent.some((message) => message.type === 'session-created')).toBe(false)
+  })
+
   test('handles invalid payloads and unknown types', async () => {
     const { serveOptions } = await loadIndex()
     const { ws, sent } = createWs()
@@ -891,6 +982,53 @@ describe('server message handlers', () => {
     expect(sent[1]).toEqual({ type: 'kill-failed', sessionId: 'external', message: 'Cannot kill external sessions' })
     expect(killed).toEqual([])
     expect(sent[2]).toEqual({ type: 'error', message: 'Session not found' })
+  })
+
+  test('allows killing only external local sessions that match an allowed prefix', async () => {
+    configState.allowKillExternalPrefixes = ['codex-']
+    const codexSession = {
+      ...baseSession,
+      id: 'external-codex',
+      name: 'codex-20260821-145325',
+      source: 'external' as const,
+      tmuxWindow: 'codex-20260821-145325:@49',
+    }
+    const unrelatedSession = {
+      ...baseSession,
+      id: 'external-unrelated',
+      name: 'company-load-national',
+      source: 'external' as const,
+      tmuxWindow: 'company-load-national:@72',
+    }
+    const { serveOptions, registryInstance } = await loadIndex()
+    registryInstance.sessions = [codexSession, unrelatedSession]
+
+    const killed: string[] = []
+    sessionManagerState.killWindow = (tmuxWindow: string) => {
+      killed.push(tmuxWindow)
+    }
+
+    const { ws, sent } = createWs()
+    const websocket = serveOptions.websocket
+    if (!websocket) {
+      throw new Error('WebSocket handlers not configured')
+    }
+
+    websocket.message?.(
+      ws as never,
+      JSON.stringify({ type: 'session-kill', sessionId: codexSession.id })
+    )
+    websocket.message?.(
+      ws as never,
+      JSON.stringify({ type: 'session-kill', sessionId: unrelatedSession.id })
+    )
+
+    expect(killed).toEqual([codexSession.tmuxWindow])
+    expect(sent).toContainEqual({
+      type: 'kill-failed',
+      sessionId: unrelatedSession.id,
+      message: 'Cannot kill external sessions',
+    })
   })
 
   test('handles kill and rename success paths', async () => {
@@ -1283,7 +1421,12 @@ describe('server message handlers', () => {
     }
 
     expect(replaceSessionsCalls.length).toBeGreaterThan(baselineReplaceCalls)
-    expect(replaceSessionsCalls.at(-1)).toEqual([freshSession])
+    expect(replaceSessionsCalls.at(-1)).toEqual([{
+      ...freshSession,
+      host: 'test-host',
+      remote: false,
+      systemUser: 'test-user',
+    }])
     expect(refreshWorkerExpectedWindowCounts[1]).toBeGreaterThan(
       refreshWorkerExpectedWindowCounts[0] ?? 0
     )
@@ -1352,7 +1495,12 @@ describe('server message handlers', () => {
     }
 
     expect(replaceSessionsCalls.length).toBeGreaterThan(baselineReplaceCalls)
-    expect(replaceSessionsCalls.at(-1)).toEqual([refreshedSession])
+    expect(replaceSessionsCalls.at(-1)).toEqual([{
+      ...refreshedSession,
+      host: 'test-host',
+      remote: false,
+      systemUser: 'test-user',
+    }])
   })
 
   test('startup sync timeout skips replacing sessions and leaves DB state intact', async () => {
@@ -4609,6 +4757,46 @@ describe('server signal handlers', () => {
 })
 
 describe('server fetch handlers', () => {
+  test('rejects directory browsing outside a routed system user home', async () => {
+    configState.systemUsers = ['test-user', 'sr']
+    const sshCalls: string[][] = []
+    spawnSyncImpl = ((...args: Parameters<typeof Bun.spawnSync>) => {
+      const command = Array.isArray(args[0]) ? args[0] : [String(args[0])]
+      if (command[0] === 'ssh') {
+        sshCalls.push(command as string[])
+        return {
+          exitCode: 0,
+          stdout: Buffer.from(JSON.stringify({
+            error: 'forbidden',
+            message: 'Path must stay within your home directory',
+          })),
+          stderr: Buffer.from(''),
+        } as ReturnType<typeof Bun.spawnSync>
+      }
+      return {
+        exitCode: 0,
+        stdout: Buffer.from(''),
+        stderr: Buffer.from(''),
+      } as ReturnType<typeof Bun.spawnSync>
+    }) as typeof Bun.spawnSync
+    const { serveOptions } = await loadIndex()
+    const fetchHandler = serveOptions.fetch
+    if (!fetchHandler) throw new Error('Fetch handler not configured')
+    const server = {} as Bun.Server<unknown>
+
+    const response = await fetchHandler.call(
+      server,
+      new Request(
+        'http://localhost/api/directories?systemUser=sr&path=%2Fhome%2Fzyh'
+      ),
+      server
+    )
+
+    expect(response?.status).toBe(403)
+    expect(await response?.json()).toMatchObject({ error: 'forbidden' })
+    expect(sshCalls.some((command) => command.includes('sr@127.0.0.1'))).toBe(true)
+  })
+
   test('protects API routes and issues a usable login session', async () => {
     configState.authPasswordHash = await Bun.password.hash('correct horse battery staple', {
       algorithm: 'argon2id',
@@ -4638,7 +4826,12 @@ describe('server fetch handlers', () => {
       new Request('http://localhost/api/auth/status'),
       server,
     )
-    expect(await status?.json()).toEqual({ required: true, authenticated: false })
+    expect(await status?.json()).toEqual({
+      required: true,
+      authenticated: false,
+      systemUsers: ['test-user'],
+      defaultSystemUser: 'test-user',
+    })
 
     const loginResponse = await fetchHandler.call(
       server,

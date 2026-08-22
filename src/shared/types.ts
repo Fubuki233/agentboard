@@ -33,6 +33,8 @@ export interface Session {
   source: SessionSource
   host?: string
   remote?: boolean
+  /** Unix account that owns the tmux server backing this session. */
+  systemUser?: string
   command?: string
   agentSessionId?: string
   agentSessionName?: string
@@ -127,7 +129,7 @@ export type ServerMessage =
       altScreen?: boolean
       appMouse?: boolean
     }
-  | { type: 'server-config'; remoteAllowControl: boolean; remoteAllowAttach: boolean; hostLabel: string; preferWindowName: boolean; clientLogLevel?: string }
+  | { type: 'server-config'; remoteAllowControl: boolean; remoteAllowAttach: boolean; hostLabel: string; preferWindowName: boolean; clientLogLevel?: string; systemUsers?: string[]; systemUser?: string }
   | { type: 'pong'; seq?: number }
   | { type: 'error'; message: string }
   | { type: 'kill-failed'; sessionId: string; message: string }

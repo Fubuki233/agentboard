@@ -20,6 +20,7 @@ function sessionsEqualById(a: Session, b: Session): boolean {
     a.source === b.source &&
     a.host === b.host &&
     a.remote === b.remote &&
+    a.systemUser === b.systemUser &&
     a.command === b.command &&
     a.agentType === b.agentType &&
     a.agentSessionId === b.agentSessionId &&

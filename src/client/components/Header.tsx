@@ -12,6 +12,7 @@ interface HeaderProps {
   onOpenSettings: () => void
   tailscaleIp: string | null
   authUsername?: string
+  systemUser?: string
   onSignOut?: () => void
 }
 
@@ -28,6 +29,7 @@ export default function Header({
   onOpenSettings,
   tailscaleIp,
   authUsername,
+  systemUser,
   onSignOut,
 }: HeaderProps) {
   const [copied, setCopied] = useState(false)
@@ -50,6 +52,11 @@ export default function Header({
         </h1>
         <div className="flex items-center gap-1.5 text-xs text-muted">
           <span className={`h-2 w-2 rounded-full ${statusDot[connectionStatus]}`} />
+          {systemUser && (
+            <span className="font-mono text-[10px] text-secondary" title="Server user">
+              {systemUser}
+            </span>
+          )}
           {tailscaleIp && (
             <button
               onClick={handleCopyTailscaleUrl}

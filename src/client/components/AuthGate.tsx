@@ -9,6 +9,7 @@ import {
   logout,
 } from '../lib/auth'
 import { disconnectWebSocket } from '../hooks/useWebSocket'
+import { useSettingsStore } from '../stores/settingsStore'
 
 type GateState = 'loading' | 'authenticated' | 'unauthenticated' | 'error'
 
@@ -19,19 +20,31 @@ export default function AuthGate() {
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
   const [submitting, setSubmitting] = useState(false)
+  const selectedSystemUser = useSettingsStore((state) => state.selectedSystemUser)
+  const setSelectedSystemUser = useSettingsStore((state) => state.setSelectedSystemUser)
+
+  const applyAvailableSystemUser = useCallback((nextStatus: AuthStatusResponse) => {
+    const current = useSettingsStore.getState().selectedSystemUser
+    const availableUsers = nextStatus.systemUsers ?? []
+    const nextUser = availableUsers.includes(current ?? '')
+      ? current
+      : nextStatus.defaultSystemUser ?? availableUsers[0] ?? null
+    setSelectedSystemUser(nextUser)
+  }, [setSelectedSystemUser])
 
   const refresh = useCallback(async () => {
     setError(null)
     setGateState('loading')
     try {
       const nextStatus = await getAuthStatus()
+      applyAvailableSystemUser(nextStatus)
       setStatus(nextStatus)
       setGateState(nextStatus.authenticated ? 'authenticated' : 'unauthenticated')
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Unable to reach Agentboard.')
       setGateState('error')
     }
-  }, [])
+  }, [applyAvailableSystemUser])
 
   useEffect(() => {
     void refresh()
@@ -55,6 +68,7 @@ export default function AuthGate() {
     setError(null)
     try {
       const nextStatus = await login({ username, password })
+      applyAvailableSystemUser(nextStatus)
       setStatus(nextStatus)
       setPassword('')
       setGateState('authenticated')
@@ -70,7 +84,12 @@ export default function AuthGate() {
     try {
       await logout()
       disconnectWebSocket()
-      setStatus({ required: true, authenticated: false })
+      setStatus((current) => ({
+        required: true,
+        authenticated: false,
+        systemUsers: current?.systemUsers,
+        defaultSystemUser: current?.defaultSystemUser,
+      }))
       setPassword('')
       setGateState('unauthenticated')
     } catch (cause) {
@@ -84,6 +103,12 @@ export default function AuthGate() {
         <App
           authUsername={status?.required ? status.username : undefined}
           onSignOut={status?.required ? handleSignOut : undefined}
+          systemUsers={status?.systemUsers ?? []}
+          systemUser={selectedSystemUser ?? status?.defaultSystemUser}
+          onSystemUserChange={() => {
+            disconnectWebSocket()
+            window.location.reload()
+          }}
         />
         {error && (
           <div className="fixed bottom-4 left-1/2 z-50 w-[calc(100%_-_2rem)] max-w-sm -translate-x-1/2 border border-danger/40 bg-elevated px-4 py-3 text-xs text-danger shadow-xl" role="alert">
@@ -129,6 +154,24 @@ export default function AuthGate() {
 
           {gateState === 'unauthenticated' && (
             <form className="mt-7 space-y-4" onSubmit={handleSubmit}>
+              <label className="block">
+                <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.1em] text-secondary">Server user</span>
+                <select
+                  className="input h-[44px]"
+                  name="systemUser"
+                  value={selectedSystemUser ?? status?.defaultSystemUser ?? ''}
+                  onChange={(event) => setSelectedSystemUser(event.target.value)}
+                  disabled={submitting || !(status?.systemUsers?.length ?? 0)}
+                  required
+                >
+                  {(status?.systemUsers ?? []).map((systemUser) => (
+                    <option key={systemUser} value={systemUser}>{systemUser}</option>
+                  ))}
+                </select>
+                <span className="mt-1.5 block text-[10px] leading-4 text-muted">
+                  Stored only in this browser. Sessions stay isolated by Unix user.
+                </span>
+              </label>
               <label className="block">
                 <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.1em] text-secondary">Username</span>
                 <input

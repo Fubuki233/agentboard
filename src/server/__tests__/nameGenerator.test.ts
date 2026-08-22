@@ -1,5 +1,9 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { generateSessionName, generateUniqueSessionName } from '../nameGenerator'
+import {
+  generateSessionName,
+  generateUniqueSessionName,
+  isGeneratedSessionName,
+} from '../nameGenerator'
 
 const originalRandom = Math.random
 
@@ -16,6 +20,13 @@ describe('generateSessionName', () => {
   test('picks last entries when random is near 1', () => {
     Math.random = () => 0.999999
     expect(generateSessionName()).toBe('fresh-zone')
+  })
+
+  test('recognizes generated names without treating custom names as generated', () => {
+    expect(isGeneratedSessionName('bold-arch')).toBe(true)
+    expect(isGeneratedSessionName('bold-arch-a1b2')).toBe(true)
+    expect(isGeneratedSessionName('release-api')).toBe(false)
+    expect(isGeneratedSessionName('bold-arch-extra-suffix')).toBe(false)
   })
 })
 
