@@ -325,6 +325,7 @@ export function forceTextPresentation(data: string): string {
 }
 
 interface UseTerminalOptions {
+  enabled?: boolean
   sessionId: string | null
   tmuxTarget: string | null
   agentType?: AgentType
@@ -345,10 +346,11 @@ interface UseTerminalOptions {
 }
 
 export function useTerminal({
+  enabled = true,
   sessionId,
   tmuxTarget,
   agentType,
-  allowAttach = true,
+  allowAttach: requestedAllowAttach = true,
   connectionStatus = 'connected',
   connectionEpoch = 0,
   sendMessage,
@@ -363,6 +365,7 @@ export function useTerminal({
   onFilePathOpen,
   filePathHint = 'Click to preview',
 }: UseTerminalOptions) {
+  const allowAttach = enabled && requestedAllowAttach
   const isiOS = isIOSDevice()
   const containerRef = useRef<HTMLDivElement | null>(null)
   const terminalRef = useRef<Terminal | null>(null)
@@ -585,6 +588,7 @@ export function useTerminal({
 
   // Terminal initialization - only once on mount
   useEffect(() => {
+    if (!enabled) return
     const container = containerRef.current
     if (!container) return
 
@@ -1200,7 +1204,7 @@ export function useTerminal({
       }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [fitAndResize])
+  }, [enabled, fitAndResize])
 
   // Update theme
   useEffect(() => {

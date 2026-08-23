@@ -41,6 +41,14 @@ export class SessionRegistry extends EventEmitter {
         existing?.createdAt || session.createdAt || new Date().toISOString()
       nextMap.set(session.id, {
         ...session,
+        ...(session.transport === 'codex-app-server' && existing
+          ? {
+              agentSessionName:
+                existing.agentSessionName ?? session.agentSessionName,
+              status: existing.status,
+              model: existing.model ?? session.model,
+            }
+          : {}),
         lastActivity: nextLastActivity,
         createdAt,
       })
@@ -169,7 +177,12 @@ function sessionsEqual(a: Session, b: Session): boolean {
     a.projectPath === b.projectPath &&
     a.source === b.source &&
     a.agentType === b.agentType &&
+    a.transport === b.transport &&
+    a.agentThreadId === b.agentThreadId &&
+    a.appServerSocket === b.appServerSocket &&
     a.command === b.command &&
+    a.launchCommand === b.launchCommand &&
+    a.model === b.model &&
     a.agentSessionId === b.agentSessionId &&
     a.agentSessionName === b.agentSessionName &&
     a.logFilePath === b.logFilePath &&

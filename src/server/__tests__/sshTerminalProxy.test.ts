@@ -415,6 +415,33 @@ describe('SshTerminalProxy', () => {
     await proxy.dispose()
   })
 
+  test('composer submit waits for the remote paste before sending Enter', async () => {
+    const harness = createSshHarness({ ttyAvailable: true })
+    const proxy = new SshTerminalProxy({
+      connectionId: 'conn-submit',
+      sessionName: 'test-submit-session',
+      baseSession: 'agentboard',
+      host: 'remote-host',
+      onData: () => {},
+      spawn: harness.spawn,
+      spawnSync: harness.spawnSync,
+    })
+
+    await proxy.start()
+    proxy.submit('(message with parentheses)')
+    expect(harness.terminalWrites).toEqual([])
+    await flushAsync()
+
+    const pasteCall = harness.spawnCalls.find(
+      (call) => call.mode === 'pipe' && call.args.some((arg) => arg.includes('paste-buffer'))
+    )
+    expect(pasteCall).toBeDefined()
+    expect(harness.terminalWrites).toHaveLength(1)
+    expect(new TextDecoder().decode(harness.terminalWrites[0] as Uint8Array)).toBe('\r')
+
+    await proxy.dispose()
+  })
+
   test('paste load-buffer failure drops the paste without a raw pty write', async () => {
     const harness = createSshHarness({
       spawnPipeOverride: (args) => {

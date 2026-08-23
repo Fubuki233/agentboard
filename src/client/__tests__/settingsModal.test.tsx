@@ -11,9 +11,11 @@ import { useThemeStore } from '../stores/themeStore'
 
 const globalAny = globalThis as typeof globalThis & {
   localStorage?: Storage
+  Notification?: typeof Notification
 }
 
 const originalLocalStorage = globalAny.localStorage
+const originalNotification = globalAny.Notification
 
 function createStorage(): Storage {
   const store = new Map<string, string>()
@@ -41,6 +43,7 @@ beforeEach(() => {
     selectedSystemUser: null,
     defaultProjectDir: '/projects',
     defaultCommand: 'codex',
+    codexSessionMode: 'app-server',
     commandPresets: DEFAULT_PRESETS,
     defaultPresetId: 'codex',
     lastProjectPath: null,
@@ -58,10 +61,12 @@ beforeEach(() => {
 
 afterEach(() => {
   globalAny.localStorage = originalLocalStorage
+  globalAny.Notification = originalNotification
   useSettingsStore.setState({
     selectedSystemUser: null,
     defaultProjectDir: DEFAULT_PROJECT_DIR,
     defaultCommand: 'claude',
+    codexSessionMode: 'app-server',
     commandPresets: DEFAULT_PRESETS,
     defaultPresetId: 'claude',
     lastProjectPath: null,
@@ -78,7 +83,56 @@ afterEach(() => {
 })
 
 describe('SettingsModal', () => {
-  test('switches the browser-local server user only after saving settings', async () => {
+  test('shows an explicit browser notification permission action', async () => {
+    let permission: NotificationPermission = 'default'
+    let permissionRequests = 0
+    class FakeNotification {
+      static get permission() {
+        return permission
+      }
+
+      static async requestPermission(): Promise<NotificationPermission> {
+        permissionRequests += 1
+        permission = 'granted'
+        return permission
+      }
+    }
+    globalAny.Notification = FakeNotification as unknown as typeof Notification
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = (async () => new Response(JSON.stringify({ enabled: true }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })) as unknown as typeof fetch
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    try {
+      await act(async () => {
+        renderer = TestRenderer.create(
+          <SettingsModal isOpen onClose={() => {}} />
+        )
+      })
+      const allowButton = renderer.root.findAllByType('button').find(
+        (button) => button.children.join('') === 'Allow browser notifications'
+      )
+      expect(allowButton).toBeDefined()
+      expect(permissionRequests).toBe(0)
+
+      await act(async () => {
+        allowButton!.props.onClick()
+        await Promise.resolve()
+      })
+
+      expect(permissionRequests).toBe(1)
+      expect(renderer.root.findAll((node) =>
+        node.type === 'p' && node.children.join('') === 'Browser notifications are allowed.'
+      )).toHaveLength(1)
+    } finally {
+      renderer.unmount()
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  test('switches the cloud-scoped server user only after saving settings', async () => {
     const originalFetch = globalThis.fetch
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const payload = String(input).includes('history-max-age-hours')
@@ -390,5 +444,51 @@ describe('SettingsModal', () => {
     act(() => {
       renderer.unmount()
     })
+  })
+
+  test('sends and confirms a native Windows test notification', async () => {
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const payload = url.includes('/api/notifications/windows/test')
+        ? { delivered: true }
+        : url.includes('history-max-age-hours')
+          ? { hours: 24 }
+          : { enabled: true }
+      return new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }) as typeof fetch
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    try {
+      await act(async () => {
+        renderer = TestRenderer.create(
+          <SettingsModal isOpen onClose={() => {}} />
+        )
+      })
+
+      const testButton = renderer.root
+        .findAllByType('button')
+        .find((button) => button.props.children === 'Test')
+      if (!testButton) throw new Error('Expected notification test button')
+
+      await act(async () => {
+        testButton.props.onClick()
+        await Promise.resolve()
+      })
+
+      const status = renderer.root
+        .findAllByProps({ role: 'status' })
+        .find((candidate) => candidate.props.children === 'Windows notification sent.')
+      if (!status) throw new Error('Expected notification delivery status')
+      expect(status.props.children).toBe('Windows notification sent.')
+    } finally {
+      globalThis.fetch = originalFetch
+      if (renderer) {
+        act(() => renderer.unmount())
+      }
+    }
   })
 })

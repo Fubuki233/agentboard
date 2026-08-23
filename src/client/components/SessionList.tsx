@@ -22,7 +22,7 @@ import File06Icon from '@untitledui-icons/react/line/esm/File06Icon'
 import ChevronDownIcon from '@untitledui-icons/react/line/esm/ChevronDownIcon'
 import ChevronRightIcon from '@untitledui-icons/react/line/esm/ChevronRightIcon'
 import Edit05Icon from '@untitledui-icons/react/line/esm/Edit05Icon'
-import Moon01Icon from '@untitledui-icons/react/line/esm/Moon01Icon'
+import ArchiveIcon from '@untitledui-icons/react/line/esm/ArchiveIcon'
 import PlusIcon from '@untitledui-icons/react/line/esm/PlusIcon'
 import type { AgentSession, Session, SessionKillSource } from '@shared/types'
 import {
@@ -544,7 +544,7 @@ export default function SessionList({
         </div>
       )}
 
-      <div className="min-h-0 flex-1 overflow-y-auto">
+      <div className="mobile-scroll-y min-h-0 flex-1 overflow-y-auto">
         <div className="sticky top-0 z-10 flex h-10 items-center justify-start gap-2 border-b border-border bg-elevated px-3">
           {showHostInfo && (
             <HostFilterDropdown
@@ -1384,7 +1384,7 @@ function SessionRow({
               role="menuitem"
               title={t('session.hibernateHelp')}
             >
-              <Moon01Icon width={14} height={14} />
+              <ArchiveIcon width={14} height={14} />
               {t('session.hibernate')}
             </button>
           )}

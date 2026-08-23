@@ -6,13 +6,13 @@
 
 import { useState, useRef, useEffect } from 'react'
 import type { TouchEvent as ReactTouchEvent } from 'react'
-import type { AgentType, Session } from '@shared/types'
+import type { AgentAttachment, AgentType, Session } from '@shared/types'
 import { CornerDownLeftIcon } from '@untitledui-icons/react/line'
 import DPad from './DPad'
 import NumPad from './NumPad'
-import { isIOSDevice } from '../utils/device'
 import { imagePathInput } from '../utils/paste'
 import { useAppTranslation } from '../i18n/useAppTranslation'
+import TerminalComposer, { type TerminalComposerHandle } from './TerminalComposer'
 
 interface SessionInfo {
   id: string
@@ -29,15 +29,25 @@ interface TerminalControlsProps {
    */
   onPasteText?: (text: string) => void
   disabled?: boolean
+  submitDisabled?: boolean
   sessions: SessionInfo[]
   currentSessionId: string | null
   /** Agent type of the attached session — controls image-paste delivery. */
   agentType?: AgentType
+  sessionId?: string
+  projectPath?: string
+  systemUser?: string
+  command?: string
+  model?: string
+  onSubmitMessage?: (message: string, attachments: AgentAttachment[]) => void
   onSelectSession: (sessionId: string) => void
   hideSessionSwitcher?: boolean
   onRefocus?: () => void
   isKeyboardVisible?: () => boolean
   onEnterTextMode?: () => void
+  onComposerFocusChange?: (focus: (() => boolean) | null) => void
+  /** App Server conversations use a real flex row; Legacy TUI keeps the overlay. */
+  flow?: boolean
 }
 
 interface ControlKey {
@@ -158,14 +168,23 @@ export default function TerminalControls({
   onSendKey,
   onPasteText,
   disabled = false,
+  submitDisabled = false,
   sessions,
   currentSessionId,
   agentType,
+  sessionId = currentSessionId ?? '',
+  projectPath = '',
+  systemUser = '',
+  command,
+  model,
+  onSubmitMessage,
   onSelectSession,
   hideSessionSwitcher = false,
   onRefocus,
   isKeyboardVisible,
   onEnterTextMode,
+  onComposerFocusChange,
+  flow = false,
 }: TerminalControlsProps) {
   const { t } = useAppTranslation()
   const [showPasteInput, setShowPasteInput] = useState(false)
@@ -173,8 +192,10 @@ export default function TerminalControls({
   const [pasteError, setPasteError] = useState<string | null>(null)
   const [isUploading, setIsUploading] = useState(false)
   const [ctrlActive, setCtrlActive] = useState(false)
+  const [shortcutsOpen, setShortcutsOpen] = useState(false)
   const pasteInputRef = useRef<HTMLTextAreaElement>(null)
   const pasteZoneRef = useRef<HTMLDivElement>(null)
+  const composerRef = useRef<TerminalComposerHandle>(null)
   const lastTouchTimeRef = useRef(0)
   const controlsRef = useRef<HTMLDivElement>(null)
 
@@ -183,6 +204,12 @@ export default function TerminalControls({
       pasteInputRef.current.focus()
     }
   }, [showPasteInput])
+
+  useEffect(() => {
+    if (!onComposerFocusChange) return
+    onComposerFocusChange(() => composerRef.current?.focus() ?? false)
+    return () => onComposerFocusChange(null)
+  }, [onComposerFocusChange])
 
   useEffect(() => {
     const controls = controlsRef.current
@@ -207,6 +234,31 @@ export default function TerminalControls({
       })
     }
   }, [disabled, isKeyboardVisible])
+
+  useEffect(() => {
+    const controls = controlsRef.current
+    const terminalPanel = controls?.parentElement
+    if (!controls || !terminalPanel) return
+
+    const updateControlsHeight = () => {
+      terminalPanel.style.setProperty(
+        '--terminal-controls-height',
+        `${Math.ceil(controls.getBoundingClientRect().height)}px`
+      )
+    }
+
+    updateControlsHeight()
+    if (typeof ResizeObserver === 'undefined') {
+      return () => terminalPanel.style.removeProperty('--terminal-controls-height')
+    }
+
+    const observer = new ResizeObserver(updateControlsHeight)
+    observer.observe(controls)
+    return () => {
+      observer.disconnect()
+      terminalPanel.style.removeProperty('--terminal-controls-height')
+    }
+  }, [])
 
   // Intercept keyboard input when ctrl is active to send control characters
   useEffect(() => {
@@ -411,15 +463,36 @@ export default function TerminalControls({
   const handleKeyboardPress = () => {
     if (disabled) return
     triggerHaptic()
-    // Toggle: if keyboard visible, hide it; otherwise show it
-    if (isKeyboardVisible?.()) {
+    // Toggle the standard composer instead of xterm's hidden textarea.
+    if (composerRef.current?.isFocused()) {
       // Blur to hide keyboard
       if (document.activeElement instanceof HTMLElement) {
         document.activeElement.blur()
       }
     } else {
       onEnterTextMode?.()
+      composerRef.current?.focus()
     }
+  }
+
+  const refocusComposer = () => {
+    if (composerRef.current) composerRef.current.focus()
+    else onRefocus?.()
+  }
+
+  const isComposerKeyboardVisible = () =>
+    composerRef.current?.isFocused() ?? isKeyboardVisible?.() ?? false
+
+  const submitMessage = (message: string, attachments: AgentAttachment[]) => {
+    if (onSubmitMessage) {
+      onSubmitMessage(message, attachments)
+      return
+    }
+    const attachmentBlock = attachments
+      .map((attachment) => `[Attachment: ${attachment.path}]`)
+      .join('\n')
+    sendPasteText([message, attachmentBlock].filter(Boolean).join('\n\n'))
+    onSendKey('\r')
   }
 
   // Only show session row if there are multiple sessions and not hidden
@@ -444,8 +517,25 @@ export default function TerminalControls({
   return (
     <div
       ref={controlsRef}
-      className={`terminal-controls flex flex-col gap-[6px] border-t border-border bg-elevated p-[6px] ${isIOSDevice() ? '' : 'md:hidden'}`}
+      className={`terminal-controls ${flow ? 'terminal-controls-flow' : ''} flex w-full min-w-0 flex-col gap-[6px] border-t border-border bg-elevated p-[6px] md:p-2`}
     >
+      <TerminalComposer
+        ref={composerRef}
+        sessionId={sessionId}
+        projectPath={projectPath}
+        systemUser={systemUser}
+        agentType={agentType}
+        command={command}
+        model={model}
+        disabled={disabled || !sessionId || !projectPath}
+        submitDisabled={submitDisabled}
+        shortcutsOpen={shortcutsOpen}
+        onShortcutsToggle={() => setShortcutsOpen((open) => !open)}
+        onSendKey={onSendKey}
+        onSendMessage={submitMessage}
+        structuredAttachments={flow}
+      />
+
       {/* Session switcher row */}
       {showSessionRow && (
         <div className="relative -mx-[6px]">
@@ -454,8 +544,7 @@ export default function TerminalControls({
           {/* Right fade indicator */}
           <div className="absolute right-0 top-0 bottom-0 w-3 bg-gradient-to-l from-elevated to-transparent z-10 pointer-events-none" />
           <div
-            className="flex items-center gap-[6px] overflow-x-auto px-[6px] scrollbar-none scroll-smooth snap-x snap-mandatory"
-            style={{ WebkitOverflowScrolling: 'touch' }}
+            className="mobile-scroll-x flex items-center gap-[6px] overflow-x-auto px-[6px] scrollbar-none snap-x snap-proximity"
           >
             {sessions.map((session, index) => {
               const isActive = session.id === currentSessionId
@@ -482,8 +571,9 @@ export default function TerminalControls({
           </div>
         </div>
       )}
-      {/* Key row */}
-      <div className="grid grid-flow-col auto-cols-[44px] items-center gap-[4px] overflow-x-auto scrollbar-none">
+      {/* Expandable terminal shortcut tray. */}
+      {shortcutsOpen && (
+      <div className="mobile-scroll-x grid grid-flow-col auto-cols-[44px] items-center gap-[4px] overflow-x-auto scrollbar-none" data-testid="terminal-shortcuts">
         {/* Ctrl toggle */}
         <button
           type="button"
@@ -539,16 +629,16 @@ export default function TerminalControls({
         <NumPad
           onSendKey={handleSendKeyWithCtrl}
           disabled={disabled}
-          onRefocus={onRefocus}
-          isKeyboardVisible={isKeyboardVisible}
+          onRefocus={refocusComposer}
+          isKeyboardVisible={isComposerKeyboardVisible}
         />
 
         {/* D-pad for arrow keys */}
         <DPad
           onSendKey={handleSendKeyWithCtrl}
           disabled={disabled}
-          onRefocus={onRefocus}
-          isKeyboardVisible={isKeyboardVisible}
+          onRefocus={refocusComposer}
+          isKeyboardVisible={isComposerKeyboardVisible}
         />
 
         {/* Right controls */}
@@ -625,6 +715,7 @@ export default function TerminalControls({
           {KeyboardIcon}
         </button>
       </div>
+      )}
 
       {/* Paste modal - shown when Clipboard API unavailable (iOS) */}
       {showPasteInput && (

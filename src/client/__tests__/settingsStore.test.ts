@@ -51,6 +51,7 @@ beforeEach(() => {
   useSettingsStore.setState({
     defaultProjectDir: DEFAULT_PROJECT_DIR,
     defaultCommand: DEFAULT_COMMAND,
+    codexSessionMode: 'app-server',
     lastProjectPath: null,
     recentPaths: [],
     systemUserPaths: {},
@@ -75,11 +76,19 @@ describe('useSettingsStore', () => {
     const state = useSettingsStore.getState()
     expect(state.defaultProjectDir).toBe(DEFAULT_PROJECT_DIR)
     expect(state.defaultCommand).toBe(DEFAULT_COMMAND)
+    expect(state.codexSessionMode).toBe('app-server')
     expect(state.lastProjectPath).toBeNull()
     expect(state.recentPaths).toEqual([])
     expect(state.projectFilters).toEqual([])
     expect(state.hostFilters).toEqual([])
     expect(state.selectedSystemUser).toBeNull()
+  })
+
+  test('switches between structured and legacy Codex sessions', () => {
+    useSettingsStore.getState().setCodexSessionMode('legacy-tui')
+    expect(useSettingsStore.getState().codexSessionMode).toBe('legacy-tui')
+    useSettingsStore.getState().setCodexSessionMode('app-server')
+    expect(useSettingsStore.getState().codexSessionMode).toBe('app-server')
   })
 
   test('stores the selected system user in browser settings', () => {
@@ -447,7 +456,7 @@ describe('preset migration', () => {
 describe('settings persistence migration', () => {
   test('runs the hibernating/history expansion rename for v5 persisted state', async () => {
     const options = useSettingsStore.persist.getOptions()
-    expect(options.version).toBe(10)
+    expect(options.version).toBe(11)
     if (!options.migrate) {
       throw new Error('Expected settings migration to be configured')
     }

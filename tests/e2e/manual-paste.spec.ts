@@ -62,6 +62,11 @@ async function exerciseManualPaste(page: Page, windowName: string) {
     await card.click()
     await expect(page.locator('.xterm')).toBeVisible()
 
+    // Phone layout keeps the wide shortcut deck behind the compact plus menu.
+    await page.getByRole('button', { name: 'More input actions' }).click()
+    await page.getByTestId('terminal-mobile-actions')
+      .getByRole('button', { name: 'Terminal shortcuts' })
+      .click()
     const pasteButton = page.locator('button[aria-label="Paste"]')
     await expect(pasteButton).toBeVisible({ timeout: 20000 })
     await pasteButton.click()
@@ -91,7 +96,7 @@ async function exerciseManualPaste(page: Page, windowName: string) {
     expect(compactBounds!.y).toBeGreaterThanOrEqual(0)
     expect(compactBounds!.y + compactBounds!.height).toBeLessThanOrEqual(500)
 
-    const sendButton = page.getByRole('button', { name: 'Send' })
+    const sendButton = page.getByRole('button', { name: 'Send', exact: true })
     await expect(sendButton).toBeVisible()
     await sendButton.click()
 

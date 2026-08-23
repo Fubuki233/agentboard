@@ -6,6 +6,7 @@ export type SessionStatus = 'working' | 'waiting' | 'permission' | 'unknown'
 
 export type SessionSource = 'managed' | 'external'
 export type AgentType = 'claude' | 'claude-rp' | 'codex' | 'pi'
+export type AgentTransport = 'legacy-tui' | 'codex-app-server'
 export type ClipboardOfferSource = 'tmux-buffer' | 'osc52'
 export type SessionKillSource =
   | 'keyboard_shortcut'
@@ -30,12 +31,22 @@ export interface Session {
   lastActivity: string
   createdAt: string
   agentType?: AgentType
+  /** How this session exchanges messages with its agent. */
+  transport?: AgentTransport
+  /** Codex App Server thread persisted on the backing tmux window. */
+  agentThreadId?: string
+  /** Unix socket used by the non-TUI Codex App Server process. */
+  appServerSocket?: string
   source: SessionSource
   host?: string
   remote?: boolean
   /** Unix account that owns the tmux server backing this session. */
   systemUser?: string
   command?: string
+  /** Persisted command used to launch the agent, including model flags. */
+  launchCommand?: string
+  /** Concrete model reported by the agent's structured session log. */
+  model?: string
   agentSessionId?: string
   agentSessionName?: string
   logFilePath?: string
@@ -43,6 +54,77 @@ export interface Session {
   /** Sanitized tail of the latest pane output, used for completion notifications. */
   activitySummary?: string
   isPinned?: boolean
+}
+
+export type AgentConversationItemKind =
+  | 'user'
+  | 'assistant'
+  | 'reasoning'
+  | 'plan'
+  | 'command'
+  | 'file-change'
+  | 'tool'
+  | 'notice'
+
+export interface AgentConversationItem {
+  id: string
+  kind: AgentConversationItemKind
+  title?: string
+  content: string
+  status?: string
+}
+
+export interface AgentModelOption {
+  id: string
+  name: string
+  description?: string
+  isDefault?: boolean
+}
+
+export interface AgentInputQuestion {
+  id: string
+  header: string
+  question: string
+  options?: Array<{ label: string; description?: string }>
+  allowOther?: boolean
+  secret?: boolean
+}
+
+export interface AgentApprovalRequest {
+  requestId: string
+  kind: 'command' | 'file-change' | 'user-input'
+  title: string
+  detail?: string
+  questions?: AgentInputQuestion[]
+}
+
+export interface AgentConversationSnapshot {
+  sessionId: string
+  threadId: string
+  /** Monotonic runtime revision used to detect and repair missed pushes. */
+  revision?: number
+  model?: string
+  models: AgentModelOption[]
+  status: 'connecting' | 'ready' | 'working' | 'error'
+  activeTurnId?: string
+  items: AgentConversationItem[]
+  pendingRequests: AgentApprovalRequest[]
+  error?: string
+}
+
+/** One raw App Server text increment, forwarded without snapshot batching. */
+export interface AgentConversationDelta {
+  sessionId: string
+  itemId: string
+  kind: AgentConversationItemKind
+  delta: string
+  revision?: number
+}
+
+export interface AgentAttachment {
+  path: string
+  name?: string
+  mediaType?: string
 }
 
 export interface AgentSession {
@@ -132,6 +214,9 @@ export type ServerMessage =
       retryable: boolean
     }
   | { type: 'terminal-ready'; sessionId: string }
+  | { type: 'agent-snapshot'; snapshot: AgentConversationSnapshot }
+  | { type: 'agent-delta'; delta: AgentConversationDelta }
+  | { type: 'agent-request'; sessionId: string; request: AgentApprovalRequest }
   | {
       type: 'clipboard-offer'
       sessionId: string
@@ -169,12 +254,47 @@ export type ClientMessage =
       rows?: number
     }
   | { type: 'terminal-detach'; sessionId: string }
-  | { type: 'terminal-input'; sessionId: string; data: string }
+  | {
+      type: 'terminal-input'
+      sessionId: string
+      data: string
+      /** Exit tmux copy-mode before delivering this control key. */
+      exitCopyMode?: boolean
+    }
   // Pasted text delivered as a single bracketed paste (via tmux paste-buffer),
   // so multi-line content isn't auto-submitted line-by-line by the pane's app.
   | { type: 'terminal-paste'; sessionId: string; data: string }
+  // Composer message delivered as one bracketed paste and then submitted.
+  | { type: 'terminal-submit'; sessionId: string; data: string }
   | { type: 'terminal-resize'; sessionId: string; cols: number; rows: number }
-  | { type: 'session-create'; projectPath: string; name?: string; command?: string; host?: string }
+  | {
+      type: 'session-create'
+      projectPath: string
+      name?: string
+      command?: string
+      host?: string
+      transport?: AgentTransport
+    }
+  | { type: 'agent-attach'; sessionId: string }
+  | { type: 'agent-detach'; sessionId: string }
+  | { type: 'agent-sync'; sessionId: string; revision?: number }
+  | {
+      type: 'agent-turn-start'
+      sessionId: string
+      text: string
+      attachments?: AgentAttachment[]
+      model?: string
+      /** Stable id used to reconcile the optimistic bubble with App Server. */
+      clientUserMessageId?: string
+    }
+  | { type: 'agent-turn-interrupt'; sessionId: string }
+  | {
+      type: 'agent-request-response'
+      sessionId: string
+      requestId: string
+      decision?: 'accept' | 'acceptForSession' | 'decline' | 'cancel'
+      answers?: Record<string, string[]>
+    }
   | { type: 'session-kill'; sessionId: string; source?: SessionKillSource }
   | { type: 'session-rename'; sessionId: string; newName: string }
   | { type: 'session-refresh' }

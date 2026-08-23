@@ -5,30 +5,32 @@
 Agentboard 是面向 Claude Code、Codex、Pi 等 Agent TUI 的 `tmux` 网页工作台。它运行在你的电脑或服务器上，可通过桌面浏览器、手机、PWA 或原生 Android 应用统一管理 Agent。
 
 <p align="center">
-  <img src="assets/agentboard-workspace.png" alt="支持置顶与隐藏会话的 Agentboard 工作台" width="100%" />
+  <img src="assets/agentboard-workspace.png" alt="使用结构化流式输出的 Codex App Server 工作台" width="100%" />
 </p>
 
 ## 核心功能
 
 - **实时 Agent 工作台**：发现本机及 SSH 主机上的 tmux 窗口，直接操作终端，并显示工作中、等待输入和请求授权等状态。
-- **有意义的会话标题**：本地索引可用时，优先复用 Codex CLI 生成的标题或 `/rename` 名称，不再使用无意义编号。
+- **原生 Codex App Server 模式**：新会话默认使用结构化对话，逐增量实时流式显示，保留接近原生 TUI 的语义色彩、Markdown/代码高亮，以及可折叠的推理、命令、工具和文件变更；仍可切回 Legacy TUI。
+- **有意义的会话标题**：App Server 线程标题一旦更新就立即同步；旧式会话继续复用 Codex CLI 自动标题或 `/rename` 名称。
+- **可靠的实时同步**：重连前先验证现有连接，手机或标签页挂起漏掉版本时自动修复；活跃轮次中发送的消息会立即显示并标记“队列中”，服务端接收或回答后自动对账清除。
 - **共享网页登录、隔离 Unix 用户**：多人可共用一个 Agentboard 网页账号，每个浏览器独立选择非 root 服务器用户；Home、tmux、会话、目录选择和新建路径均按 Unix 用户隔离。
 - **持久化置顶与隐藏**：可把运行中的会话置顶，或放进可折叠的隐藏栏；刷新及重新登录后仍保留，并按所选 Unix 用户分别存储。
-- **工作完成通知**：Agent 每结束一轮工作，就发送包含会话标题和最新终端内容摘要的系统通知。
-- **桌面与移动端控制**：支持快捷键、移动端快捷键栏、图片粘贴、tmux 鼠标模式、鼠标滚轮/触摸板转发和移动端会话抽屉。
+- **工作完成通知**：优先从 WSL 发送 Windows 原生任务栏通知，并支持浏览器/PWA 与 Android 降级；浏览器权限只由设置页中的明确操作申请，避免无提示地被自动拦截。
+- **桌面与移动端控制**：支持快捷键、触屏终端按键、图片粘贴、Android 文件上传、tmux 鼠标模式、滚轮/触摸板转发，以及不再重复显示顶部会话栏的移动端抽屉。
 - **会话文件管理**：从终端三点菜单直接上传、下载、浏览、重命名或删除文件，无需离开当前会话。
 - **英文与简体中文界面**：可在登录页或设置页切换，语言选择仅保存在当前浏览器。
 - **休眠与历史会话**：关闭 tmux 窗口后保留会话记录，需要时一键唤醒。
 
 ## 新界面截图
 
-| 登录页：语言与服务器用户 | 设置页：浏览器本地偏好 |
+| 精简登录页与自动后端选择 | App Server 与浏览器本地设置 |
 | --- | --- |
-| <img src="assets/agentboard-login.png" alt="中文登录页与服务器用户选择" /> | <img src="assets/agentboard-settings.png" alt="语言和服务器用户设置" /> |
+| <img src="assets/agentboard-login.png" alt="精简的登录页、语言和服务器用户选择" /> | <img src="assets/agentboard-settings.png" alt="Codex App Server 模式和服务器用户设置" /> |
 
-| 工作完成通知 | 移动端会话抽屉 |
+| 显式通知授权与降级结果 | 移动端 App Server 对话与上传 |
 | --- | --- |
-| <img src="assets/agentboard-notifications.png" alt="工作完成通知设置" /> | <img src="assets/agentboard-mobile.png" alt="移动端会话抽屉" width="300" /> |
+| <img src="assets/agentboard-notifications.png" alt="浏览器通知授权和 Windows 降级状态" /> | <img src="assets/agentboard-mobile.png" alt="移动端 App Server 对话和文件上传" width="300" /> |
 
 ## 安装
 
@@ -97,9 +99,13 @@ AGENTBOARD_SYSTEM_USER_SSH_PORT=22
 
 打开一个运行中的会话，在终端标题栏点击三点菜单，再选择“文件管理”。管理器会以弹窗覆盖在终端上，并从该会话的项目目录开始浏览。支持拖放上传（单文件最大 200 MB）、下载、新建文件夹、重命名和删除；文件访问跟随当前选择的 Unix 用户，且不能离开会话目录。
 
+## Codex App Server 模式
+
+新建 Codex 会话默认使用 **App Server**。回复以结构化对话项显示，每个收到的文本增量都会立即渲染。工具、命令、推理、计划和文件变更默认收起，展开后可独立滚动。活跃轮次中提交的消息会立即出现在本地并标记“队列中”，服务端接收或回复后再与快照对账。依赖纯终端行为的扩展可在 **设置 → Codex 会话模式** 中切换到 **Legacy TUI**。详见 [App Server 使用说明](docs/zh-CN/codex-app-server.md)。
+
 ## Android APK
 
-`apps/mobile` 中的原生 Kotlin 客户端通过 WebView 复用现有 Agentboard 界面，并把工作完成事件转成 Android 系统通知。地址 1 和地址 2 在构建时固定：设置页展示测速延迟，点击登录时自动打开延迟最低的可用地址；原生顶部地址栏和自由输入框已移除。可选的登录信息使用 Android Keystore 加密保存，文件下载则交由 Android 系统下载管理器写入“下载”目录。
+`apps/mobile` 中的原生 Kotlin 客户端通过 WebView 复用现有 Agentboard 界面，并把工作完成事件转成 Android 系统通知。地址 1 和地址 2 在构建时固定：启动时只显示进度指示器并自动探测，登录自动使用延迟最低的可用地址，设置页仍可查看测速结果；原生顶部地址栏和自由输入框已移除。可选登录信息使用 Android Keystore 加密保存；上传调用 Android 文件选择器，下载交由系统下载管理器写入“下载”目录。
 
 ```bash
 cd apps/mobile
@@ -137,6 +143,7 @@ AGENTBOARD_DEFAULT_URLS='http://lan-host:4040,https://agentboard.example.com' \
 ## 使用指南
 
 - [工作完成通知](docs/zh-CN/notifications.md)
+- [Codex App Server 模式](docs/zh-CN/codex-app-server.md)
 - [Android 构建与签名](docs/zh-CN/android-build.md)
 - [PWA 安装](docs/pwa-install.md)
 - [Linux systemd 服务](systemd/README.md) · [macOS launchd 服务](launchd/README.md)

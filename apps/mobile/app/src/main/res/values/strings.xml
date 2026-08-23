@@ -3,14 +3,10 @@
   <string name="app_name">Agentboard</string>
   <string name="server_title">Agentboard server</string>
   <string name="server_not_configured">No built-in server addresses are configured. Rebuild the app with Address 1 and Address 2.</string>
-  <string name="selecting_fastest_server">Selecting the fastest Agentboard server…</string>
-  <plurals name="server_candidates">
-    <item quantity="one">Testing %d address</item>
-    <item quantity="other">Testing %d addresses in parallel</item>
-  </plurals>
   <string name="retry">Retry</string>
   <string name="download_started">Download started</string>
   <string name="download_failed">Unable to download this file</string>
+  <string name="file_chooser_failed">Unable to open the system file picker</string>
   <string name="storage_permission_required">Storage permission is required to download files</string>
   <string name="no_server_available">Neither built-in server address is reachable. Check the network and retry.</string>
   <string name="load_failed">Unable to load Agentboard. Check the address and network.</string>

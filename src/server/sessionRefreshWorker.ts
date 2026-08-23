@@ -37,6 +37,9 @@ const BATCH_WINDOW_FORMAT = buildTmuxFormat([
   '#{window_activity}',
   '#{window_creation_time}',
   '#{pane_start_command}',
+  '#{@agentboard_transport}',
+  '#{@agentboard_thread_id}',
+  '#{@agentboard_app_server_socket}',
   '#{pane_width}',
   '#{pane_height}',
 ])
@@ -48,6 +51,9 @@ const BATCH_WINDOW_FORMAT_FALLBACK = buildTmuxFormat([
   '#{window_activity}',
   '#{window_activity}',
   '#{pane_current_command}',
+  '#{@agentboard_transport}',
+  '#{@agentboard_thread_id}',
+  '#{@agentboard_app_server_socket}',
   '#{pane_width}',
   '#{pane_height}',
 ])
@@ -62,6 +68,9 @@ interface WindowData {
   activity: number
   creation: number
   command: string
+  transport: string
+  agentThreadId: string
+  appServerSocket: string
   width: number
   height: number
 }
@@ -220,7 +229,7 @@ function listAllWindowData(): WindowData[] {
 
   return splitTmuxLines(output)
     .flatMap((line) => {
-      const parts = splitTmuxFields(line, 9)
+      const parts = splitTmuxFields(line, 12) ?? splitTmuxFields(line, 9)
       if (!parts) {
         return []
       }
@@ -232,8 +241,11 @@ function listAllWindowData(): WindowData[] {
         activity: Number.parseInt(parts[4] ?? '0', 10) || 0,
         creation: Number.parseInt(parts[5] ?? '0', 10) || 0,
         command: normalizePaneStartCommand(parts[6] ?? ''),
-        width: Number.parseInt(parts[7] ?? '80', 10) || 80,
-        height: Number.parseInt(parts[8] ?? '24', 10) || 24,
+        transport: parts.length === 12 ? parts[7] ?? '' : '',
+        agentThreadId: parts.length === 12 ? parts[8] ?? '' : '',
+        appServerSocket: parts.length === 12 ? parts[9] ?? '' : '',
+        width: Number.parseInt(parts[parts.length - 2] ?? '80', 10) || 80,
+        height: Number.parseInt(parts[parts.length - 1] ?? '24', 10) || 24,
       }
     })
 }
@@ -367,7 +379,16 @@ function listAllWindows(
       status,
       lastActivity: new Date(lastChanged).toISOString(),
       createdAt: new Date(creationTimestamp).toISOString(),
-      agentType: inferAgentType(window.command),
+      agentType:
+        window.transport === 'codex-app-server'
+          ? 'codex'
+          : inferAgentType(window.command),
+      transport:
+        window.transport === 'codex-app-server'
+          ? 'codex-app-server'
+          : 'legacy-tui',
+      agentThreadId: window.agentThreadId || undefined,
+      appServerSocket: window.appServerSocket || undefined,
       source,
       command: window.command || undefined,
       activitySummary: summarizeCompletionOutput(content),

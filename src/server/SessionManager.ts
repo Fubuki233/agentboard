@@ -33,6 +33,9 @@ interface WindowInfo {
   activity: number
   creation: number
   command: string
+  transport: string
+  agentThreadId: string
+  appServerSocket: string
 }
 
 type TmuxRunner = (args: string[]) => string
@@ -67,6 +70,9 @@ const WINDOW_LIST_FORMAT = buildTmuxFormat([
   '#{window_activity}',
   '#{window_creation_time}',
   '#{pane_start_command}',
+  '#{@agentboard_transport}',
+  '#{@agentboard_thread_id}',
+  '#{@agentboard_app_server_socket}',
 ])
 const WINDOW_LIST_FORMAT_FALLBACK = buildTmuxFormat([
   '#{window_id}',
@@ -75,6 +81,9 @@ const WINDOW_LIST_FORMAT_FALLBACK = buildTmuxFormat([
   '#{window_activity}',
   '#{window_activity}',
   '#{pane_current_command}',
+  '#{@agentboard_transport}',
+  '#{@agentboard_thread_id}',
+  '#{@agentboard_app_server_socket}',
 ])
 const WINDOW_INFO_FORMAT = buildTmuxFormat([
   '#{window_name}',
@@ -754,7 +763,16 @@ export class SessionManager {
           status,
           lastActivity: new Date(lastChanged).toISOString(),
           createdAt: new Date(creationTimestamp).toISOString(),
-          agentType: inferAgentType(window.command),
+          agentType:
+            window.transport === 'codex-app-server'
+              ? 'codex'
+              : inferAgentType(window.command),
+          transport:
+            window.transport === 'codex-app-server'
+              ? 'codex-app-server'
+              : 'legacy-tui',
+          agentThreadId: window.agentThreadId || undefined,
+          appServerSocket: window.appServerSocket || undefined,
           source,
           command: window.command || undefined,
           activitySummary,
@@ -891,12 +909,22 @@ export class SessionManager {
 }
 
 function parseWindow(line: string): WindowInfo | null {
-  const parts = splitTmuxFields(line, 6)
+  const parts = splitTmuxFields(line, 9) ?? splitTmuxFields(line, 6)
   if (!parts) {
     return null
   }
 
-  const [id, name, panePath, activityRaw, creationRaw, command] = parts
+  const [
+    id,
+    name,
+    panePath,
+    activityRaw,
+    creationRaw,
+    command,
+    transport = '',
+    agentThreadId = '',
+    appServerSocket = '',
+  ] = parts
   const activity = Number.parseInt(activityRaw || '0', 10)
   const creation = Number.parseInt(creationRaw || '0', 10)
 
@@ -907,6 +935,9 @@ function parseWindow(line: string): WindowInfo | null {
     activity: Number.isNaN(activity) ? 0 : activity,
     creation: Number.isNaN(creation) ? 0 : creation,
     command: normalizePaneStartCommand(command || ''),
+    transport: transport || '',
+    agentThreadId: agentThreadId || '',
+    appServerSocket: appServerSocket || '',
   }
 }
 

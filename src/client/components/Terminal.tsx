@@ -1,6 +1,7 @@
-import { lazy, Suspense, useState, useCallback, useEffect, useMemo, useRef } from 'react'
+import { lazy, Suspense, useState, useCallback, useEffect, useRef } from 'react'
 import { clientLog } from '../utils/clientLog'
 import type {
+  AgentAttachment,
   AgentSession,
   Session,
   SendClientMessage,
@@ -9,6 +10,7 @@ import type {
 } from '@shared/types'
 import { useSessionStore, type ConnectionStatus } from '../stores/sessionStore'
 import { useTerminal } from '../hooks/useTerminal'
+import { useAgentConversation } from '../hooks/useAgentConversation'
 import { useIsMobileLayout } from '../hooks/useMobileLayout'
 import { useOnClickOutside } from '../hooks/useOnClickOutside'
 import { useEscapeToClose } from '../hooks/useEscapeToClose'
@@ -22,14 +24,23 @@ import { getPathLeaf } from '../utils/sessionLabel'
 import TerminalControls from './TerminalControls'
 import SessionDrawer from './SessionDrawer'
 import SessionPreviewContent from './SessionPreviewContent'
+import AgentConversation from './AgentConversation'
 import { PlusIcon, XCloseIcon, DotsVerticalIcon, Menu01Icon } from '@untitledui-icons/react/line'
 import AlertTriangleIcon from '@untitledui-icons/react/line/esm/AlertTriangleIcon'
+import ArchiveIcon from '@untitledui-icons/react/line/esm/ArchiveIcon'
 import Copy01Icon from '@untitledui-icons/react/line/esm/Copy01Icon'
 import Edit05Icon from '@untitledui-icons/react/line/esm/Edit05Icon'
 import Moon01Icon from '@untitledui-icons/react/line/esm/Moon01Icon'
 import Settings01Icon from '@untitledui-icons/react/line/esm/Settings01Icon'
+import SunIcon from '@untitledui-icons/react/line/esm/SunIcon'
 import { FolderIcon } from './LocalIcons'
 import { useAppTranslation } from '../i18n/useAppTranslation'
+import {
+  consumeTouchScrollDelta,
+  normalizeTouchMomentumVelocity,
+  TOUCH_SCROLL_MAX_LINES_PER_FRAME,
+  TOUCH_SCROLL_MOMENTUM_DECAY,
+} from '../utils/touchScroll'
 
 const FileManagerModal = lazy(() => import('./FileManagerModal'))
 
@@ -68,20 +79,6 @@ const statusClass: Record<Session['status'], string> = {
   waiting: 'text-waiting',
   permission: 'text-approval',
   unknown: 'text-muted',
-}
-
-const statusButtonBase: Record<Session['status'], string> = {
-  working: 'bg-green-500/35 text-white',
-  waiting: 'bg-blue-500/35 text-white',
-  permission: 'bg-amber-500/35 text-white',
-  unknown: 'bg-gray-500/35 text-white',
-}
-
-const statusButtonActive: Record<Session['status'], string> = {
-  working: 'bg-working text-white',
-  waiting: 'bg-waiting text-white',
-  permission: 'bg-approval text-white',
-  unknown: 'bg-muted text-white',
 }
 
 function triggerHaptic() {
@@ -132,6 +129,7 @@ export default function Terminal({
     disconnected: t('terminal.disconnected'),
   }
   const theme = useThemeStore((state) => state.theme)
+  const toggleTheme = useThemeStore((state) => state.toggleTheme)
   const terminalTheme = terminalThemes[theme]
   const useWebGL = useSettingsStore((state) => state.useWebGL)
   const fontSize = useSettingsStore((state) => state.fontSize)
@@ -158,10 +156,11 @@ export default function Terminal({
   const moreMenuRef = useRef<HTMLDivElement>(null)
   const renameInputRef = useRef<HTMLInputElement>(null)
   const endSessionButtonRef = useRef<HTMLButtonElement>(null)
+  const composerFocusRef = useRef<(() => boolean) | null>(null)
   const isRemoteSession = session?.remote === true
+  const isAppServerSession = session?.transport === 'codex-app-server'
   const remoteAllowControl = useSessionStore((s) => s.remoteAllowControl)
   const remoteAllowAttach = useSessionStore((s) => s.remoteAllowAttach)
-  const preferWindowName = useSessionStore((s) => s.preferWindowName)
   const isReadOnly = isRemoteSession && !remoteAllowAttach
   const canControl = !isRemoteSession || (remoteAllowControl && session?.source === 'managed')
   const hibernatingDisplayName = hibernatingSession
@@ -193,6 +192,7 @@ export default function Terminal({
     copyPendingClipboardOffer,
     dismissPendingClipboardOffer,
   } = useTerminal({
+    enabled: !isAppServerSession,
     sessionId: session?.id ?? null,
     tmuxTarget: session?.tmuxWindow ?? null,
     agentType: session?.agentType,
@@ -215,6 +215,15 @@ export default function Terminal({
       setShowFileManager(true)
     },
     filePathHint: t('files.pathDetected'),
+  })
+
+  const agentConversation = useAgentConversation({
+    enabled: isAppServerSession,
+    sessionId: session?.id ?? null,
+    connectionStatus,
+    connectionEpoch,
+    sendMessage,
+    subscribe,
   })
 
   const scrollToBottom = useCallback(() => {
@@ -270,6 +279,11 @@ export default function Terminal({
     if (!session) return
     onKillSession(session.id, 'terminal_confirm_modal')
     setShowEndConfirm(false)
+  }
+
+  const handleRequestEndSession = () => {
+    setShowMoreMenu(false)
+    setShowEndConfirm(true)
   }
 
   const handleHibernateSession = () => {
@@ -726,18 +740,17 @@ export default function Terminal({
       }
     }
 
-    const enableTextarea = () => {
-      const current = getTextarea()
-      if (!current) return
-      current.disabled = false
-    }
-
     // Keep textarea disabled to prevent auto-focus, but don't break active input sessions.
     disableTextareaIfIdle()
 
     const focusTerminalInput = () => {
       // Don't focus if in tmux copy-mode (scrolled back) - user should use scroll-to-bottom button
       if (inTmuxCopyModeRef.current) {
+        return
+      }
+
+      if (composerFocusRef.current?.()) {
+        disableTextareaIfIdle()
         return
       }
 
@@ -922,9 +935,6 @@ export default function Terminal({
         accumulatedDelta = 0
         lineHeightPx = resolveLineHeight()
 
-        // Enable textarea on touch start so iOS long-press paste menu works
-        enableTextarea()
-
         if (isiOS && appMouseRef.current) {
           const startPoint = { clientX: touch.clientX, clientY: touch.clientY }
           longPressTimer = setTimeout(() => {
@@ -987,12 +997,14 @@ export default function Terminal({
         velocity = velocity * 0.7 + instantVelocity * 0.3
       }
 
-      accumulatedDelta += deltaY
-      const threshold = Math.max(6, lineHeightPx * 0.6)
-      const scrollEvents = Math.trunc(accumulatedDelta / threshold)
-      if (scrollEvents !== 0) {
-        sendScrollToTmux(scrollEvents)
-        accumulatedDelta -= scrollEvents * threshold
+      const scrollDelta = consumeTouchScrollDelta(
+        accumulatedDelta,
+        deltaY,
+        lineHeightPx,
+      )
+      accumulatedDelta = scrollDelta.remainder
+      if (scrollDelta.lines !== 0) {
+        sendScrollToTmux(scrollDelta.lines)
       }
     }
 
@@ -1053,9 +1065,9 @@ export default function Terminal({
         return
       }
 
-      const minVelocity = 0.12 // pixels per ms
-      if (Math.abs(endVelocity) > minVelocity) {
-        let currentVelocity = endVelocity
+      const initialMomentumVelocity = normalizeTouchMomentumVelocity(endVelocity)
+      if (initialMomentumVelocity !== 0) {
+        let currentVelocity = initialMomentumVelocity
         let lastFrameTime = performance.now()
 
         const animateMomentum = () => {
@@ -1064,17 +1076,20 @@ export default function Terminal({
           lastFrameTime = now
 
           const distance = currentVelocity * deltaTime
-          accumulatedDelta += distance
-          const threshold = Math.max(6, lineHeightPx * 0.6)
-          const scrollEvents = Math.trunc(accumulatedDelta / threshold)
-          if (scrollEvents !== 0) {
-            sendScrollToTmux(scrollEvents)
-            accumulatedDelta -= scrollEvents * threshold
+          const scrollDelta = consumeTouchScrollDelta(
+            accumulatedDelta,
+            distance,
+            lineHeightPx,
+            TOUCH_SCROLL_MAX_LINES_PER_FRAME,
+          )
+          accumulatedDelta = scrollDelta.remainder
+          if (scrollDelta.lines !== 0) {
+            sendScrollToTmux(scrollDelta.lines)
           }
 
-          currentVelocity *= Math.pow(0.95, deltaTime / 16.67)
+          currentVelocity *= Math.pow(TOUCH_SCROLL_MOMENTUM_DECAY, deltaTime / 16.67)
 
-          if (Math.abs(currentVelocity) > 0.02) {
+          if (Math.abs(currentVelocity) > 0.04) {
             momentumAnimationId = requestAnimationFrame(animateMomentum)
           } else {
             momentumAnimationId = null
@@ -1120,16 +1135,43 @@ export default function Terminal({
 
   const handleSendKey = useCallback(
     (key: string) => {
-      if (!session || isReadOnly || !isInputReady) return
+      if (!session || isReadOnly || connectionStatus !== 'connected') return
+      if (isAppServerSession) {
+        if (key === '\x1b' || key === '\x03') agentConversation.interrupt()
+        return
+      }
+      if (inTmuxCopyModeRef.current) {
+        setTmuxCopyMode(false)
+        sendMessage({
+          type: 'terminal-input',
+          sessionId: session.id,
+          data: key,
+          exitCopyMode: true,
+        })
+        return
+      }
       sendMessage({ type: 'terminal-input', sessionId: session.id, data: key })
     },
-    [session, isReadOnly, isInputReady, sendMessage]
+    [
+      session,
+      isReadOnly,
+      connectionStatus,
+      sendMessage,
+      inTmuxCopyModeRef,
+      setTmuxCopyMode,
+      isAppServerSession,
+      agentConversation,
+    ]
   )
 
   // Deliver pasted text as a single bracketed paste (server routes it through
   // tmux paste-buffer -p) so multi-line content isn't auto-submitted line-by-line.
   const handlePasteText = useCallback(
     (text: string) => {
+      if (isAppServerSession) {
+        if (text.trim()) agentConversation.submit(text)
+        return
+      }
       if (!session || isReadOnly || !isInputReady) return
       // Exit tmux copy-mode first: a paste-buffer into a pane still in copy-mode
       // is swallowed by the copy-mode key table instead of reaching the program.
@@ -1139,10 +1181,37 @@ export default function Terminal({
       }
       sendMessage({ type: 'terminal-paste', sessionId: session.id, data: text })
     },
-    [session, isReadOnly, isInputReady, sendMessage, inTmuxCopyModeRef, setTmuxCopyMode]
+    [session, isReadOnly, isInputReady, sendMessage, inTmuxCopyModeRef, setTmuxCopyMode, isAppServerSession, agentConversation]
+  )
+
+  const handleSubmitMessage = useCallback(
+    (text: string, attachments: AgentAttachment[] = []) => {
+      const hasContent = Boolean(text.trim() || attachments.length > 0)
+      if (!session || isReadOnly || !hasContent) return
+      if (isAppServerSession) {
+        if (!agentConversation.isReady) return
+        agentConversation.submit(text, attachments)
+        return
+      }
+      if (!isInputReady) return
+      if (inTmuxCopyModeRef.current) {
+        sendMessage({ type: 'tmux-cancel-copy-mode', sessionId: session.id })
+        setTmuxCopyMode(false)
+      }
+      const attachmentBlock = attachments
+        .map((attachment) => `[Attachment: ${attachment.path}]`)
+        .join('\n')
+      sendMessage({
+        type: 'terminal-submit',
+        sessionId: session.id,
+        data: [text, attachmentBlock].filter(Boolean).join('\n\n'),
+      })
+    },
+    [session, isReadOnly, isInputReady, sendMessage, inTmuxCopyModeRef, setTmuxCopyMode, isAppServerSession, agentConversation]
   )
 
   const handleRefocus = useCallback(() => {
+    if (composerFocusRef.current?.()) return
     const container = containerRef.current
     if (!container) return
     const textarea = container.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement | null
@@ -1159,6 +1228,7 @@ export default function Terminal({
       sendMessage({ type: 'tmux-cancel-copy-mode', sessionId: session.id })
       setTmuxCopyMode(false)
     }
+    if (composerFocusRef.current?.()) return
     const container = containerRef.current
     if (!container) return
     const textarea = container.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement | null
@@ -1233,23 +1303,13 @@ export default function Terminal({
     }
   }, [containerRef, hibernatingSession])
 
-  // Use session names as mobile tab labels only when AGENTBOARD_PREFER_WINDOW_NAME is
-  // enabled AND every session has a distinct, non-empty name. Otherwise tabs would
-  // repeat the same label and numeric indices remain the better signal.
-  const mobileTabsUseNames = useMemo(() => {
-    if (!preferWindowName) return false
-    if (sessions.length === 0) return false
-    const names = sessions.map((s) => s.name.trim()).filter(Boolean)
-    return names.length === sessions.length && new Set(names).size === sessions.length
-  }, [preferWindowName, sessions])
-
   return (
     <section
-      className={`flex flex-1 flex-col bg-base terminal-mobile-overlay md:relative md:inset-auto ${isiOS ? 'ios-native-term-selection' : ''}`}
+      className={`flex min-w-0 flex-1 flex-col bg-base terminal-mobile-overlay md:relative md:inset-auto ${isiOS ? 'ios-native-term-selection' : ''}`}
       data-testid="terminal-panel"
     >
       {/* Mobile header - always show on mobile for drawer access */}
-      <div className={`flex min-h-[52px] shrink-0 items-center justify-between border-b border-border bg-elevated px-[6px] md:h-10 md:min-h-0 md:px-3 ${session || hibernatingSession ? '' : 'md:hidden'}`}>
+      <div className="flex w-full min-w-0 min-h-[52px] shrink-0 items-center justify-between border-b border-border bg-elevated px-[6px] md:h-10 md:min-h-0 md:px-3">
         <div className="flex min-w-0 items-center gap-[7px] md:gap-3">
           <button
             onClick={() => setIsDrawerOpen(true)}
@@ -1258,28 +1318,6 @@ export default function Terminal({
           >
             <Menu01Icon width={16} height={16} />
           </button>
-          {/* Kill session button - desktop only, left of session name */}
-          {session && canControl && (
-            <button
-              disabled={isSwitching}
-              onClick={() => setShowEndConfirm(true)}
-              className="hidden md:flex h-7 w-7 items-center justify-center rounded bg-danger/10 border border-danger/30 text-danger hover:bg-danger/20 active:scale-95 transition-all shrink-0 disabled:cursor-not-allowed disabled:opacity-40"
-              title={`${t('terminal.kill')} (${modDisplay}X)`}
-              aria-label={t('terminal.kill')}
-            >
-              <XCloseIcon width={16} height={16} />
-            </button>
-          )}
-          {canHibernate && (
-            <button
-              onClick={handleHibernateSession}
-              className="hidden md:flex h-7 w-7 items-center justify-center rounded border border-border text-secondary hover:bg-hover hover:text-primary active:scale-95 transition-all shrink-0"
-              title={t('terminal.hibernate')}
-              aria-label={t('terminal.hibernate')}
-            >
-              <Moon01Icon width={16} height={16} />
-            </button>
-          )}
           {session ? (
             <div className="flex min-w-[72px] flex-col items-start gap-px leading-none md:min-w-0 md:flex-row md:items-baseline md:gap-3 md:leading-normal">
               {isRenaming ? (
@@ -1337,28 +1375,6 @@ export default function Terminal({
             <PlusIcon width={16} height={16} />
           </button>
 
-          {/* Kill session button - mobile only (desktop has it on left) */}
-          {session && canControl && (
-            <button
-              disabled={isSwitching}
-              onClick={() => setShowEndConfirm(true)}
-              className="flex size-[44px] items-center justify-center rounded border border-danger/30 bg-danger/10 text-danger transition-all hover:bg-danger/20 active:scale-95 disabled:cursor-not-allowed disabled:opacity-40 md:hidden"
-              title={`${t('terminal.kill')} (${modDisplay}X)`}
-              aria-label={t('terminal.kill')}
-            >
-              <XCloseIcon width={16} height={16} />
-            </button>
-          )}
-          {canHibernate && (
-            <button
-              onClick={handleHibernateSession}
-              className="hidden size-[44px] items-center justify-center rounded border border-border text-secondary transition-all hover:bg-hover hover:text-primary active:scale-95 min-[360px]:flex md:hidden"
-              title={t('terminal.hibernate')}
-              aria-label={t('terminal.hibernate')}
-            >
-              <Moon01Icon width={16} height={16} />
-            </button>
-          )}
           {hibernatingSession && (
             <button
               onClick={() => onResumeSession(hibernatingSession.sessionId)}
@@ -1367,6 +1383,17 @@ export default function Terminal({
               {t('common.wake')}
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={toggleTheme}
+            className="flex size-[44px] items-center justify-center rounded border border-border bg-surface text-secondary transition-all hover:bg-hover hover:text-primary active:scale-95 md:size-7"
+            title={theme === 'dark' ? t('theme.switchToLight') : t('theme.switchToDark')}
+            aria-label={theme === 'dark' ? t('theme.switchToLight') : t('theme.switchToDark')}
+            data-testid="theme-toggle"
+          >
+            {theme === 'dark' ? <SunIcon width={16} height={16} /> : <Moon01Icon width={16} height={16} />}
+          </button>
 
           {/* Session actions menu */}
           {(session || onSignOut) && (
@@ -1396,7 +1423,7 @@ export default function Terminal({
                       onClick={handleHibernateSession}
                       className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary"
                     >
-                      <Moon01Icon width={14} height={14} />
+                      <ArchiveIcon width={14} height={14} />
                       {t('session.hibernate')}
                     </button>
                   )}
@@ -1423,6 +1450,18 @@ export default function Terminal({
                     <Settings01Icon width={14} height={14} />
                     {t('terminal.settings')}
                   </button>
+                  {session && canControl && (
+                    <button
+                      type="button"
+                      disabled={isSwitching}
+                      onClick={handleRequestEndSession}
+                      className="flex min-h-[44px] w-full items-center gap-2 border-t border-border px-3 py-2 text-left text-sm text-danger hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-40"
+                      title={`${t('terminal.kill')} (${modDisplay}X)`}
+                    >
+                      <XCloseIcon width={14} height={14} />
+                      {t('terminal.killConfirmTitle')}
+                    </button>
+                  )}
                   {onSignOut && (
                     <button
                       onClick={() => {
@@ -1442,49 +1481,6 @@ export default function Terminal({
           )}
         </div>
       </div>
-
-      {/* Mobile session switcher - top of terminal */}
-      {session && sessions.length > 1 && (
-        <div className="relative overflow-hidden bg-elevated border-b border-border md:hidden">
-
-          {/* Right fade indicator */}
-          <div className="absolute right-0 top-0 bottom-0 w-4 bg-gradient-to-l from-elevated to-transparent z-10 pointer-events-none" />
-          <div
-            className="flex items-center gap-[6px] overflow-x-auto px-[8px] py-[5px] scrollbar-none scroll-smooth snap-x snap-mandatory"
-            style={{ WebkitOverflowScrolling: 'touch' }}
-          >
-            {sessions.map((s, index) => {
-              const isActive = s.id === session.id
-              // Use session name as the label when all sessions have a distinct,
-              // non-empty name (e.g. with AGENTBOARD_PREFER_WINDOW_NAME=true and
-              // user-named windows). Otherwise fall back to numeric index — names
-              // would just repeat (e.g. all `dev`) and add no signal.
-              const label = mobileTabsUseNames ? s.name.trim() : index + 1
-              return (
-                <button
-                  key={s.id}
-                  type="button"
-                  className={`
-                    flex items-center justify-center shrink-0 snap-start
-                    h-[44px] ${mobileTabsUseNames ? 'min-w-[44px] px-2.5 max-w-[8rem] truncate' : 'w-[44px]'}
-                    text-sm font-extrabold rounded-lg
-                    active:scale-95 transition-all duration-75
-                    select-none touch-manipulation
-                    ${isActive ? statusButtonActive[s.status] : statusButtonBase[s.status]}
-                  `}
-                  onClick={() => {
-                    triggerHaptic()
-                    onSelectSession(s.id)
-                  }}
-                  title={mobileTabsUseNames ? s.name : undefined}
-                >
-                  {label}
-                </button>
-              )
-            })}
-          </div>
-        </div>
-      )}
 
       {showFileManager && session && (
         <Suspense
@@ -1507,16 +1503,23 @@ export default function Terminal({
       )}
 
       {/* Terminal content - always rendered so ref is attached */}
-      <div className="relative flex-1">
+      <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
         {/* Theme background on the container so the .xterm padding ring
             matches the terminal — xterm.js 6.0 no longer paints the viewport
             with the theme background (black-border regression on mobile). */}
-        <div
-          ref={containerRef}
-          className="absolute inset-0"
-          style={{ backgroundColor: terminalTheme.background }}
-        />
-        {isSwitching && session && (
+        {isAppServerSession ? (
+          <AgentConversation
+            snapshot={agentConversation.snapshot}
+            onRespond={agentConversation.respond}
+          />
+        ) : (
+          <div
+            ref={containerRef}
+            className="agentboard-terminal absolute inset-0"
+            style={{ backgroundColor: terminalTheme.background }}
+          />
+        )}
+        {!isAppServerSession && isSwitching && session && (
           <div
             role="status"
             aria-live="polite"
@@ -1529,8 +1532,11 @@ export default function Terminal({
             {t('common.loading')}
           </div>
         )}
-        {pendingClipboardOffer && session && (
-          <div className={`absolute ${showScrollButton && !isSelectingText ? 'bottom-20' : 'bottom-8'} left-1/2 z-30 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-lg border border-border bg-elevated/95 px-2 py-2 shadow-lg backdrop-blur-sm md:left-auto md:right-4 md:translate-x-0`}>
+        {!isAppServerSession && pendingClipboardOffer && session && (
+          <div
+            className="absolute left-1/2 z-30 flex max-w-[calc(100%-2rem)] -translate-x-1/2 items-center gap-2 rounded-lg border border-border bg-elevated/95 px-2 py-2 shadow-lg backdrop-blur-sm md:left-auto md:right-4 md:translate-x-0"
+            style={{ bottom: 'calc(var(--terminal-controls-height, 112px) + 16px)' }}
+          >
             <span className="max-w-[12rem] truncate text-xs text-secondary md:max-w-[18rem]">
               {t('terminal.selectionReady')}
             </span>
@@ -1629,12 +1635,15 @@ export default function Terminal({
         )}
 
         {/* Copy-mode indicator / scroll to bottom button */}
-        {isTmuxCopyMode && session && !isSelectingText ? (
+        {!isAppServerSession && isTmuxCopyMode && session && !isSelectingText ? (
           <button
             type="button"
             onClick={scrollToBottom}
-            className="absolute bottom-14 left-1/2 z-20 flex h-10 items-center justify-center overflow-hidden rounded-full border border-amber-400/35 bg-amber-500/20 text-amber-100 shadow-lg backdrop-blur-sm transition-all hover:bg-amber-500/30 active:scale-95 md:bottom-8"
-            style={{ transform: 'translateX(-50%)' }}
+            className="absolute left-1/2 z-20 flex h-10 items-center justify-center overflow-hidden rounded-full border border-amber-400/35 bg-amber-500/20 text-amber-100 shadow-lg backdrop-blur-sm transition-all hover:bg-amber-500/30 active:scale-95"
+            style={{
+              bottom: 'calc(var(--terminal-controls-height, 112px) + 16px)',
+              transform: 'translateX(-50%)',
+            }}
             title={t('terminal.exitCopyModeHelp')}
             aria-label={t('terminal.exitCopyMode')}
           >
@@ -1644,12 +1653,15 @@ export default function Terminal({
             <span className="self-stretch border-l border-amber-400/25" aria-hidden="true" />
             <span className="px-3 text-sm font-medium">{t('terminal.exit')}</span>
           </button>
-        ) : showScrollButton && session && !isSelectingText ? (
+        ) : !isAppServerSession && showScrollButton && session && !isSelectingText ? (
           <button
             type="button"
             onClick={scrollToBottom}
-            className="absolute bottom-8 left-1/2 z-20 flex h-10 px-4 items-center justify-center gap-1.5 rounded-full bg-blue-600/90 text-white shadow-lg hover:bg-blue-600 active:scale-95 transition-all"
-            style={{ transform: 'translateX(-50%)' }}
+            className="absolute left-1/2 z-20 flex h-10 px-4 items-center justify-center gap-1.5 rounded-full bg-blue-600/90 text-white shadow-lg hover:bg-blue-600 active:scale-95 transition-all"
+            style={{
+              bottom: 'calc(var(--terminal-controls-height, 112px) + 16px)',
+              transform: 'translateX(-50%)',
+            }}
             title={t('terminal.scrollBottom')}
             aria-label={t('terminal.scrollBottom')}
           >
@@ -1672,20 +1684,31 @@ export default function Terminal({
 
       </div>
 
-      {/* Mobile control strip */}
+      {/* AgentBoard composer overlays the terminal's native agent prompt. */}
       {session && (
         <TerminalControls
           onSendKey={handleSendKey}
           onPasteText={handlePasteText}
-          disabled={connectionStatus !== 'connected' || isReadOnly || !isInputReady}
+          onSubmitMessage={handleSubmitMessage}
+          disabled={connectionStatus !== 'connected' || isReadOnly}
+          submitDisabled={isAppServerSession ? !agentConversation.isReady : !isInputReady}
           sessions={sessions.map(s => ({ id: s.id, name: s.name, status: s.status }))}
           currentSessionId={session.id}
           agentType={session.agentType}
+          sessionId={session.id}
+          projectPath={session.projectPath}
+          systemUser={session.systemUser || systemUser || ''}
+          command={session.launchCommand || session.command}
+          model={agentConversation.snapshot?.model || session.model}
+          flow={isAppServerSession}
           onSelectSession={onSelectSession}
           hideSessionSwitcher
           onRefocus={handleRefocus}
           isKeyboardVisible={isKeyboardVisible}
           onEnterTextMode={handleEnterTextMode}
+          onComposerFocusChange={(focus) => {
+            composerFocusRef.current = focus
+          }}
         />
       )}
 

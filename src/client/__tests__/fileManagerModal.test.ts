@@ -5,7 +5,10 @@ import { formatFileSize } from '../components/FileManagerModal'
 import FileManagerEntries from '../components/FileManagerEntries'
 import FilePreviewModal, { resolveMarkdownAssetPath } from '../components/FilePreviewModal'
 import MarkdownDocumentContent from '../components/MarkdownDocumentContent'
-import { highlightMarkdownCode } from '../lib/markdownHighlight'
+import {
+  highlightMarkdownCode,
+  highlightSourceCode,
+} from '../lib/markdownHighlight'
 
 describe('file manager formatting', () => {
   test('formats byte sizes for the file table', () => {
@@ -76,6 +79,20 @@ describe('file manager formatting', () => {
     const html = highlightMarkdownCode('<script>alert(1)</script>', 'language-html')?.html ?? ''
     expect(html).not.toContain('<script>')
     expect(html).toContain('&lt;')
+
+    const autoDetected = highlightMarkdownCode(
+      'function answer() {\n  return 42\n}',
+      undefined,
+      true
+    )
+    expect(autoDetected?.html).toContain('hljs-keyword')
+
+    const diff = highlightSourceCode(
+      '@@ -1 +1 @@\n-old value\n+new value',
+      'diff'
+    )
+    expect(diff?.html).toContain('hljs-deletion')
+    expect(diff?.html).toContain('hljs-addition')
   })
 
   test('resolves local Markdown images without allowing external image requests', () => {

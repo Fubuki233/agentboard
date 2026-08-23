@@ -62,9 +62,6 @@ export default function BackendAddressSettings({
           <h3 id="backend-addresses-title" className="text-xs text-secondary">
             {t('backend.title')}
           </h3>
-          <p className="mt-1.5 text-[10px] leading-4 text-muted">
-            {t('backend.help')}
-          </p>
         </div>
         <button
           type="button"

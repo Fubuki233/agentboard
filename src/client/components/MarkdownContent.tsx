@@ -87,13 +87,15 @@ function MarkdownCode({ className, children }: { className?: string; children?: 
   const [highlighted, setHighlighted] = useState<HighlightedMarkdownCode | null>(null)
 
   useEffect(() => {
-    if (!isBlock || !className?.includes('language-')) {
+    if (!isBlock) {
       setHighlighted(null)
       return
     }
     let active = true
     void import('../lib/markdownHighlight').then(({ highlightMarkdownCode }) => {
-      if (active) setHighlighted(highlightMarkdownCode(source, className))
+      if (active) {
+        setHighlighted(highlightMarkdownCode(source, className, true))
+      }
     })
     return () => {
       active = false

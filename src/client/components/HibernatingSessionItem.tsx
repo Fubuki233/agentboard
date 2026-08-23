@@ -3,7 +3,7 @@ import AlertTriangleIcon from '@untitledui-icons/react/line/esm/AlertTriangleIco
 import Edit05Icon from '@untitledui-icons/react/line/esm/Edit05Icon'
 import File06Icon from '@untitledui-icons/react/line/esm/File06Icon'
 import type { AgentSession } from '@shared/types'
-import Moon01Icon from '@untitledui-icons/react/line/esm/Moon01Icon'
+import ArchiveIcon from '@untitledui-icons/react/line/esm/ArchiveIcon'
 import PlayIcon from '@untitledui-icons/react/line/esm/PlayIcon'
 import XCloseIcon from '@untitledui-icons/react/line/esm/XCloseIcon'
 import { copyText } from '../utils/copyText'
@@ -151,7 +151,7 @@ export default function HibernatingSessionItem({
               {displayName}
             </span>
           )}
-          <Moon01Icon
+          <ArchiveIcon
             className="h-3 w-3 shrink-0 text-muted"
             aria-label={t('session.hibernating')}
             title={t('session.hibernating')}

@@ -219,7 +219,7 @@ export default function FileManagerModal({
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-center justify-center bg-black/65 p-2 backdrop-blur-sm md:p-5"
+      className="fixed inset-0 z-[70] flex items-stretch justify-center bg-black/65 p-0 backdrop-blur-sm sm:items-center sm:p-2 md:p-5"
       role="dialog"
       aria-modal="true"
       aria-labelledby="file-manager-title"
@@ -228,8 +228,8 @@ export default function FileManagerModal({
         if (event.target === event.currentTarget) onClose()
       }}
     >
-      <div className="flex h-[min(92dvh,860px)] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-border bg-elevated shadow-2xl">
-        <div className="flex shrink-0 items-center gap-3 border-b border-border px-3 py-3 md:px-4">
+      <div className="flex h-[100dvh] w-full max-w-5xl flex-col overflow-hidden border-0 bg-elevated shadow-2xl sm:h-[min(92dvh,860px)] sm:rounded-lg sm:border">
+        <div className="flex shrink-0 items-center gap-3 border-b border-border px-3 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] md:px-4 md:py-3">
           <FolderIcon width={18} height={18} className="shrink-0 text-accent" aria-hidden="true" />
           <div className="min-w-0 flex-1">
             <h2 id="file-manager-title" className="text-sm font-semibold text-primary">
@@ -256,7 +256,7 @@ export default function FileManagerModal({
               <ArrowLeftIcon width={14} height={14} />
               <span className="hidden sm:inline">{t('files.up')}</span>
             </button>
-            <div className="order-last flex min-w-0 basis-full items-center gap-1 overflow-x-auto whitespace-nowrap text-xs text-secondary sm:order-none sm:min-w-[8rem] sm:flex-1 sm:basis-auto">
+            <div className="mobile-scroll-x order-last flex min-w-0 basis-full items-center gap-1 overflow-x-auto whitespace-nowrap text-xs text-secondary sm:order-none sm:min-w-[8rem] sm:flex-1 sm:basis-auto">
               {breadcrumbs.map((crumb, index) => (
                 <span key={crumb.path} className="flex items-center gap-1">
                   {index > 0 && <span className="text-muted">/</span>}
@@ -308,7 +308,7 @@ export default function FileManagerModal({
             </div>
           )}
 
-          <div className="min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
+          <div className="mobile-scroll-y min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
             {loading && !listing ? (
               <div className="flex h-full items-center justify-center text-sm text-muted">{t('files.loading')}</div>
             ) : listing?.entries.length === 0 ? (

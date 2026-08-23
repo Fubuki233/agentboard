@@ -20,9 +20,9 @@
  *   zombie TCP connections don't accumulate and the reconnect is more likely
  *   to succeed.
  *
- * Other reconnection triggers:
- * - pageshow (bfcache restore — always forces reconnect)
- * - Time-jump detector (fallback for deep PWA suspension — always forces)
+ * Other connection-health triggers:
+ * - pageshow (bfcache restore — verifies before reconnecting)
+ * - Time-jump detector (fallback for deep PWA suspension — verifies first)
  * - Connection timeout (prevents zombie sockets from blocking reconnect)
  * - Application-level ping/pong heartbeat (detects dead sockets in foreground)
  * - Debounce on forceReconnect (prevents double reconnect from overlapping triggers)
@@ -252,6 +252,7 @@ export class WebSocketManager {
             // operation with an early heartbeat to catch post-resume flakiness.
             if (this.verifyTimer !== null) {
               this.cancelVerify()
+              if (this.status !== 'connected') this.setStatus('connected')
               clientLog('ws_verify_ok', this.wsSnap(), 'info')
               this.startHeartbeat(EARLY_HEARTBEAT_MS)
             }
@@ -321,6 +322,8 @@ export class WebSocketManager {
     this.lifecycleStarted = true
     document.addEventListener('visibilitychange', this.onVisibilityChange)
     window.addEventListener('pageshow', this.onPageShow)
+    window.addEventListener('agentboard:native-resume', this.onNativeResume)
+    window.addEventListener('online', this.onOnline)
 
     // Time-jump detector catches cases where visibility events don't fire
     // (e.g. iOS PWA suspended for a long period)
@@ -337,7 +340,7 @@ export class WebSocketManager {
       }
       if (gap > WAKE_JUMP_MS) {
         clientLog('ws_time_jump', { gapMs: gap, ...this.wsSnap() }, 'info')
-        this.forceReconnect('time_jump', true)
+        this.verifyOrReconnect('time_jump')
       }
       this.lastTick = now
     }, WAKE_CHECK_INTERVAL_MS)
@@ -349,6 +352,8 @@ export class WebSocketManager {
     this.lifecycleStarted = false
     document.removeEventListener('visibilitychange', this.onVisibilityChange)
     window.removeEventListener('pageshow', this.onPageShow)
+    window.removeEventListener('agentboard:native-resume', this.onNativeResume)
+    window.removeEventListener('online', this.onOnline)
     if (this.wakeCheckInterval !== null) {
       window.clearInterval(this.wakeCheckInterval)
       this.wakeCheckInterval = null
@@ -410,12 +415,7 @@ export class WebSocketManager {
       // healthy — destroying it and creating a new WebSocket during the iOS
       // resume transition is what causes the unrecoverable reconnect loop.
       // See file-level comment for the full rationale.
-      if (this.ws?.readyState === WebSocket.OPEN) {
-        this.verifyConnection()
-      } else {
-        // Socket already closed/closing/connecting — go straight to reconnect
-        this.forceReconnect('visibilitychange', true)
-      }
+      this.verifyOrReconnect('visibilitychange')
     } else {
       // Pause heartbeat when hidden — iOS freezes timers anyway,
       // and pong timeout would false-positive on wake.
@@ -434,10 +434,46 @@ export class WebSocketManager {
   private onPageShow = (e: PageTransitionEvent) => {
     clientLog('ws_pageshow', { persisted: e.persisted, ...this.wsSnap() }, 'info')
     if (e.persisted) {
-      // Reset lastTick to prevent wake-check double reconnect after bfcache restore
+      // Reset lastTick to prevent a second wake check after bfcache restore.
       this.lastTick = Date.now()
-      this.forceReconnect('pageshow', true)
+      this.verifyOrReconnect('pageshow')
     }
+  }
+
+  private onNativeResume = () => {
+    // Android WebView does not reliably transition document.visibilityState
+    // when an Activity is backgrounded. File pickers and other system screens
+    // can also produce several onResume events, so verify an OPEN socket and
+    // only rebuild it when the pong check fails.
+    this.lastTick = Date.now()
+    clientLog('ws_native_resume', this.wsSnap(), 'info')
+    this.verifyOrReconnect('native_resume')
+  }
+
+  private onOnline = () => {
+    // Android may keep a WebSocket in OPEN after Wi-Fi/VPN/Tailscale changes.
+    // Verify first because browsers may emit redundant online events while
+    // the current socket is still healthy.
+    this.lastTick = Date.now()
+    clientLog('ws_online', this.wsSnap(), 'info')
+    this.verifyOrReconnect('online')
+  }
+
+  /**
+   * Coalesce overlapping lifecycle signals and preserve a healthy socket.
+   * A pending reconnect or CONNECTING socket already has its own timeout, so
+   * another lifecycle event must not tear it down and restart the cycle.
+   */
+  private verifyOrReconnect(trigger: string) {
+    if (this.ws?.readyState === WebSocket.OPEN) {
+      this.verifyConnection(trigger)
+      return
+    }
+    if (this.reconnectTimer !== null || this.ws?.readyState === WebSocket.CONNECTING) {
+      clientLog('ws_lifecycle_skip', { trigger, reason: 'connection_in_progress', ...this.wsSnap() }, 'info')
+      return
+    }
+    this.forceReconnect(trigger, true)
   }
 
   /**
@@ -450,8 +486,11 @@ export class WebSocketManager {
    * On zombie sockets, send() succeeds silently (data is buffered but never
    * delivered, per WHATWG spec).  The timeout is the real detection mechanism.
    */
-  private verifyConnection() {
-    this.cancelVerify()
+  private verifyConnection(trigger = 'unknown') {
+    if (this.verifyTimer !== null) {
+      clientLog('ws_verify_skip', { trigger, reason: 'already_verifying', ...this.wsSnap() }, 'info')
+      return
+    }
     // Stop heartbeat so an in-flight pong timeout can't race with verify.
     // Both use pingSeq — advancing it here would orphan any pending heartbeat
     // pong, causing pongTimer to fire and kill a healthy socket.
@@ -459,7 +498,7 @@ export class WebSocketManager {
     this.pingSeq += 1
     const seq = this.pingSeq
     const ws = this.ws
-    clientLog('ws_verify', { seq, ...this.wsSnap() }, 'info')
+    clientLog('ws_verify', { trigger, seq, ...this.wsSnap() }, 'info')
 
     // send() checks readyState and wraps in try/catch.  If it fails, the
     // socket is clearly dead — go straight to force-reconnect.

@@ -277,6 +277,7 @@ describe('component rendering', () => {
     expect(html).not.toContain('<input')
     expect(html).not.toContain('http://')
     expect(html).not.toContain('https://')
+    expect(html).not.toContain('Fixed addresses only')
   })
 
   test('renders app shell', () => {
@@ -388,7 +389,7 @@ describe('component rendering', () => {
     expect(html).toContain('Select a session to view terminal')
   })
 
-  test('renders terminal mobile switcher for multiple sessions', () => {
+  test('does not render the removed mobile quick session switcher', () => {
     const secondSession = {
       ...baseSession,
       id: 'session-2',
@@ -412,7 +413,9 @@ describe('component rendering', () => {
         onOpenSettings={() => {}}
       />
     )
-    expect(html).toContain('scroll-smooth')
+    expect(html).not.toContain('snap-proximity')
+    expect(html).not.toContain('snap-mandatory')
+    expect(html).not.toContain('scroll-smooth')
   })
 
   test('renders terminal controls', () => {
@@ -439,7 +442,8 @@ describe('component rendering', () => {
         onSelectSession={() => {}}
       />
     )
-    expect(html).toContain('snap-mandatory')
+    expect(html).toContain('snap-proximity')
+    expect(html).not.toContain('snap-mandatory')
   })
 
   test('renders new session modal', () => {
@@ -486,6 +490,7 @@ describe('component rendering', () => {
     )
     expect(html).toContain('Settings')
     expect(html).toContain('Terminal Colors')
+    expect(html).not.toContain('App Server removes the native Codex prompt')
   })
 
   test('renders controls widgets', () => {

@@ -782,18 +782,13 @@ export default function SessionPreviewContent({
       : previewData.totalLines === null
         ? t('preview.recentEntries', { count: previewData.lines.length })
         : t('preview.entryCount', { shown: previewData.lines.length, total: previewData.totalLines })
-    : t('preview.savedLog')
+    : null
 
   return (
     <div className={`flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-border bg-elevated ${className}`.trim()}>
       <div className="flex flex-col gap-3 border-b border-border px-4 py-3 sm:flex-row sm:items-center sm:justify-between">
-        <div>
-          <h3 className="text-sm font-semibold text-primary">{t('preview.transcript')}</h3>
-          <p className="text-xs text-muted">
-            {lineRangeLabel}
-          </p>
-        </div>
-        <div className="inline-flex w-fit rounded-md border border-border bg-base p-0.5">
+        {lineRangeLabel && <p className="text-xs text-muted">{lineRangeLabel}</p>}
+        <div className="ml-auto inline-flex w-fit rounded-md border border-border bg-base p-0.5">
           <button
             type="button"
             onClick={() => setViewMode('messages')}

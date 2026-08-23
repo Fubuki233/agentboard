@@ -40,6 +40,7 @@ let logEntries: Array<{
 }> = []
 let dbState: {
   appSettings: Map<string, string>
+  userSettings: Map<string, { settingsJson: string; updatedAt: string }>
   records: Map<string, AgentSessionRecord>
   nextId: number
   setAppSettingCalls: Array<{ key: string; value: string }>
@@ -105,6 +106,7 @@ const baseRecordTimestamp = new Date('2026-01-01T00:00:00.000Z').toISOString()
 function resetDbState() {
   dbState = {
     appSettings: new Map(),
+    userSettings: new Map(),
     records: new Map(),
     nextId: 1,
     setAppSettingCalls: [],
@@ -272,6 +274,7 @@ class TerminalProxyMock {
   starts = 0
   writes: string[] = []
   pastes: string[] = []
+  submits: string[] = []
   resizes: Array<{ cols: number; rows: number }> = []
   disposed = false
   switchTargets: string[] = []
@@ -321,6 +324,10 @@ class TerminalProxyMock {
 
   paste(data: string) {
     this.pastes.push(data)
+  }
+
+  submit(data: string) {
+    this.submits.push(data)
   }
 
   resize(cols: number, rows: number) {
@@ -476,6 +483,32 @@ mock.module('../../db', () => ({
       }
       dbState.appSettings.set(key, value)
       dbState.setAppSettingCalls.push({ key, value })
+    },
+    getUserSettings: (
+      authUsername: string,
+      systemUser: string,
+      clientType: 'mobile' | 'web'
+    ) => {
+      const stored = dbState.userSettings.get(`${authUsername}\0${systemUser}\0${clientType}`)
+      return stored ? {
+        authUsername,
+        systemUser,
+        clientType,
+        ...stored,
+      } : null
+    },
+    setUserSettings: (
+      authUsername: string,
+      systemUser: string,
+      clientType: 'mobile' | 'web',
+      settingsJson: string
+    ) => {
+      const updatedAt = new Date().toISOString()
+      dbState.userSettings.set(`${authUsername}\0${systemUser}\0${clientType}`, {
+        settingsJson,
+        updatedAt,
+      })
+      return { authUsername, systemUser, clientType, settingsJson, updatedAt }
     },
     close: () => {},
   }),
@@ -2595,6 +2628,14 @@ describe('server message handlers', () => {
     websocket.message?.(
       ws as never,
       JSON.stringify({
+        type: 'terminal-submit',
+        sessionId: baseSession.id,
+        data: 'composer message',
+      })
+    )
+    websocket.message?.(
+      ws as never,
+      JSON.stringify({
         type: 'terminal-resize',
         sessionId: baseSession.id,
         cols: 120,
@@ -2606,6 +2647,7 @@ describe('server message handlers', () => {
     // tmux) and must not leak into the raw keystroke path.
     expect(attached?.writes).toEqual(['ls'])
     expect(attached?.pastes).toEqual(['pasted\nmultiline'])
+    expect(attached?.submits).toEqual(['composer message'])
     expect(attached?.resizes).toEqual([{ cols: 120, rows: 40 }])
 
     attached?.emitData('output')
@@ -3268,6 +3310,33 @@ describe('server message handlers', () => {
       altScreen: false,
       appMouse: false,
     })
+
+    const orderedActions: string[] = []
+    ws.data.terminal = {
+      write: (data: string) => orderedActions.push(`write:${data}`),
+    } as never
+    spawnSyncImpl = ((...args: Parameters<typeof Bun.spawnSync>) => {
+      const command = Array.isArray(args[0]) ? args[0] : [String(args[0])]
+      const tmuxArgs = getTmuxArgs(command as string[])
+      if (tmuxArgs[0] === 'send-keys') orderedActions.push('cancel-copy-mode')
+      return {
+        exitCode: 0,
+        stdout: Buffer.from(''),
+        stderr: Buffer.from(''),
+      } as ReturnType<typeof Bun.spawnSync>
+    }) as typeof Bun.spawnSync
+
+    websocket.message?.(
+      ws as never,
+      JSON.stringify({
+        type: 'terminal-input',
+        sessionId: baseSession.id,
+        data: '\x1b',
+        exitCopyMode: true,
+      })
+    )
+    await Promise.resolve()
+    expect(orderedActions).toEqual(['cancel-copy-mode', 'write:\x1b'])
   })
 
   test('moves hibernating sessions to history and rejects active sessions', async () => {
@@ -4968,6 +5037,81 @@ describe('server fetch handlers', () => {
     expect(payload.port).toBe(4040)
     expect(payload.protocol).toBe('http')
     expect(payload.tailscaleIp).toBeNull()
+  })
+
+  test('cloud settings are saved separately for web and mobile clients', async () => {
+    const { serveOptions } = await loadIndex()
+    const fetchHandler = serveOptions.fetch
+    if (!fetchHandler) throw new Error('Fetch handler not configured')
+    const server = {} as Bun.Server<unknown>
+
+    const initial = await fetchHandler.call(
+      server,
+      new Request('http://localhost/api/user-settings?systemUser=test-user&clientType=web'),
+      server
+    )
+    expect(initial?.status).toBe(200)
+    expect(await initial?.json()).toEqual({ settings: null, updatedAt: null })
+
+    for (const [clientType, theme] of [['web', 'dark'], ['mobile', 'light']] as const) {
+      const response = await fetchHandler.call(
+        server,
+        new Request('http://localhost/api/user-settings', {
+          method: 'PUT',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({
+            systemUser: 'test-user',
+            clientType,
+            settings: { theme },
+          }),
+        }),
+        server
+      )
+      expect(response?.status).toBe(200)
+    }
+
+    const web = await fetchHandler.call(
+      server,
+      new Request('http://localhost/api/user-settings?systemUser=test-user&clientType=web'),
+      server
+    )
+    const mobile = await fetchHandler.call(
+      server,
+      new Request('http://localhost/api/user-settings?systemUser=test-user&clientType=mobile'),
+      server
+    )
+    expect((await web?.json()) as { settings: unknown }).toMatchObject({
+      settings: { theme: 'dark' },
+    })
+    expect((await mobile?.json()) as { settings: unknown }).toMatchObject({
+      settings: { theme: 'light' },
+    })
+  })
+
+  test('cloud settings reject unknown Linux users and client types', async () => {
+    const { serveOptions } = await loadIndex()
+    const fetchHandler = serveOptions.fetch
+    if (!fetchHandler) throw new Error('Fetch handler not configured')
+    const server = {} as Bun.Server<unknown>
+
+    const unknownUser = await fetchHandler.call(
+      server,
+      new Request('http://localhost/api/user-settings?systemUser=root&clientType=web'),
+      server
+    )
+    const unknownClient = await fetchHandler.call(
+      server,
+      new Request('http://localhost/api/user-settings?systemUser=test-user&clientType=desktop'),
+      server
+    )
+    const missingUser = await fetchHandler.call(
+      server,
+      new Request('http://localhost/api/user-settings?clientType=web'),
+      server
+    )
+    expect(unknownUser?.status).toBe(400)
+    expect(unknownClient?.status).toBe(400)
+    expect(missingUser?.status).toBe(400)
   })
 
   test('tmux mouse mode timeout returns 504 and does not persist the setting', async () => {

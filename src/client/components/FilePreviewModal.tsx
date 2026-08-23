@@ -156,7 +156,7 @@ export default function FilePreviewModal({
 
   return (
     <div
-      className="fixed inset-0 z-[90] flex items-center justify-center bg-black/70 p-2 backdrop-blur-sm md:p-6"
+      className="fixed inset-0 z-[90] flex items-stretch justify-center bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:p-2 md:p-6"
       role="dialog"
       aria-modal="true"
       aria-labelledby="file-preview-title"
@@ -165,8 +165,8 @@ export default function FilePreviewModal({
         if (event.target === event.currentTarget) onClose()
       }}
     >
-      <div className="flex h-[min(92dvh,900px)] w-full max-w-5xl flex-col overflow-hidden rounded-lg border border-border bg-elevated shadow-2xl">
-        <div className="flex shrink-0 items-center gap-3 border-b border-border px-3 py-3 md:px-4">
+      <div className="flex h-[100dvh] w-full max-w-5xl flex-col overflow-hidden border-0 bg-elevated shadow-2xl sm:h-[min(92dvh,900px)] sm:rounded-lg sm:border">
+        <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:gap-3 md:px-4 md:py-3">
           <FileIcon width={17} height={17} className="text-accent" aria-hidden="true" />
           <div className="min-w-0 flex-1">
             <h2 id="file-preview-title" className="truncate text-sm font-semibold text-primary" title={name}>
@@ -215,7 +215,7 @@ export default function FilePreviewModal({
           </div>
         )}
 
-        <div className="relative min-h-0 min-w-0 flex-1 overflow-auto bg-base/70">
+        <div className="mobile-scroll-y relative min-h-0 min-w-0 flex-1 overflow-auto bg-base/70">
           {descriptor.kind === 'text' && !error && (!markdown || markdownView === 'source') && (
             <pre className="min-h-full whitespace-pre-wrap break-words p-4 font-mono text-xs leading-5 text-primary md:p-5">
               {textContent}

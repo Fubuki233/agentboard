@@ -43,7 +43,6 @@ export default function ConnectionSettingsModal({
             <h2 id="connection-settings-title" className="text-sm font-semibold uppercase tracking-wider text-primary">
               {t('settings.title')}
             </h2>
-            <p className="mt-2 text-xs text-muted">{t('backend.settingsDescription')}</p>
           </div>
           <button type="button" className="btn px-3 py-1.5 text-xs" onClick={onClose}>
             {t('common.close')}

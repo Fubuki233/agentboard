@@ -52,6 +52,7 @@ describe('db', () => {
 
   afterEach(() => {
     db.db.exec('DELETE FROM agent_sessions')
+    db.db.exec('DELETE FROM user_settings')
   })
 
   test('insert/get/update/orphan session records', () => {
@@ -700,6 +701,43 @@ describe('db', () => {
     // Cleanup
     db.db.exec("DELETE FROM app_settings WHERE key = 'test_key'")
     db.db.exec("DELETE FROM app_settings WHERE key = 'another_key'")
+  })
+
+  test('user settings are isolated by login, Linux user, and client type', () => {
+    expect(db.getUserSettings('alice', 'zyh', 'web')).toBeNull()
+
+    const saved = db.setUserSettings(
+      'alice',
+      'zyh',
+      'web',
+      JSON.stringify({ theme: 'dark' })
+    )
+    expect(saved.authUsername).toBe('alice')
+    expect(saved.systemUser).toBe('zyh')
+    expect(saved.clientType).toBe('web')
+    expect(JSON.parse(saved.settingsJson)).toEqual({ theme: 'dark' })
+    expect(saved.updatedAt).not.toBe('')
+
+    db.setUserSettings('alice', 'zyh', 'mobile', JSON.stringify({ theme: 'light' }))
+    db.setUserSettings('alice', 'sr', 'web', JSON.stringify({ fontSize: 14 }))
+    db.setUserSettings('bob', 'zyh', 'web', JSON.stringify({ fontSize: 16 }))
+
+    expect(JSON.parse(db.getUserSettings('alice', 'zyh', 'web')?.settingsJson ?? '{}'))
+      .toEqual({ theme: 'dark' })
+    expect(JSON.parse(db.getUserSettings('alice', 'zyh', 'mobile')?.settingsJson ?? '{}'))
+      .toEqual({ theme: 'light' })
+    expect(JSON.parse(db.getUserSettings('alice', 'sr', 'web')?.settingsJson ?? '{}'))
+      .toEqual({ fontSize: 14 })
+    expect(JSON.parse(db.getUserSettings('bob', 'zyh', 'web')?.settingsJson ?? '{}'))
+      .toEqual({ fontSize: 16 })
+
+    const updated = db.setUserSettings(
+      'alice',
+      'zyh',
+      'web',
+      JSON.stringify({ theme: 'light' })
+    )
+    expect(JSON.parse(updated.settingsJson)).toEqual({ theme: 'light' })
   })
 
   test('wakeStartedAt is stored and cleared by window claim', () => {

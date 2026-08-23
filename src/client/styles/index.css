@@ -146,6 +146,8 @@
 
 html,
 body {
+  width: 100%;
+  max-width: 100%;
   height: 100%;
   height: 100dvh; /* Dynamic viewport height for mobile keyboard */
   margin: 0;
@@ -297,7 +299,6 @@ body {
 
 .markdown-content .hljs-string,
 .markdown-content .hljs-regexp,
-.markdown-content .hljs-addition,
 .markdown-content .hljs-attribute {
   color: var(--syntax-string);
 }
@@ -324,8 +325,64 @@ body {
 }
 
 .markdown-content .hljs-meta,
-.markdown-content .hljs-doctag,
-.markdown-content .hljs-deletion {
+.markdown-content .hljs-doctag {
+  color: var(--syntax-meta);
+}
+
+.markdown-content .hljs-addition,
+.agent-conversation .hljs-addition {
+  color: var(--working);
+  background: color-mix(in srgb, var(--working) 10%, transparent);
+}
+
+.markdown-content .hljs-deletion,
+.agent-conversation .hljs-deletion {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+
+.agent-conversation .hljs-comment,
+.agent-conversation .hljs-quote {
+  color: var(--syntax-comment);
+  font-style: italic;
+}
+
+.agent-conversation .hljs-keyword,
+.agent-conversation .hljs-selector-tag,
+.agent-conversation .hljs-literal,
+.agent-conversation .hljs-type {
+  color: var(--syntax-keyword);
+}
+
+.agent-conversation .hljs-string,
+.agent-conversation .hljs-regexp,
+.agent-conversation .hljs-attribute {
+  color: var(--syntax-string);
+}
+
+.agent-conversation .hljs-number,
+.agent-conversation .hljs-symbol,
+.agent-conversation .hljs-bullet {
+  color: var(--syntax-number);
+}
+
+.agent-conversation .hljs-title,
+.agent-conversation .hljs-section,
+.agent-conversation .hljs-name,
+.agent-conversation .hljs-selector-id,
+.agent-conversation .hljs-selector-class {
+  color: var(--syntax-title);
+}
+
+.agent-conversation .hljs-variable,
+.agent-conversation .hljs-template-variable,
+.agent-conversation .hljs-params,
+.agent-conversation .hljs-built_in {
+  color: var(--syntax-variable);
+}
+
+.agent-conversation .hljs-meta,
+.agent-conversation .hljs-doctag {
   color: var(--syntax-meta);
 }
 
@@ -435,6 +492,20 @@ body {
   }
 }
 
+/* The custom AgentBoard composer owns text entry. Keep xterm's internal
+   textarea available for programmatic desktop shortcuts without exposing a
+   second tappable/native input surface in this terminal. */
+.agentboard-terminal .xterm-helper-textarea,
+.agentboard-terminal.ios-native-term-selection .xterm-helper-textarea {
+  left: 0 !important;
+  top: 0 !important;
+  width: 1px !important;
+  height: 1px !important;
+  opacity: 0 !important;
+  caret-color: transparent !important;
+  pointer-events: none !important;
+}
+
 .xterm .xterm-viewport {
   scrollbar-color: var(--border) transparent;
   /* Enable touch scrolling on mobile */
@@ -445,6 +516,30 @@ body {
      padding ring into a black border. The terminal container carries the
      theme background instead (Terminal.tsx), so let it show through. */
   background-color: transparent !important;
+}
+
+/* Native-feeling one-axis scrolling for phone WebViews. */
+.mobile-scroll-x {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  scroll-behavior: auto;
+  scroll-padding-inline: 8px;
+  touch-action: pan-x;
+}
+
+.mobile-scroll-y {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-y: contain;
+  touch-action: pan-y;
+}
+
+/* Expanded agent output owns horizontal code scrolling only. Vertical gestures
+   must remain available to the single conversation scroller; nested vertical
+   scrollers are a scroll trap in Android WebView. */
+.mobile-scroll-code {
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x pan-y;
 }
 
 .xterm .xterm-viewport::-webkit-scrollbar {
@@ -516,6 +611,7 @@ body {
     transition: height 0.1s ease-out;
     overflow: hidden;
     max-width: 100vw;
+    width: 100%;
   }
 }
 
@@ -537,7 +633,8 @@ body {
     background: rgba(0, 0, 0, 0.5);
     opacity: 0;
     pointer-events: none;
-    transition: opacity 0.2s ease-out;
+    transition: opacity 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: opacity;
   }
 
   .session-drawer-backdrop.open {
@@ -553,26 +650,42 @@ body {
     left: 0;
     bottom: 0;
     z-index: 50;
-    width: 75vw;
-    max-width: 300px;
+    width: min(86vw, 360px);
+    height: 100dvh;
     padding-top: env(safe-area-inset-top, 0px);
     background: var(--bg-elevated);
     border-right: 1px solid var(--border);
-    transform: translateX(-100%);
-    transition: transform 0.2s ease-out;
+    transform: translate3d(-100%, 0, 0);
+    transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: transform;
+    contain: layout paint;
+    touch-action: pan-y;
     outline: none;
   }
 
   .session-drawer.open {
-    transform: translateX(0);
+    transform: translate3d(0, 0, 0);
   }
 }
 
-/* Terminal control strip styling */
+/* AgentBoard owns the input surface. Overlay its opaque composer on the
+   terminal's bottom rows so fullscreen agents can keep their native prompt
+   protocol without rendering a second, competing input box. */
 .terminal-controls {
   flex-shrink: 0;
-  position: relative;
+  min-width: 0;
+  max-width: 100%;
+  position: absolute;
+  inset-inline: 0;
+  bottom: 0;
   z-index: 40;
+}
+
+.terminal-controls.terminal-controls-flow {
+  position: relative;
+  inset: auto;
+  bottom: auto;
+  z-index: 1;
 }
 
 .terminal-key {

@@ -5,7 +5,7 @@ test('shows fixed address latency in login settings and posts login to the faste
   baseURL,
 }) => {
   if (!baseURL) throw new Error('Expected Playwright baseURL')
-  await page.setViewportSize({ width: 390, height: 844 })
+  await page.setViewportSize({ width: 1440, height: 900 })
   const probeRequests: string[] = []
   const failedRequests: string[] = []
   const consoleErrors: string[] = []
@@ -37,7 +37,7 @@ test('shows fixed address latency in login settings and posts login to the faste
     }),
   }))
   await page.route(`${baseURL}/api/health`, async (route) => {
-    await new Promise((resolve) => setTimeout(resolve, 80))
+    await new Promise((resolve) => setTimeout(resolve, 300))
     await route.fulfill({
       status: 200,
       headers: { 'Access-Control-Allow-Origin': '*' },
@@ -58,15 +58,23 @@ test('shows fixed address latency in login settings and posts login to the faste
   }))
 
   await page.goto('/')
-  await expect(page.getByRole('heading', { name: 'Login' })).toBeVisible()
+  await expect(page.getByRole('heading', { name: 'Login' })).toHaveClass(/sr-only/)
+  await expect(page.getByText('Sessions and cloud settings stay isolated by Linux user.')).toHaveCount(0)
+  await expect(page.getByText('Uses the browser password manager or encrypted Android storage.')).toHaveCount(0)
   await expect(page.getByRole('checkbox', {
     name: 'Save password and sign in automatically',
   })).toBeVisible()
+  await page.screenshot({
+    path: '/tmp/agentboard-login-clean.png',
+    fullPage: false,
+  })
+  await page.setViewportSize({ width: 390, height: 844 })
   await page.getByRole('button', { name: 'Settings' }).click()
 
   const dialog = page.getByRole('dialog', { name: 'Settings' })
   await expect(dialog.getByText('Address 1')).toBeVisible()
   await expect(dialog.getByText('Address 2')).toBeVisible()
+  await expect(dialog.getByText('Fixed addresses only. Login automatically uses the lowest-latency reachable address.')).toHaveCount(0)
   await expect.poll(() => ({ probeRequests, consoleErrors })).toEqual({
     probeRequests: [
       `${baseURL}/api/health`,
@@ -85,7 +93,13 @@ test('shows fixed address latency in login settings and posts login to the faste
   await page.getByLabel('Password', { exact: true }).fill('secret-value')
 
   const loginRequestPromise = page.waitForRequest('https://fast.example/api/auth/login')
-  await page.getByRole('button', { name: 'Login' }).click()
+  const loginButton = page.locator('button[type="submit"]')
+  await expect(loginButton).toHaveAccessibleName('Login')
+  await loginButton.click()
+  await expect(loginButton).toHaveAttribute('aria-busy', 'true')
+  await expect(loginButton).toHaveAccessibleName('Testing addresses…')
+  await expect(loginButton.locator('svg')).toBeVisible()
+  await expect(loginButton.locator('span:not(.sr-only)')).toHaveCount(0)
   const loginRequest = await loginRequestPromise
 
   expect(loginRequest.method()).toBe('POST')

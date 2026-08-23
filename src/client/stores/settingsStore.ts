@@ -47,6 +47,7 @@ export function getFontFamily(fontOption: FontOption, customFontFamily: string):
 export type SessionSortMode = 'status' | 'created' | 'manual'
 export type SessionSortDirection = 'asc' | 'desc'
 export type ShortcutModifier = 'ctrl-option' | 'ctrl-shift' | 'cmd-option' | 'cmd-shift'
+export type CodexSessionMode = 'app-server' | 'legacy-tui'
 
 export interface SystemUserPathPreferences {
   defaultProjectDir: string
@@ -197,6 +198,8 @@ interface SettingsState {
   setDefaultProjectDir: (dir: string) => void
   defaultCommand: string
   setDefaultCommand: (cmd: string) => void
+  codexSessionMode: CodexSessionMode
+  setCodexSessionMode: (mode: CodexSessionMode) => void
   lastProjectPath: string | null
   setLastProjectPath: (path: string) => void
   recentPaths: string[]
@@ -281,6 +284,8 @@ export const useSettingsStore = create<SettingsState>()(
       setDefaultProjectDir: (dir) => set({ defaultProjectDir: dir }),
       defaultCommand: DEFAULT_COMMAND,
       setDefaultCommand: (cmd) => set({ defaultCommand: cmd }),
+      codexSessionMode: 'app-server',
+      setCodexSessionMode: (mode) => set({ codexSessionMode: mode }),
       lastProjectPath: null,
       setLastProjectPath: (path) => set({ lastProjectPath: path }),
       recentPaths: [],
@@ -452,7 +457,7 @@ export const useSettingsStore = create<SettingsState>()(
     {
       name: 'agentboard-settings',
       storage: createJSONStorage(() => safeStorage),
-      version: 10,
+      version: 11,
       migrate: (persistedState: unknown, version: number) => {
         const state = persistedState as Record<string, unknown>
         if (version < 8) {
@@ -597,8 +602,15 @@ export const useSettingsStore = create<SettingsState>()(
           state.notifyOnCompletion = true
         }
 
-        if (version < 10) {
-          console.info(`[agentboard:settings] Migrated from v${version} to v10`)
+        if (
+          version < 11 ||
+          (state.codexSessionMode !== 'app-server' && state.codexSessionMode !== 'legacy-tui')
+        ) {
+          state.codexSessionMode = 'app-server'
+        }
+
+        if (version < 11) {
+          console.info(`[agentboard:settings] Migrated from v${version} to v11`)
         }
 
         return {

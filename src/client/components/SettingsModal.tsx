@@ -8,19 +8,29 @@ import {
   resolveSystemUserPathPreferences,
   useSettingsStore,
   type CommandPreset,
+  type CodexSessionMode,
   type FontOption,
   type SessionSortDirection,
   type SessionSortMode,
   type ShortcutModifier,
 } from '../stores/settingsStore'
-import { useThemeStore, type Theme } from '../stores/themeStore'
 import { HISTORY_MAX_AGE_MIN_HOURS, HISTORY_MAX_AGE_MAX_HOURS } from '@shared/types'
 import { getEffectiveModifier, getModifierDisplay } from '../utils/device'
 import { Switch } from './Switch'
 import { playPermissionSound, playIdleSound, primeAudio } from '../utils/sound'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import LanguageSelect from './LanguageSelect'
-import { requestCompletionNotificationPermission } from '../utils/completionNotification'
+import {
+  getCompletionNotificationPermissionState,
+  requestCompletionNotificationPermission,
+  sendFallbackNotificationTest,
+  sendWindowsNotificationTest,
+  type CompletionNotificationPermissionState,
+} from '../utils/completionNotification'
+import {
+  saveCloudSettingsNow,
+  type CloudSettingsStatus,
+} from '../hooks/useCloudSettings'
 
 interface SettingsChangeFlags {
   webglChanged: boolean
@@ -31,6 +41,8 @@ const EMPTY_SYSTEM_USERS: string[] = []
 interface SettingsModalProps {
   isOpen: boolean
   onClose: (flags?: SettingsChangeFlags) => void
+  authUsername?: string
+  cloudSettingsStatus?: CloudSettingsStatus
   systemUsers?: string[]
   systemUser?: string
   onSystemUserChange?: (username: string) => void
@@ -39,11 +51,13 @@ interface SettingsModalProps {
 export default function SettingsModal({
   isOpen,
   onClose,
+  authUsername,
+  cloudSettingsStatus = 'loading',
   systemUsers = EMPTY_SYSTEM_USERS,
   systemUser,
   onSystemUserChange,
 }: SettingsModalProps) {
-  const { t } = useAppTranslation()
+  const { t, i18n } = useAppTranslation()
   const selectedSystemUser = useSettingsStore((state) => state.selectedSystemUser)
   const setSelectedSystemUser = useSettingsStore((state) => state.setSelectedSystemUser)
   const legacyDefaultProjectDir = useSettingsStore((state) => state.defaultProjectDir)
@@ -111,14 +125,14 @@ export default function SettingsModal({
   const setShowSessionIdPrefix = useSettingsStore(
     (state) => state.setShowSessionIdPrefix
   )
-  const theme = useThemeStore((state) => state.theme)
-  const setTheme = useThemeStore((state) => state.setTheme)
   const soundOnPermission = useSettingsStore((state) => state.soundOnPermission)
   const setSoundOnPermission = useSettingsStore((state) => state.setSoundOnPermission)
   const soundOnIdle = useSettingsStore((state) => state.soundOnIdle)
   const setSoundOnIdle = useSettingsStore((state) => state.setSoundOnIdle)
   const notifyOnCompletion = useSettingsStore((state) => state.notifyOnCompletion)
   const setNotifyOnCompletion = useSettingsStore((state) => state.setNotifyOnCompletion)
+  const codexSessionMode = useSettingsStore((state) => state.codexSessionMode)
+  const setCodexSessionMode = useSettingsStore((state) => state.setCodexSessionMode)
 
   const [draftDir, setDraftDir] = useState(defaultProjectDir)
   const [draftPresets, setDraftPresets] = useState<CommandPreset[]>(commandPresets)
@@ -144,10 +158,18 @@ export default function SettingsModal({
   const [draftShowSessionIdPrefix, setDraftShowSessionIdSuffix] = useState(
     showSessionIdPrefix
   )
-  const [draftTheme, setDraftTheme] = useState<Theme>(theme)
   const [draftSoundOnPermission, setDraftSoundOnPermission] = useState(soundOnPermission)
   const [draftSoundOnIdle, setDraftSoundOnIdle] = useState(soundOnIdle)
   const [draftNotifyOnCompletion, setDraftNotifyOnCompletion] = useState(notifyOnCompletion)
+  const [draftCodexSessionMode, setDraftCodexSessionMode] =
+    useState<CodexSessionMode>(codexSessionMode)
+  const [notificationTestStatus, setNotificationTestStatus] = useState<
+    'idle' | 'sending' | 'windows-sent' | 'browser-sent' | 'unavailable'
+  >('idle')
+  const [notificationPermissionState, setNotificationPermissionState] =
+    useState<CompletionNotificationPermissionState>(() =>
+      getCompletionNotificationPermissionState()
+    )
   const [draftSystemUser, setDraftSystemUser] = useState(
     selectedSystemUser ?? systemUser ?? ''
   )
@@ -194,10 +216,12 @@ export default function SettingsModal({
       setDraftShowProjectName(showProjectName)
       setDraftShowLastUserMessage(showLastUserMessage)
       setDraftShowSessionIdSuffix(showSessionIdPrefix)
-      setDraftTheme(theme)
       setDraftSoundOnPermission(soundOnPermission)
       setDraftSoundOnIdle(soundOnIdle)
       setDraftNotifyOnCompletion(notifyOnCompletion)
+      setDraftCodexSessionMode(codexSessionMode)
+      setNotificationTestStatus('idle')
+      setNotificationPermissionState(getCompletionNotificationPermissionState())
       setShowAddForm(false)
       setNewLabel('')
       setNewCommand('')
@@ -277,10 +301,10 @@ export default function SettingsModal({
     showProjectName,
     showLastUserMessage,
     showSessionIdPrefix,
-    theme,
     soundOnPermission,
     soundOnIdle,
     notifyOnCompletion,
+    codexSessionMode,
     selectedSystemUser,
     systemUser,
     systemUsers,
@@ -306,7 +330,7 @@ export default function SettingsModal({
     return null
   }
 
-  const handleSubmit = (event: React.FormEvent) => {
+  const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault()
     const trimmedDir = draftDir.trim()
     const webglChanged = draftUseWebGL !== useWebGL
@@ -336,10 +360,18 @@ export default function SettingsModal({
     setShowProjectName(draftShowProjectName)
     setShowLastUserMessage(draftShowLastUserMessage)
     setShowSessionIdPrefix(draftShowSessionIdPrefix)
-    setTheme(draftTheme)
     setSoundOnPermission(draftSoundOnPermission)
     setSoundOnIdle(draftSoundOnIdle)
     setNotifyOnCompletion(draftNotifyOnCompletion)
+    setCodexSessionMode(draftCodexSessionMode)
+    if (systemUserChanged) {
+      try {
+        await saveCloudSettingsNow(draftSystemUser, authUsername)
+      } catch {
+        // The scoped pending snapshot remains in local storage and is retried
+        // before the target profile reads an older cloud copy after reload.
+      }
+    }
     onClose({ webglChanged })
     if (systemUserChanged) onSystemUserChange?.(draftSystemUser)
   }
@@ -447,37 +479,97 @@ export default function SettingsModal({
       .finally(() => setHistoryMaxAgeHoursLoading(false))
   }
 
+  const requestBrowserNotificationPermission = () => {
+    // Invoke requestPermission synchronously from the button/switch gesture.
+    // Deferring this behind a fetch or a generic page click lets browsers
+    // suppress the prompt as unsolicited.
+    const permissionRequest = requestCompletionNotificationPermission()
+    void permissionRequest.then(() => {
+      setNotificationPermissionState(getCompletionNotificationPermissionState())
+    })
+    return permissionRequest
+  }
+
+  const handleNotificationTest = () => {
+    setNotificationTestStatus('sending')
+    const permissionRequest = requestBrowserNotificationPermission()
+    const windowsTest = sendWindowsNotificationTest(i18n.language)
+    void Promise.all([windowsTest, permissionRequest]).then(async ([windowsSent, permitted]) => {
+      if (windowsSent) {
+        setNotificationTestStatus('windows-sent')
+        return
+      }
+      if (permitted && await sendFallbackNotificationTest(
+        t('settings.notificationTestTitle'),
+        t('settings.notificationTestBody')
+      )) {
+        setNotificationTestStatus('browser-sent')
+        return
+      }
+      setNotificationTestStatus('unavailable')
+    })
+  }
+
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-50 flex items-stretch justify-center bg-black/60 p-0 sm:items-center sm:p-4"
       onClick={(event) => {
         if (event.target === event.currentTarget) onClose()
       }}
     >
       <form
         onSubmit={handleSubmit}
-        className="w-full max-w-lg max-h-[90vh] flex flex-col border border-border bg-elevated"
+        className="flex h-[100dvh] w-full max-w-lg flex-col overflow-hidden border-0 bg-elevated sm:h-auto sm:max-h-[90vh] sm:border"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-modal-title"
+        data-testid="settings-modal"
       >
-        <div className="p-6 pb-0">
-          <h2 className="text-sm font-semibold uppercase tracking-wider text-primary text-balance">
+        <div className="flex items-center justify-between gap-4 px-4 pb-0 pt-[max(1rem,env(safe-area-inset-top))] sm:p-6 sm:pb-0">
+          <h2 id="settings-modal-title" className="text-sm font-semibold uppercase tracking-wider text-primary text-balance">
             {t('settings.title')}
           </h2>
-          <p className="mt-2 text-xs text-muted text-pretty">
-            {t('settings.description')}
-          </p>
+          <span
+            className={`text-[10px] ${cloudSettingsStatus === 'offline' ? 'text-danger' : 'text-muted'}`}
+            role="status"
+          >
+            {cloudSettingsStatus === 'synced'
+              ? t('settings.cloudSynced')
+              : cloudSettingsStatus === 'offline'
+                ? t('settings.cloudOffline')
+                : t('settings.cloudSyncing')}
+          </span>
         </div>
 
-        <div className="flex-1 overflow-y-auto px-6 pb-4">
+        <div className="mobile-scroll-y min-h-0 flex-1 overflow-y-auto px-4 pb-4 sm:px-6">
 
         <div className="mt-5 space-y-4">
           <div className="border-b border-border pb-4">
             <LanguageSelect id="settings-language" />
-            <p className="mt-1.5 text-[10px] leading-4 text-muted">
-              {t('settings.languageHelp')}
-            </p>
           </div>
           <div className="border-b border-border pb-4">
             <BackendAddressSettings enabled={isOpen} />
+          </div>
+          <div className="border-b border-border pb-4">
+            <label className="mb-2 block text-xs text-secondary">
+              {t('settings.codexSessionMode')}
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                type="button"
+                className={`btn ${draftCodexSessionMode === 'app-server' ? 'btn-primary' : ''}`}
+                onClick={() => setDraftCodexSessionMode('app-server')}
+              >
+                {t('settings.codexAppServer')}
+              </button>
+              <button
+                type="button"
+                className={`btn ${draftCodexSessionMode === 'legacy-tui' ? 'btn-primary' : ''}`}
+                onClick={() => setDraftCodexSessionMode('legacy-tui')}
+              >
+                {t('settings.codexLegacyTui')}
+              </button>
+            </div>
           </div>
           {systemUsers.length > 0 && (
             <div className="border-b border-border pb-4">
@@ -684,13 +776,13 @@ export default function SettingsModal({
                 {t('settings.manual')}
               </button>
             </div>
-            <p className="mt-1.5 text-[10px] text-muted">
-              {draftSortMode === 'status'
-                ? t('settings.statusOrderHelp')
-                : draftSortMode === 'manual'
-                  ? t('settings.manualOrderHelp')
-                  : t('settings.createdOrderHelp')}
-            </p>
+            {draftSortMode !== 'created' && (
+              <p className="mt-1.5 text-[10px] text-muted">
+                {draftSortMode === 'status'
+                  ? t('settings.statusOrderHelp')
+                  : t('settings.manualOrderHelp')}
+              </p>
+            )}
           </div>
 
           {draftSortMode === 'created' && (
@@ -722,36 +814,21 @@ export default function SettingsModal({
               {t('settings.sessionListDetails')}
             </label>
             <div className="flex items-center justify-between">
-              <div>
-                <div className="text-sm text-primary">{t('settings.projectName')}</div>
-                <div className="text-[10px] text-muted">
-                  {t('settings.projectNameHelp')}
-                </div>
-              </div>
+              <div className="text-sm text-primary">{t('settings.projectName')}</div>
               <Switch
                 checked={draftShowProjectName}
                 onCheckedChange={setDraftShowProjectName}
               />
             </div>
             <div className="flex items-center justify-between">
-              <div>
-                <div className="text-sm text-primary">{t('settings.lastUserMessage')}</div>
-                <div className="text-[10px] text-muted">
-                  {t('settings.lastUserMessageHelp')}
-                </div>
-              </div>
+              <div className="text-sm text-primary">{t('settings.lastUserMessage')}</div>
               <Switch
                 checked={draftShowLastUserMessage}
                 onCheckedChange={setDraftShowLastUserMessage}
               />
             </div>
             <div className="flex items-center justify-between">
-              <div>
-                <div className="text-sm text-primary">{t('settings.sessionIdPrefix')}</div>
-                <div className="text-[10px] text-muted">
-                  {t('settings.sessionIdPrefixHelp')}
-                </div>
-              </div>
+              <div className="text-sm text-primary">{t('settings.sessionIdPrefix')}</div>
               <Switch
                 checked={draftShowSessionIdPrefix}
                 onCheckedChange={setDraftShowSessionIdSuffix}
@@ -798,21 +875,67 @@ export default function SettingsModal({
                   {t('settings.completionNotificationHelp')}
                 </div>
               </div>
-              <Switch
-                checked={draftNotifyOnCompletion}
-                onCheckedChange={(checked) => {
-                  setDraftNotifyOnCompletion(checked)
-                  if (checked) void requestCompletionNotificationPermission()
-                }}
-              />
-            </div>
-            <div className="flex items-center justify-between">
-              <div className="flex-1">
-                <div className="text-sm text-primary">{t('settings.permissionSound')}</div>
-                <div className="text-[10px] text-muted">
-                  {t('settings.permissionSoundHelp')}
-                </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={notificationTestStatus === 'sending'}
+                  onClick={handleNotificationTest}
+                  className="btn text-xs px-2 py-1"
+                >
+                  {notificationTestStatus === 'sending'
+                    ? t('settings.notificationTestSending')
+                    : t('settings.test')}
+                </button>
+                <Switch
+                  checked={draftNotifyOnCompletion}
+                  onCheckedChange={(checked) => {
+                    setDraftNotifyOnCompletion(checked)
+                    if (checked) requestBrowserNotificationPermission()
+                  }}
+                />
               </div>
+            </div>
+            {notificationPermissionState === 'default' && (
+              <button
+                type="button"
+                className="btn w-full px-3 py-2 text-xs"
+                onClick={requestBrowserNotificationPermission}
+              >
+                {t('settings.allowBrowserNotifications')}
+              </button>
+            )}
+            {notificationPermissionState !== 'default' && notificationPermissionState !== 'native' && (
+              <p
+                role="status"
+                className={`text-[10px] ${
+                  notificationPermissionState === 'granted' ? 'text-working' : 'text-approval'
+                }`}
+              >
+                {t(`settings.browserNotificationPermission${
+                  notificationPermissionState === 'granted'
+                    ? 'Granted'
+                    : notificationPermissionState === 'denied'
+                      ? 'Denied'
+                      : 'Unsupported'
+                }`)}
+              </p>
+            )}
+            {notificationTestStatus !== 'idle' && notificationTestStatus !== 'sending' && (
+              <p
+                role="status"
+                className={`text-[10px] ${
+                  notificationTestStatus !== 'unavailable' ? 'text-working' : 'text-approval'
+                }`}
+              >
+                {t(notificationTestStatus === 'windows-sent'
+                  ? 'settings.notificationTestSent'
+                  : notificationTestStatus === 'browser-sent'
+                    ? 'settings.notificationTestBrowserSent'
+                    : 'settings.notificationTestUnavailable')}
+              </p>
+            )}
+            <div className="flex items-center justify-between">
+              <div className="flex-1 text-sm text-primary">{t('settings.permissionSound')}</div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -831,12 +954,7 @@ export default function SettingsModal({
               </div>
             </div>
             <div className="flex items-center justify-between">
-              <div className="flex-1">
-                <div className="text-sm text-primary">{t('settings.idleSound')}</div>
-                <div className="text-[10px] text-muted">
-                  {t('settings.idleSoundHelp')}
-                </div>
-              </div>
+              <div className="flex-1 text-sm text-primary">{t('settings.idleSound')}</div>
               <div className="flex items-center gap-2">
                 <button
                   type="button"
@@ -971,9 +1089,6 @@ export default function SettingsModal({
             <div className="mt-4 flex items-center justify-between">
               <div>
                 <div className="text-sm text-primary">{t('settings.letterSpacing')}</div>
-                <div className="text-[10px] text-muted">
-                  {t('settings.letterSpacingHelp')}
-                </div>
               </div>
               <div className="flex items-center gap-2">
                 <input
@@ -993,9 +1108,6 @@ export default function SettingsModal({
               <div className="flex items-center justify-between">
                 <div>
                   <div className="text-sm text-primary">{t('settings.fontFamily')}</div>
-                  <div className="text-[10px] text-muted">
-                    {t('settings.fontFamilyHelp')}
-                  </div>
                 </div>
                 <select
                   value={draftFontOption}
@@ -1019,18 +1131,6 @@ export default function SettingsModal({
               )}
             </div>
 
-            <div className="mt-4 flex items-center justify-between">
-              <div>
-                <div className="text-sm text-primary">{t('settings.darkMode')}</div>
-                <div className="text-[10px] text-muted">
-                  {t('settings.darkModeHelp')}
-                </div>
-              </div>
-              <Switch
-                checked={draftTheme === 'dark'}
-                onCheckedChange={(checked) => setDraftTheme(checked ? 'dark' : 'light')}
-              />
-            </div>
           </div>
 
           <div className="border-t border-border pt-4">
@@ -1063,7 +1163,7 @@ export default function SettingsModal({
 
         </div>
 
-        <div className="flex justify-end gap-2 p-6 pt-4 border-t border-border bg-elevated">
+        <div className="flex justify-end gap-2 border-t border-border bg-elevated px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 sm:p-6 sm:pt-4">
           <button type="button" onClick={() => onClose()} className="btn">
             {t('settings.cancel')}
           </button>

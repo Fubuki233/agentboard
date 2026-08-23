@@ -3,13 +3,10 @@
   <string name="app_name">Agentboard</string>
   <string name="server_title">Agentboard 服务器</string>
   <string name="server_not_configured">未配置内置服务器地址，请使用地址 1 和地址 2 重新构建应用。</string>
-  <string name="selecting_fastest_server">正在选择最快的 Agentboard 服务器…</string>
-  <plurals name="server_candidates">
-    <item quantity="other">正在并行测试 %d 个地址</item>
-  </plurals>
   <string name="retry">重试</string>
   <string name="download_started">已开始下载</string>
   <string name="download_failed">无法下载此文件</string>
+  <string name="file_chooser_failed">无法打开系统文件选择器</string>
   <string name="storage_permission_required">下载文件需要存储权限</string>
   <string name="no_server_available">两个内置服务器地址均无法访问，请检查网络后重试。</string>
   <string name="load_failed">无法加载 Agentboard，请检查地址和网络。</string>

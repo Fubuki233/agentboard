@@ -18,13 +18,13 @@ import { useThemeStore } from './stores/themeStore'
 import { useWebSocket } from './hooks/useWebSocket'
 import { invalidateSnapshotCache } from './hooks/useTerminal'
 import { useVisualViewport } from './hooks/useVisualViewport'
+import { useCloudSettings } from './hooks/useCloudSettings'
 import { sortSessions } from './utils/sessions'
 import { flushSync } from 'react-dom'
 import { setClientLogLevel } from './utils/clientLog'
 import { getEffectiveModifier, matchesModifier } from './utils/device'
 import { playPermissionSound, playIdleSound, primeAudio, needsUserGesture } from './utils/sound'
 import {
-  requestCompletionNotificationPermission,
   sendCompletionNotification,
 } from './utils/completionNotification'
 import { useAppTranslation } from './i18n/useAppTranslation'
@@ -115,6 +115,11 @@ export default function App({
 
   const theme = useThemeStore((state) => state.theme)
   const settingsHydrated = useSettingsHasHydrated()
+  const cloudSettingsStatus = useCloudSettings({
+    authUsername,
+    systemUser,
+    enabled: settingsHydrated,
+  })
   const legacyDefaultProjectDir = useSettingsStore(
     (state) => state.defaultProjectDir
   )
@@ -152,31 +157,23 @@ export default function App({
   const hostFilters = useSettingsStore((state) => state.hostFilters)
   const soundOnPermission = useSettingsStore((state) => state.soundOnPermission)
   const soundOnIdle = useSettingsStore((state) => state.soundOnIdle)
-  const notifyOnCompletion = useSettingsStore((state) => state.notifyOnCompletion)
 
   const notifyCompletion = useCallback((session: Session) => {
     const title = session.agentSessionName?.trim() || session.name.trim() || 'Agentboard'
     const body = session.activitySummary?.trim() || t('settings.completionFallback')
-    void sendCompletionNotification({ sessionId: session.id, title, body })
-  }, [t])
+    void sendCompletionNotification({
+      sessionId: session.id,
+      systemUser: session.systemUser || systemUser || '',
+      title,
+      body,
+    })
+  }, [systemUser, t])
 
   const connectionEpoch = useSessionStore((state) => state.connectionEpoch)
   const { sendMessage, subscribe, getConnectionEpoch } = useWebSocket()
 
   // Handle mobile keyboard viewport adjustments
   useVisualViewport()
-
-  // Browsers only allow the permission prompt from a user gesture. The native
-  // Android bridge requests its own permission and returns immediately here.
-  useEffect(() => {
-    if (!notifyOnCompletion || typeof document === 'undefined') return
-    if (typeof document.addEventListener !== 'function') return
-    const requestPermission = () => {
-      void requestCompletionNotificationPermission()
-    }
-    document.addEventListener('pointerdown', requestPermission, { once: true, passive: true })
-    return () => document.removeEventListener('pointerdown', requestPermission)
-  }, [notifyOnCompletion])
 
   // Prime audio on user interaction. Persistent listener (not once) because Safari
   // suspends AudioContext after sleep/wake and needs a fresh gesture to resume.
@@ -966,7 +963,20 @@ export default function App({
     command?: string,
     host?: string
   ) => {
-    sendMessage({ type: 'session-create', projectPath, name, command, host })
+    const codexSessionMode = useSettingsStore.getState().codexSessionMode
+    const isCodex = /(?:^|[/\\])codex(?:\s|$)/i.test(command?.trim() || '')
+    sendMessage({
+      type: 'session-create',
+      projectPath,
+      name,
+      command,
+      host,
+      transport: isCodex
+        ? codexSessionMode === 'app-server'
+          ? 'codex-app-server'
+          : 'legacy-tui'
+        : undefined,
+    })
     if (!host) setSystemUserLastProjectPath(systemUser, projectPath)
   }
 
@@ -994,7 +1004,8 @@ export default function App({
     sendMessage({
       type: 'session-create',
       projectPath: session.projectPath,
-      command: session.command || undefined,
+      command: session.launchCommand || session.command || undefined,
+      transport: session.transport,
       host: session.remote && session.host && !isRoutedSystemUserSession
         ? session.host
         : undefined,
@@ -1024,7 +1035,7 @@ export default function App({
   }, [hostStatuses, hostLabel])
 
   return (
-    <div className="flex h-full overflow-hidden">
+    <div className="flex h-full min-w-0 overflow-hidden">
       {/* Left column: header + sidebar - always hidden on mobile (drawer handles it) */}
       <div
         className="hidden h-full flex-col md:flex md:shrink-0"
@@ -1120,6 +1131,8 @@ export default function App({
       <SettingsModal
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
+        authUsername={authUsername}
+        cloudSettingsStatus={cloudSettingsStatus}
         systemUsers={systemUsers}
         systemUser={systemUser}
         onSystemUserChange={onSystemUserChange}

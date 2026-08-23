@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.app.DownloadManager
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
 import android.graphics.drawable.GradientDrawable
@@ -16,6 +17,8 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.WindowInsets
 import android.webkit.CookieManager
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
@@ -38,6 +41,7 @@ class MainActivity : Activity() {
   private var activeServerUrl: String? = null
   private var selectionGeneration = 0
   private var pendingDownload: WebDownload? = null
+  private var pendingFileChooser: ValueCallback<Array<Uri>>? = null
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -52,6 +56,25 @@ class MainActivity : Activity() {
     serverSelectionExecutor.shutdownNow()
     destroyWebView()
     super.onDestroy()
+  }
+
+  override fun onPause() {
+    webView?.onPause()
+    super.onPause()
+  }
+
+  override fun onResume() {
+    super.onResume()
+    val browser = webView ?: return
+    browser.onResume()
+    browser.post {
+      if (!isFinishing && !isDestroyed && webView === browser) {
+        browser.evaluateJavascript(
+          "window.dispatchEvent(new Event('agentboard:native-resume'))",
+          null,
+        )
+      }
+    }
   }
 
   @Deprecated("Handled for the minimum supported Android versions")
@@ -84,6 +107,20 @@ class MainActivity : Activity() {
     } else {
       Toast.makeText(this, R.string.storage_permission_required, Toast.LENGTH_LONG).show()
     }
+  }
+
+  @Deprecated("Handled for the minimum supported Android versions")
+  @Suppress("DEPRECATION")
+  override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+    if (requestCode == FILE_CHOOSER_REQUEST) {
+      val callback = pendingFileChooser
+      pendingFileChooser = null
+      callback?.onReceiveValue(
+        WebChromeClient.FileChooserParams.parseResult(resultCode, data),
+      )
+      return
+    }
+    super.onActivityResult(requestCode, resultCode, data)
   }
 
   private fun showSetup(messageRes: Int = R.string.server_not_configured) {
@@ -151,23 +188,7 @@ class MainActivity : Activity() {
       setPadding(dp(24), dp(24), dp(24), dp(24))
       setBackgroundColor(BACKGROUND)
     }
-    content.addView(ProgressBar(this), wrapWidth(wrapHeight()).withBottomMargin(dp(18)))
-    content.addView(TextView(this).apply {
-      text = getString(R.string.selecting_fastest_server)
-      textSize = 16f
-      gravity = Gravity.CENTER
-      setTextColor(TEXT_PRIMARY)
-    }, matchWidth(wrapHeight()).withBottomMargin(dp(8)))
-    content.addView(TextView(this).apply {
-      text = resources.getQuantityString(
-        R.plurals.server_candidates,
-        configuredServerUrls.size,
-        configuredServerUrls.size,
-      )
-      textSize = 12f
-      gravity = Gravity.CENTER
-      setTextColor(TEXT_SECONDARY)
-    }, matchWidth(wrapHeight()))
+    content.addView(ProgressBar(this), wrapWidth(wrapHeight()))
     setRootContent(content)
   }
 
@@ -215,6 +236,30 @@ class MainActivity : Activity() {
         ) {
           if (request.isForMainFrame && errorResponse.statusCode >= 500) {
             showLoadError(activeServerUrl ?: serverUrl)
+          }
+        }
+      }
+      webChromeClient = object : WebChromeClient() {
+        override fun onShowFileChooser(
+          webView: WebView,
+          filePathCallback: ValueCallback<Array<Uri>>,
+          fileChooserParams: FileChooserParams,
+        ): Boolean {
+          pendingFileChooser?.onReceiveValue(null)
+          pendingFileChooser = filePathCallback
+          return try {
+            @Suppress("DEPRECATION")
+            startActivityForResult(fileChooserParams.createIntent(), FILE_CHOOSER_REQUEST)
+            true
+          } catch (_: Exception) {
+            pendingFileChooser = null
+            filePathCallback.onReceiveValue(null)
+            Toast.makeText(
+              this@MainActivity,
+              R.string.file_chooser_failed,
+              Toast.LENGTH_LONG,
+            ).show()
+            true
           }
         }
       }
@@ -285,6 +330,8 @@ class MainActivity : Activity() {
   }
 
   private fun destroyWebView() {
+    pendingFileChooser?.onReceiveValue(null)
+    pendingFileChooser = null
     webView?.apply {
       stopLoading()
       removeJavascriptInterface("ReactNativeWebView")
@@ -362,6 +409,7 @@ class MainActivity : Activity() {
   companion object {
     private const val NOTIFICATION_PERMISSION_REQUEST = 1001
     private const val STORAGE_PERMISSION_REQUEST = 1002
+    private const val FILE_CHOOSER_REQUEST = 1003
     private val BACKGROUND = Color.rgb(15, 23, 42)
     private val TEXT_PRIMARY = Color.rgb(248, 250, 252)
     private val TEXT_SECONDARY = Color.rgb(148, 163, 184)

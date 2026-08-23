@@ -3,6 +3,7 @@ import bash from 'highlight.js/lib/languages/bash'
 import cpp from 'highlight.js/lib/languages/cpp'
 import csharp from 'highlight.js/lib/languages/csharp'
 import css from 'highlight.js/lib/languages/css'
+import diff from 'highlight.js/lib/languages/diff'
 import go from 'highlight.js/lib/languages/go'
 import java from 'highlight.js/lib/languages/java'
 import javascript from 'highlight.js/lib/languages/javascript'
@@ -23,6 +24,7 @@ hljs.registerLanguage('bash', bash)
 hljs.registerLanguage('cpp', cpp)
 hljs.registerLanguage('csharp', csharp)
 hljs.registerLanguage('css', css)
+hljs.registerLanguage('diff', diff)
 hljs.registerLanguage('go', go)
 hljs.registerLanguage('java', java)
 hljs.registerLanguage('javascript', javascript)
@@ -60,6 +62,28 @@ const LANGUAGE_ALIASES: Record<string, string> = {
   yml: 'yaml',
 }
 
+const AUTO_DETECT_LANGUAGES = [
+  'bash',
+  'cpp',
+  'csharp',
+  'css',
+  'diff',
+  'go',
+  'java',
+  'javascript',
+  'json',
+  'kotlin',
+  'php',
+  'python',
+  'ruby',
+  'rust',
+  'sql',
+  'swift',
+  'typescript',
+  'xml',
+  'yaml',
+]
+
 export interface HighlightedMarkdownCode {
   html: string
   language: string
@@ -73,10 +97,26 @@ export function markdownCodeLanguage(className?: string): string | null {
 
 export function highlightMarkdownCode(
   source: string,
-  className?: string
+  className?: string,
+  autoDetect = false
 ): HighlightedMarkdownCode | null {
   const language = markdownCodeLanguage(className)
-  if (!language || !hljs.getLanguage(language)) return null
+  if (language) return highlightSourceCode(source, language)
+  if (!autoDetect) return null
+
+  const result = hljs.highlightAuto(source, AUTO_DETECT_LANGUAGES)
+  return result.language
+    ? { language: result.language, html: result.value }
+    : null
+}
+
+export function highlightSourceCode(
+  source: string,
+  requestedLanguage: string
+): HighlightedMarkdownCode | null {
+  const normalized = requestedLanguage.toLowerCase()
+  const language = LANGUAGE_ALIASES[normalized] ?? normalized
+  if (!hljs.getLanguage(language)) return null
   return {
     language,
     // highlight.js escapes source text before adding its own span markup.

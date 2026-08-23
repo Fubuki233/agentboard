@@ -1,11 +1,17 @@
 export interface CompletionNotificationPayload {
   sessionId: string
+  systemUser?: string
   title: string
   body: string
 }
 interface NativeWebViewBridge {
   postMessage: (message: string) => void
 }
+
+export type CompletionNotificationPermissionState =
+  | NotificationPermission
+  | 'native'
+  | 'unsupported'
 
 declare global {
   interface Window {
@@ -18,6 +24,12 @@ function getNativeBridge(): NativeWebViewBridge | undefined {
   return window.ReactNativeWebView
 }
 
+export function getCompletionNotificationPermissionState(): CompletionNotificationPermissionState {
+  if (getNativeBridge()) return 'native'
+  if (typeof Notification === 'undefined') return 'unsupported'
+  return Notification.permission
+}
+
 export async function requestCompletionNotificationPermission(): Promise<boolean> {
   if (getNativeBridge()) return true
   if (typeof Notification === 'undefined') return false
@@ -26,7 +38,7 @@ export async function requestCompletionNotificationPermission(): Promise<boolean
   return (await Notification.requestPermission()) === 'granted'
 }
 
-export async function sendCompletionNotification(
+async function showClientNotification(
   payload: CompletionNotificationPayload
 ): Promise<boolean> {
   const bridge = getNativeBridge()
@@ -43,16 +55,83 @@ export async function sendCompletionNotification(
   }
 
   const tag = `agentboard-completion-${payload.sessionId}-${Date.now()}`
-  const registration = await navigator.serviceWorker?.getRegistration?.()
+  let registration: ServiceWorkerRegistration | undefined
+  try {
+    registration = typeof navigator !== 'undefined'
+      ? await navigator.serviceWorker?.getRegistration?.()
+      : undefined
+  } catch {
+    // A stale or blocked service worker must not prevent the direct browser fallback.
+  }
   if (registration) {
-    await registration.showNotification(payload.title, {
-      body: payload.body,
-      tag,
-      data: { sessionId: payload.sessionId },
-    })
-    return true
+    try {
+      await registration.showNotification(payload.title, {
+        body: payload.body,
+        tag,
+        data: { sessionId: payload.sessionId },
+      })
+      return true
+    } catch {
+      // Browsers can reject a stale service worker registration even after
+      // notification permission is granted. Try the page Notification API.
+    }
   }
 
-  new Notification(payload.title, { body: payload.body, tag })
-  return true
+  try {
+    new Notification(payload.title, { body: payload.body, tag })
+    return true
+  } catch {
+    return false
+  }
+}
+
+export function sendFallbackNotificationTest(
+  title: string,
+  body: string
+): Promise<boolean> {
+  return showClientNotification({
+    sessionId: 'notification-test',
+    title,
+    body,
+  })
+}
+
+export async function sendCompletionNotification(
+  payload: CompletionNotificationPayload
+): Promise<boolean> {
+  if (getNativeBridge()) return showClientNotification(payload)
+
+  try {
+    const response = await fetch('/api/notifications/completion', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        sessionId: payload.sessionId,
+        systemUser: payload.systemUser ?? '',
+      }),
+    })
+    if (response.ok) {
+      const result = await response.json() as { delivered?: boolean }
+      if (result.delivered) return true
+    }
+  } catch {
+    // Fall back to the browser notification API below.
+  }
+
+  return showClientNotification(payload)
+}
+
+export async function sendWindowsNotificationTest(language: string): Promise<boolean> {
+  try {
+    const response = await fetch('/api/notifications/windows/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ language }),
+    })
+    if (!response.ok) return false
+    const result = await response.json() as { delivered?: boolean }
+    return result.delivered === true
+  } catch {
+    return false
+  }
 }

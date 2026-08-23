@@ -15,6 +15,7 @@ import {
   initDatabase,
   type AgentSessionRecord,
   type ClaimCurrentWindowPatch,
+  type SettingsClientType,
 } from './db'
 import { LogPoller } from './logPoller'
 import { resolveAgentSessionDisplayName, toAgentSession } from './agentSessions'
@@ -87,6 +88,10 @@ import {
   REMOTE_SYSTEM_USER_PATH_RESOLVE_SCRIPT,
 } from './systemUserPaths'
 import { registerFileManagerRoutes } from './fileManager'
+import { WindowsNotificationService } from './windowsNotification'
+import { extractSessionModel } from './sessionModel'
+import { CodexAppSessionManager } from './codex/CodexAppSessionManager'
+import { CodexThreadTitleStore } from './codexThreadTitles'
 
 function checkPortAvailable(port: number): void {
   let result: ReturnType<typeof Bun.spawnSync>
@@ -556,6 +561,7 @@ app.use('/api/*', async (c, next) => {
   if (auth.required) c.header('Cache-Control', 'no-store')
 })
 const db = initDatabase()
+const windowsNotifications = new WindowsNotificationService()
 
 // Read mouse mode setting from DB (default: true)
 const TMUX_MOUSE_MODE_KEY = 'tmux_mouse_mode'
@@ -1246,10 +1252,13 @@ export function hydrateSessionsWithAgentSessions(
       db.updateSession(agentSession.sessionId, { displayName: session.name })
       agentSession.displayName = session.name
     }
+    const agentType = session.agentType ?? agentSession.agentType
     return {
       ...session,
       // Use log-based agentType if command-based detection failed
-      agentType: session.agentType ?? agentSession.agentType,
+      agentType,
+      launchCommand: agentSession.launchCommand ?? session.launchCommand,
+      model: extractSessionModel(agentSession.logFilePath, agentType) ?? session.model,
       agentSessionId: agentSession.sessionId,
       agentSessionName: resolveAgentSessionDisplayName(agentSession),
       logFilePath: agentSession.logFilePath,
@@ -1694,11 +1703,146 @@ app.get('/api/backend-addresses', (c) => {
   })
 })
 
+const MAX_USER_SETTINGS_BYTES = 128 * 1024
+
+function resolveSettingsClientType(value: unknown): SettingsClientType | null {
+  return value === 'mobile' || value === 'web' ? value : null
+}
+
+app.get('/api/user-settings', (c) => {
+  const identity = auth.authenticate(c.req.raw)
+  const authUsername = identity.username
+  const requestedSystemUser = c.req.query('systemUser')?.trim()
+  const systemUser = requestedSystemUser
+    ? resolveAllowedSystemUser(requestedSystemUser)
+    : null
+  const clientType = resolveSettingsClientType(c.req.query('clientType'))
+  if (!authUsername || !systemUser || !clientType) {
+    return c.json({ error: 'A valid systemUser and clientType are required.' }, 400)
+  }
+
+  const record = db.getUserSettings(authUsername, systemUser, clientType)
+  if (!record) {
+    return c.json({ settings: null, updatedAt: null })
+  }
+
+  try {
+    return c.json({
+      settings: JSON.parse(record.settingsJson) as unknown,
+      updatedAt: record.updatedAt,
+    })
+  } catch (error) {
+    logger.warn('user_settings_parse_failed', {
+      authUsername,
+      systemUser,
+      clientType,
+      message: error instanceof Error ? error.message : String(error),
+    })
+    return c.json({ error: 'Stored settings are invalid.' }, 500)
+  }
+})
+
+app.put('/api/user-settings', async (c) => {
+  const identity = auth.authenticate(c.req.raw)
+  const authUsername = identity.username
+  let rawBody: string
+  try {
+    rawBody = await c.req.text()
+  } catch {
+    return c.json({ error: 'Invalid request body.' }, 400)
+  }
+  if (new TextEncoder().encode(rawBody).byteLength > MAX_USER_SETTINGS_BYTES) {
+    return c.json({ error: 'Settings payload is too large.' }, 413)
+  }
+
+  let body: {
+    systemUser?: unknown
+    clientType?: unknown
+    settings?: unknown
+  }
+  try {
+    body = JSON.parse(rawBody) as typeof body
+  } catch {
+    return c.json({ error: 'Invalid request body.' }, 400)
+  }
+
+  const requestedSystemUser = typeof body.systemUser === 'string'
+    ? body.systemUser.trim()
+    : ''
+  const systemUser = requestedSystemUser
+    ? resolveAllowedSystemUser(requestedSystemUser)
+    : null
+  const clientType = resolveSettingsClientType(body.clientType)
+  if (
+    !authUsername ||
+    !systemUser ||
+    !clientType ||
+    !body.settings ||
+    typeof body.settings !== 'object' ||
+    Array.isArray(body.settings)
+  ) {
+    return c.json({ error: 'A valid systemUser, clientType, and settings object are required.' }, 400)
+  }
+
+  const record = db.setUserSettings(
+    authUsername,
+    systemUser,
+    clientType,
+    JSON.stringify(body.settings)
+  )
+  return c.json({ settings: body.settings, updatedAt: record.updatedAt })
+})
+
 app.get('/api/health', (c) => {
   c.header('Access-Control-Allow-Origin', '*')
   c.header('Timing-Allow-Origin', '*')
   return c.json({ ok: true })
 })
+app.get('/api/notifications/windows/status', (c) => c.json({
+  available: windowsNotifications.isAvailable(),
+}))
+
+app.post('/api/notifications/completion', async (c) => {
+  let body: { sessionId?: unknown; systemUser?: unknown }
+  try {
+    body = await c.req.json()
+  } catch {
+    return c.json({ error: 'Invalid request body.' }, 400)
+  }
+  if (typeof body.sessionId !== 'string' || !isValidSessionId(body.sessionId)) {
+    return c.json({ error: 'Invalid session id.' }, 400)
+  }
+  const session = registry.get(body.sessionId)
+  if (!session) return c.json({ error: 'Session not found.' }, 404)
+  const owner = getSessionSystemUser(session, config.localSystemUser)
+  if (typeof body.systemUser !== 'string' || body.systemUser !== owner) {
+    return c.json({ error: 'System user does not own this session.' }, 403)
+  }
+  const title = session.agentSessionName?.trim() || session.name.trim() || 'Agentboard'
+  const summary = session.activitySummary?.trim() || 'The agent finished its current work cycle.'
+  return c.json({
+    channel: 'windows-native',
+    ...windowsNotifications.send(`completion:${session.id}`, title, summary),
+  })
+})
+
+app.post('/api/notifications/windows/test', async (c) => {
+  let language = 'en'
+  try {
+    const body = await c.req.json<{ language?: unknown }>()
+    if (body.language === 'zh-CN') language = 'zh-CN'
+  } catch {
+    // The test notification has no required request fields.
+  }
+  const summary = language === 'zh-CN'
+    ? 'Windows 原生通知工作正常。'
+    : 'Windows native notifications are working.'
+  return c.json({
+    channel: 'windows-native',
+    ...windowsNotifications.send('test', 'Agentboard', summary),
+  })
+})
+
 app.get('/api/sessions', (c) => {
   const systemUser = resolveAllowedSystemUser(c.req.query('systemUser'))
   if (!systemUser) return c.json({ error: 'System user is not allowed' }, 403)
@@ -2818,6 +2962,21 @@ function broadcast(message: ServerMessage) {
       case 'session-removed':
         if (sessionOwnerById.get(message.sessionId) !== socket.data.systemUser) scoped = null
         break
+      case 'agent-snapshot': {
+        const session = registry.get(message.snapshot.sessionId)
+        if (!session || !canSocketAccessSession(socket, session)) scoped = null
+        break
+      }
+      case 'agent-delta': {
+        const session = registry.get(message.delta.sessionId)
+        if (!session || !canSocketAccessSession(socket, session)) scoped = null
+        break
+      }
+      case 'agent-request': {
+        const session = registry.get(message.sessionId)
+        if (!session || !canSocketAccessSession(socket, session)) scoped = null
+        break
+      }
       case 'host-status':
         scoped = {
           type: 'host-status',
@@ -2852,6 +3011,116 @@ function broadcast(message: ServerMessage) {
 
 function send(ws: ServerWebSocket<WSData>, message: ServerMessage) {
   ws.send(JSON.stringify(message))
+}
+
+const codexAppThreadTitles = new CodexThreadTitleStore(config.codexHomeDir)
+const codexAppSessions = new CodexAppSessionManager({
+  onSnapshot: (snapshot) => {
+    broadcast({ type: 'agent-snapshot', snapshot })
+  },
+  onDelta: (delta) => {
+    broadcast({ type: 'agent-delta', delta })
+  },
+  onSessionPatch: (sessionId, patch) => {
+    const session = registry.get(sessionId)
+    if (!session) return
+    if (patch.agentThreadId && patch.agentThreadId !== session.agentThreadId) {
+      try {
+        sessionManager.setWindowOption(
+          session.tmuxWindow,
+          '@agentboard_thread_id',
+          patch.agentThreadId
+        )
+      } catch (error) {
+        logger.warn('codex_app_server_thread_persist_failed', {
+          sessionId,
+          error: error instanceof Error ? error.message : String(error),
+        })
+      }
+    }
+    registry.updateSession(sessionId, patch)
+  },
+  resolveThreadTitle: (threadId) => codexAppThreadTitles.get(threadId),
+})
+
+function isCodexLaunchCommand(command: string | undefined): boolean {
+  const launch = command?.trim() || 'claude'
+  return /(?:^|[/\\])codex(?:\s|$)/i.test(launch)
+}
+
+async function handleCodexAppServerCreate(
+  projectPath: string,
+  name: string | undefined,
+  originalCommand: string | undefined,
+  ws: ServerWebSocket<WSData>
+): Promise<void> {
+  // The backend owns the structured App Server over stdio. The tmux window is
+  // only a durable session marker and never renders the Codex TUI. After a
+  // backend restart, the persisted thread id is resumed in a fresh process.
+  const endpoint = 'stdio://'
+  const appServerCommand = 'sleep infinity'
+
+  let created: Session
+  try {
+    created = stampLocalSession(sessionManager.createWindow(
+      projectPath,
+      name,
+      appServerCommand
+    ))
+    sessionManager.setWindowOption(
+      created.tmuxWindow,
+      '@agentboard_transport',
+      'codex-app-server'
+    )
+    sessionManager.setWindowOption(
+      created.tmuxWindow,
+      '@agentboard_app_server_socket',
+      endpoint
+    )
+  } catch (error) {
+    send(ws, {
+      type: 'error',
+      message: error instanceof Error ? error.message : 'Unable to create Codex App Server session',
+    })
+    return
+  }
+
+  created = {
+    ...created,
+    agentType: 'codex',
+    transport: 'codex-app-server',
+    appServerSocket: endpoint,
+    launchCommand: originalCommand?.trim() || 'codex',
+    model: readCodexModelFlag(originalCommand),
+    status: 'unknown',
+  }
+  refreshGeneration += 1
+  registry.replaceSessions([
+    created,
+    ...registry.getAll().filter((session) => session.id !== created.id),
+  ])
+  send(ws, { type: 'session-created', session: created })
+
+  try {
+    await codexAppSessions.attach(created)
+    refreshSessions()
+  } catch (error) {
+    logger.error('codex_app_server_create_failed', {
+      sessionId: created.id,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    send(ws, {
+      type: 'error',
+      message: error instanceof Error
+        ? `Codex App Server failed: ${error.message}`
+        : 'Codex App Server failed to initialize',
+    })
+  }
+}
+
+function readCodexModelFlag(command: string | undefined): string | undefined {
+  const match = command?.match(/(?:^|\s)(?:--model(?:=|\s+)|-m\s+)["']?([^\s"']+)/)
+  return match?.[1]?.trim() || undefined
 }
 
 function fireAndForget(promise: Promise<unknown>, context: string): void {
@@ -2925,6 +3194,23 @@ function handleMessage(
         )
       } else if (message.host) {
         fireAndForget(handleRemoteCreate(message.host, message.projectPath, message.name, message.command, ws), 'handleRemoteCreate')
+      } else if (message.transport === 'codex-app-server') {
+        if (!isCodexLaunchCommand(message.command)) {
+          send(ws, {
+            type: 'error',
+            message: 'Codex App Server mode is only available for Codex sessions',
+          })
+          return
+        }
+        fireAndForget(
+          handleCodexAppServerCreate(
+            message.projectPath,
+            message.name,
+            message.command,
+            ws
+          ),
+          'handleCodexAppServerCreate'
+        )
       } else {
         try {
           const created = stampLocalSession(sessionManager.createWindow(
@@ -2947,6 +3233,73 @@ function handleMessage(
         }
       }
       return
+    case 'agent-attach': {
+      const session = registry.get(message.sessionId)
+      if (!session || session.transport !== 'codex-app-server') {
+        send(ws, { type: 'error', message: 'Codex App Server session not found' })
+        return
+      }
+      fireAndForget(
+        codexAppSessions.attach(session).then((snapshot) => {
+          send(ws, { type: 'agent-snapshot', snapshot })
+        }),
+        'codexAppSessions.attach'
+      )
+      return
+    }
+    case 'agent-detach':
+      codexAppSessions.detach(message.sessionId)
+      return
+    case 'agent-sync': {
+      const session = registry.get(message.sessionId)
+      if (!session || session.transport !== 'codex-app-server') return
+      fireAndForget(
+        codexAppSessions.sync(session, message.revision).then((snapshot) => {
+          if (snapshot) send(ws, { type: 'agent-snapshot', snapshot })
+        }),
+        'codexAppSessions.sync'
+      )
+      return
+    }
+    case 'agent-turn-start': {
+      const session = registry.get(message.sessionId)
+      if (!session || session.transport !== 'codex-app-server') {
+        send(ws, { type: 'error', message: 'Codex App Server session not found' })
+        return
+      }
+      fireAndForget(
+        codexAppSessions.startTurn(
+          session,
+          message.text,
+          message.attachments,
+          message.model,
+          message.clientUserMessageId
+        ),
+        'codexAppSessions.startTurn'
+      )
+      return
+    }
+    case 'agent-turn-interrupt': {
+      const session = registry.get(message.sessionId)
+      if (!session || session.transport !== 'codex-app-server') return
+      fireAndForget(
+        codexAppSessions.interrupt(session),
+        'codexAppSessions.interrupt'
+      )
+      return
+    }
+    case 'agent-request-response': {
+      const session = registry.get(message.sessionId)
+      if (!session || session.transport !== 'codex-app-server') return
+      fireAndForget(
+        codexAppSessions.respond(session, message.requestId, {
+          decision: message.decision,
+          answers: message.answers,
+        }),
+        'codexAppSessions.respond'
+      )
+      return
+    }
     case 'session-kill':
       fireAndForget(handleKill(message.sessionId, ws, message.source), 'handleKill')
       return
@@ -2961,10 +3314,24 @@ function handleMessage(
 	      detachTerminalPersistent(ws, message.sessionId)
 	      return
     case 'terminal-input':
-      handleTerminalInputPersistent(ws, message.sessionId, message.data)
+      if (message.exitCopyMode) {
+        fireAndForget(
+          handleTerminalInputAfterCopyMode(
+            ws,
+            message.sessionId,
+            message.data
+          ),
+          'handleTerminalInputAfterCopyMode'
+        )
+      } else {
+        handleTerminalInputPersistent(ws, message.sessionId, message.data)
+      }
       return
     case 'terminal-paste':
       handleTerminalPastePersistent(ws, message.sessionId, message.data)
+      return
+    case 'terminal-submit':
+      handleTerminalSubmitPersistent(ws, message.sessionId, message.data)
       return
     case 'terminal-resize':
       handleTerminalResizePersistent(
@@ -3488,6 +3855,13 @@ async function handleKill(
     return
   }
 
+  if (session.transport === 'codex-app-server') {
+    codexAppSessions.closeSession(session.id)
+    if (session.appServerSocket && session.appServerSocket !== 'stdio://') {
+      fs.unlink(session.appServerSocket).catch(() => {})
+    }
+  }
+
   // Bump generation so any in-flight refresh discards its stale result
   refreshGeneration++
   const orphaned = new Map<string, AgentSession>()
@@ -3613,6 +3987,14 @@ async function handleRename(
 
   try {
     sessionManager.renameWindow(session.tmuxWindow, newName)
+    if (session.transport === 'codex-app-server') {
+      const trimmed = newName.trim()
+      codexAppSessions.setSessionName(session.id, trimmed)
+      registry.updateSession(session.id, {
+        name: trimmed,
+        agentSessionName: trimmed,
+      })
+    }
     refreshSessions()
   } catch (error) {
     send(ws, {
@@ -3965,9 +4347,12 @@ function hydrateWakeSession(
   session: Session,
   record: AgentSessionRecord
 ): Session {
+  const agentType = session.agentType ?? record.agentType
   return stampLocalSession({
     ...session,
-    agentType: session.agentType ?? record.agentType,
+    agentType,
+    launchCommand: record.launchCommand ?? session.launchCommand,
+    model: extractSessionModel(record.logFilePath, agentType) ?? session.model,
     agentSessionId: record.sessionId,
     agentSessionName: resolveAgentSessionDisplayName(record),
     logFilePath: record.logFilePath,
@@ -4972,6 +5357,18 @@ function handleTerminalInputPersistent(
   }
 }
 
+async function handleTerminalInputAfterCopyMode(
+  ws: ServerWebSocket<WSData>,
+  sessionId: string,
+  data: string
+) {
+  if (sessionId !== ws.data.currentSessionId) return
+  await handleCancelCopyMode(sessionId, ws)
+  // A session switch can complete while a remote copy-mode cancellation is
+  // in flight. Reuse the normal guard before writing to avoid the new pane.
+  handleTerminalInputPersistent(ws, sessionId, data)
+}
+
 function handleTerminalPastePersistent(
   ws: ServerWebSocket<WSData>,
   sessionId: string,
@@ -4987,6 +5384,24 @@ function handleTerminalPastePersistent(
   // Pasting stages text in the pane's input; it is NOT a submit, so unlike
   // terminal-input we deliberately skip the Enter/"working" status heuristics.
   ws.data.terminal?.paste(data)
+}
+
+function handleTerminalSubmitPersistent(
+  ws: ServerWebSocket<WSData>,
+  sessionId: string,
+  data: string
+) {
+  if (sessionId !== ws.data.currentSessionId || !data.trim()) return
+
+  const session = registry.get(sessionId)
+  if (session && !canAttachSession(session)) return
+
+  ws.data.terminal?.submit(data)
+  if (!session?.remote) {
+    setForceWorking(sessionId)
+    scheduleEnterRefresh()
+    scheduleLastUserMessageCapture(sessionId)
+  }
 }
 
 function handleTerminalResizePersistent(

@@ -9,30 +9,32 @@
 Agentboard is a web workspace for `tmux`, optimized for Claude Code, Codex, Pi, and other agent TUIs. Run it on your workstation or server, then manage every agent from a desktop browser, phone, PWA, or the native Android app.
 
 <p align="center">
-  <img src="assets/agentboard-workspace.png" alt="Agentboard workspace with pinned and hidden sessions" width="100%" />
+  <img src="assets/agentboard-workspace.png" alt="Agentboard Codex App Server workspace with structured streaming output" width="100%" />
 </p>
 
 ## Highlights
 
 - **Live agent workspace** — discover local and SSH-hosted tmux windows, stream the terminal, and see working, waiting, and permission states.
-- **Useful session titles** — reuse Codex CLI's generated title or explicit `/rename` name instead of an arbitrary session number when its local index is available.
+- **Native Codex App Server mode** — use structured conversations by default, with true per-delta streaming, semantic TUI-style colors, Markdown/code highlighting, and collapsible reasoning, command, tool, and file-change output. Legacy TUI remains selectable.
+- **Useful session titles** — follow App Server thread-title updates immediately, while still reusing Codex CLI generated titles and explicit `/rename` names for legacy sessions.
+- **Reliable live updates** — verify healthy sockets before reconnecting, repair missed revisions after a suspended phone or tab, and show queued messages immediately with a clear **Queued** marker until the server accepts or answers them.
 - **Shared login, isolated Unix users** — one Agentboard web account can serve several people while each browser selects its own non-root server user. Home directories, tmux servers, sessions, directory browsing, and new-session paths stay isolated.
 - **Persistent organization** — pin active sessions or move running work into a collapsible Hidden section. The choice survives refresh and sign-in and is stored per selected Unix user in that browser.
-- **Completion notifications** — when an agent finishes a work cycle, send a system notification with the session title and a cleaned summary of the latest terminal output.
-- **Desktop and mobile controls** — keyboard shortcuts, touch-friendly quick keys, image paste, terminal mouse mode, touchpad/wheel forwarding, and a mobile session drawer.
+- **Completion notifications** — send a native Windows taskbar notification from WSL with browser/PWA and Android fallbacks; browser permission is requested only from the explicit Settings action so the prompt is not silently blocked.
+- **Desktop and mobile controls** — keyboard shortcuts, touch-friendly terminal keys, image paste, Android file upload, terminal mouse mode, touchpad/wheel forwarding, and a mobile session drawer without a duplicate top session bar.
 - **Session file manager** — open the terminal's three-dot menu to upload, download, browse, rename, or delete files without leaving the current session.
 - **English and Simplified Chinese UI** — choose the interface language on the Login or Settings screen; the browser remembers it locally.
 - **Hibernation and history** — close a tmux window without losing the session entry, then wake it later.
 
 ## Screenshots
 
-| Login, language, and Unix user | Browser-local language and user settings |
+| Clean login and automatic backend selection | App Server and browser-local settings |
 | --- | --- |
-| <img src="assets/agentboard-login.png" alt="Chinese Agentboard login with language and server user selectors" /> | <img src="assets/agentboard-settings.png" alt="Agentboard settings with language and server user selectors" /> |
+| <img src="assets/agentboard-login.png" alt="Clean Agentboard login with language and server user selectors" /> | <img src="assets/agentboard-settings.png" alt="Agentboard settings with Codex App Server mode and server user preferences" /> |
 
-| Completion notification settings | Mobile session drawer |
+| Explicit notification permission and fallback | Mobile App Server conversation and upload |
 | --- | --- |
-| <img src="assets/agentboard-notifications.png" alt="Agentboard completion notification settings" /> | <img src="assets/agentboard-mobile.png" alt="Agentboard mobile session drawer" width="300" /> |
+| <img src="assets/agentboard-notifications.png" alt="Agentboard browser notification permission and fallback status" /> | <img src="assets/agentboard-mobile.png" alt="Agentboard mobile App Server conversation with file upload" width="300" /> |
 
 ## Install
 
@@ -101,9 +103,13 @@ The Agentboard service account needs passwordless localhost SSH access to each l
 
 Open an active session, select the three-dot menu in the terminal header, then choose **File manager**. The manager opens as a dialog over the terminal and starts in that session's project directory. It supports drag-and-drop uploads up to 200 MB per file, downloads, folders, rename, and delete. File access follows the selected Unix user and cannot leave the session directory.
 
+## Codex App Server mode
+
+New Codex sessions use **App Server** mode by default. Responses are rendered as structured conversation items and every received text delta is painted immediately. Tool, command, reasoning, plan, and file-change blocks start collapsed and can be scrolled independently when expanded. Messages submitted during an active turn appear locally at once as **Queued** and are reconciled with the server snapshot after acceptance or reply. Switch to **Legacy TUI** under **Settings → Codex Session Mode** when an extension depends on terminal-only behavior. See the [App Server guide](docs/codex-app-server.md).
+
 ## Android APK
 
-The native Kotlin client in `apps/mobile` hosts the existing Agentboard UI in a WebView and forwards completion events to Android system notifications. Address 1 and Address 2 are fixed at build time: their measured latency appears in Settings, and Login automatically opens the fastest reachable one. There is no native address bar or free-form address input. Optional saved-login credentials are encrypted with Android Keystore, and file downloads are saved through Android's system Download Manager.
+The native Kotlin client in `apps/mobile` hosts the existing Agentboard UI in a WebView and forwards completion events to Android system notifications. Address 1 and Address 2 are fixed at build time: startup shows only a progress indicator while probing them, Login automatically uses the fastest reachable backend, and their measured latency appears in Settings. There is no native address bar or free-form address input. Optional saved-login credentials are encrypted with Android Keystore; uploads use Android's file picker and downloads use the system Download Manager.
 
 ```bash
 cd apps/mobile
@@ -141,6 +147,7 @@ See [.env.example](.env.example) for a ready-to-copy configuration and the sourc
 ## Guides
 
 - [Completion notifications](docs/notifications.md)
+- [Codex App Server mode](docs/codex-app-server.md)
 - [Android build and signing](docs/android-build.md)
 - [PWA installation](docs/pwa-install.md)
 - [Linux systemd service](systemd/README.md) · [macOS launchd service](launchd/README.md)

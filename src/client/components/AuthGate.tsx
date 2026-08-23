@@ -236,8 +236,8 @@ export default function AuthGate() {
         </div>
 
         <div className="px-5 py-7 sm:px-8 sm:py-9">
-          <div className="flex items-start justify-between gap-4">
-            <h1 id="auth-title" className="text-xl font-semibold tracking-tight text-primary">
+          <div className="flex items-start justify-end gap-4">
+            <h1 id="auth-title" className="sr-only">
               {t('auth.title')}
             </h1>
             <LanguageSelect id="login-language" showLabel={false} className="w-32" />
@@ -276,9 +276,6 @@ export default function AuthGate() {
                     <option key={systemUser} value={systemUser}>{systemUser}</option>
                   ))}
                 </select>
-                <span className="mt-1.5 block text-[10px] leading-4 text-muted">
-                  {t('auth.serverUserHelp')}
-                </span>
               </label>
               <label className="block">
                 <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.1em] text-secondary">{t('auth.username')}</span>
@@ -319,12 +316,7 @@ export default function AuthGate() {
                   onChange={(event) => setRememberPassword(event.target.checked)}
                   disabled={submitting}
                 />
-                <span>
-                  <span className="block text-primary">{t('auth.rememberPassword')}</span>
-                  <span className="mt-0.5 block text-[10px] leading-4 text-muted">
-                    {t('auth.rememberPasswordHelp')}
-                  </span>
-                </span>
+                <span className="text-primary">{t('auth.rememberPassword')}</span>
               </label>
 
               {error && (
@@ -333,11 +325,30 @@ export default function AuthGate() {
                 </p>
               )}
 
-              <button type="submit" className="btn btn-primary h-[44px] w-full text-sm" disabled={submitting}>
-                {automaticLogin
-                  ? t('auth.automaticLogin')
-                  : selectingBackend
-                    ? t('auth.selectingBackend')
+              <button
+                type="submit"
+                className="btn btn-primary h-[44px] w-full text-sm"
+                disabled={submitting}
+                aria-busy={selectingBackend || undefined}
+                aria-label={selectingBackend ? t('auth.selectingBackend') : undefined}
+              >
+                {selectingBackend
+                  ? (
+                    <>
+                      <svg
+                        className="h-4 w-4 animate-spin"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        aria-hidden="true"
+                      >
+                        <circle cx="12" cy="12" r="9" stroke="currentColor" strokeWidth="2" opacity="0.25" />
+                        <path d="M21 12a9 9 0 0 0-9-9" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                      </svg>
+                      <span className="sr-only">{t('auth.selectingBackend')}</span>
+                    </>
+                  )
+                  : automaticLogin
+                    ? t('auth.automaticLogin')
                     : submitting
                       ? t('auth.loggingIn')
                       : t('auth.title')}

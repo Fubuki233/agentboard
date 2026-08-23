@@ -49,6 +49,14 @@ class SshTerminalProxy extends TerminalProxyBase {
   }
 
   paste(data: string): void {
+    this.deliverRemotePaste(data, false)
+  }
+
+  submit(data: string): void {
+    this.deliverRemotePaste(data, true)
+  }
+
+  private deliverRemotePaste(data: string, submit: boolean): void {
     if (!data || this.state === TerminalState.DEAD) {
       return
     }
@@ -57,10 +65,8 @@ class SshTerminalProxy extends TerminalProxyBase {
     // buffer), then paste-buffer -p. tmux gates bracketing on the real pane.
     // Remote tmux runs over SSH (async) so this is fire-and-forget; the caller
     // is a synchronous WebSocket handler that must not block on the round-trip.
-    // NOTE: because typed input (write) goes straight to the interactive pty
-    // while paste takes this side-channel, a paste immediately followed by
-    // Enter can, on a slow SSH link, submit before the paste lands — a
-    // remote-only ordering caveat inherent to the side-channel.
+    // Composer submits use the same chain and write Enter only after the remote
+    // paste-buffer command resolves, preserving message-before-submit ordering.
     const bufferName = this.nextPasteBufferName()
     const normalized = this.normalizePasteData(data)
     const target = this.options.sessionName
@@ -74,6 +80,7 @@ class SshTerminalProxy extends TerminalProxyBase {
       }
       try {
         await this.runTmuxAsync(['paste-buffer', '-d', '-p', '-b', bufferName, '-t', target])
+        if (submit) this.write('\r')
       } catch (error) {
         this.logPasteFailure(target, 'paste-buffer', normalized.length, error)
         try {

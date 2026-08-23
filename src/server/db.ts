@@ -39,6 +39,16 @@ export interface KnownSessionKey {
   isCodexExec: boolean
 }
 
+export type SettingsClientType = 'mobile' | 'web'
+
+export interface UserSettingsRecord {
+  authUsername: string
+  systemUser: string
+  clientType: SettingsClientType
+  settingsJson: string
+  updatedAt: string
+}
+
 // last_user_message is a UI preview; unbounded values (giant pastes, tool
 // dumps) bloated real-world databases into the hundreds of MB and made every
 // full-table read a multi-second event-loop stall.
@@ -97,6 +107,17 @@ export interface SessionDatabase {
   // App settings
   getAppSetting: (key: string) => string | null
   setAppSetting: (key: string, value: string) => void
+  getUserSettings: (
+    authUsername: string,
+    systemUser: string,
+    clientType: SettingsClientType
+  ) => UserSettingsRecord | null
+  setUserSettings: (
+    authUsername: string,
+    systemUser: string,
+    clientType: SettingsClientType,
+    settingsJson: string
+  ) => UserSettingsRecord
   close: () => void
 }
 
@@ -142,6 +163,17 @@ CREATE TABLE IF NOT EXISTS app_settings (
 );
 `
 
+const CREATE_USER_SETTINGS_TABLE_SQL = `
+CREATE TABLE IF NOT EXISTS user_settings (
+  auth_username TEXT NOT NULL,
+  system_user TEXT NOT NULL,
+  client_type TEXT NOT NULL CHECK (client_type IN ('mobile', 'web')),
+  settings_json TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  PRIMARY KEY (auth_username, system_user, client_type)
+);
+`
+
 const CREATE_INDEXES_SQL = `
 CREATE INDEX IF NOT EXISTS idx_session_id
   ON agent_sessions (session_id);
@@ -165,6 +197,7 @@ export function initDatabase(options: { path?: string } = {}): SessionDatabase {
   migrateDatabase(db)
   db.exec(CREATE_TABLE_SQL)
   db.exec(CREATE_APP_SETTINGS_TABLE_SQL)
+  db.exec(CREATE_USER_SETTINGS_TABLE_SQL)
   migrateLastUserMessageColumn(db)
   migrateDeduplicateDisplayNames(db)
   migrateIsPinnedColumn(db)
@@ -245,6 +278,22 @@ export function initDatabase(options: { path?: string } = {}): SessionDatabase {
   )
   const upsertAppSetting = db.prepare(
     'INSERT OR REPLACE INTO app_settings (key, value) VALUES ($key, $value)'
+  )
+  const selectUserSettings = db.prepare(
+    `SELECT auth_username, system_user, client_type, settings_json, updated_at
+     FROM user_settings
+     WHERE auth_username = $authUsername
+       AND system_user = $systemUser
+       AND client_type = $clientType`
+  )
+  const upsertUserSettings = db.prepare(
+    `INSERT INTO user_settings
+       (auth_username, system_user, client_type, settings_json, updated_at)
+     VALUES ($authUsername, $systemUser, $clientType, $settingsJson, $updatedAt)
+     ON CONFLICT (auth_username, system_user, client_type)
+     DO UPDATE SET
+       settings_json = excluded.settings_json,
+       updated_at = excluded.updated_at`
   )
 
   return {
@@ -459,9 +508,44 @@ export function initDatabase(options: { path?: string } = {}): SessionDatabase {
     setAppSetting: (key, value) => {
       upsertAppSetting.run({ $key: key, $value: value })
     },
+    getUserSettings: (authUsername, systemUser, clientType) => {
+      const row = selectUserSettings.get({
+        $authUsername: authUsername,
+        $systemUser: systemUser,
+        $clientType: clientType,
+      }) as Record<string, unknown> | undefined
+      return row ? mapUserSettingsRow(row) : null
+    },
+    setUserSettings: (authUsername, systemUser, clientType, settingsJson) => {
+      const updatedAt = new Date().toISOString()
+      upsertUserSettings.run({
+        $authUsername: authUsername,
+        $systemUser: systemUser,
+        $clientType: clientType,
+        $settingsJson: settingsJson,
+        $updatedAt: updatedAt,
+      })
+      const row = selectUserSettings.get({
+        $authUsername: authUsername,
+        $systemUser: systemUser,
+        $clientType: clientType,
+      }) as Record<string, unknown> | undefined
+      if (!row) throw new Error('Failed to persist user settings')
+      return mapUserSettingsRow(row)
+    },
     close: () => {
       db.close()
     },
+  }
+}
+
+function mapUserSettingsRow(row: Record<string, unknown>): UserSettingsRecord {
+  return {
+    authUsername: String(row.auth_username ?? ''),
+    systemUser: String(row.system_user ?? ''),
+    clientType: row.client_type as SettingsClientType,
+    settingsJson: String(row.settings_json ?? '{}'),
+    updatedAt: String(row.updated_at ?? ''),
   }
 }
 

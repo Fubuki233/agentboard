@@ -72,11 +72,12 @@ If you don't have HTTPS, you can tell Chrome to treat your HTTP origin as secure
 - **Standalone display:** Launches full-screen with no browser chrome
 - **App shell caching:** Caches static assets (JS, CSS, HTML, fonts, icons) for faster loads
 - **Auto-update:** Service worker silently updates when new versions are deployed
+- **Completion notifications while connected:** After explicit permission in **Settings → Notifications**, the installed PWA can show browser completion notifications when the Windows bridge is unavailable.
 
 ## What the PWA Does NOT Do
 
 - **No offline mode:** Agentboard requires a live tmux/WebSocket connection. The service worker only caches static assets, not API responses.
-- **No push notifications**
+- **No background push service:** Completion notifications depend on a connected Agentboard page/PWA observing the work-cycle event.
 - **No app store packaging**
 
 ## Troubleshooting

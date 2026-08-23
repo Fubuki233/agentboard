@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test, mock } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
+import ArchiveIcon from '@untitledui-icons/react/line/esm/ArchiveIcon'
 import type { AgentSession, ServerMessage, Session } from '@shared/types'
 import { useThemeStore } from '../stores/themeStore'
 import { useSessionStore } from '../stores/sessionStore'
@@ -242,6 +243,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  useThemeStore.setState({ theme: 'dark' })
   globalAny.window = originalWindow
   globalAny.document = originalDocument
   globalAny.localStorage = originalLocalStorage
@@ -251,6 +253,81 @@ afterEach(() => {
 })
 
 describe('Terminal', () => {
+  test('uses the structured App Server view without creating xterm', () => {
+    const appServerSession: Session = {
+      ...baseSession,
+      agentType: 'codex',
+      transport: 'codex-app-server',
+      agentThreadId: 'thread-1',
+      appServerSocket: '/tmp/codex.sock',
+    }
+    const listeners: Array<(message: ServerMessage) => void> = []
+    const sentMessages: unknown[] = []
+    const { createNodeMock } = createContainerMock()
+    let renderer!: TestRenderer.ReactTestRenderer
+
+    act(() => {
+      renderer = TestRenderer.create(
+        <Terminal
+          session={appServerSession}
+          sessions={[appServerSession]}
+          connectionStatus="connected"
+          sendMessage={(message) => sentMessages.push(message)}
+          subscribe={(listener) => {
+            listeners.push(listener)
+            return () => {}
+          }}
+          onClose={() => {}}
+          onSelectSession={() => {}}
+          onNewSession={() => {}}
+          onKillSession={() => {}}
+          onRenameSession={() => {}}
+          onResumeSession={() => {}}
+          onOpenSettings={() => {}}
+        />,
+        { createNodeMock }
+      )
+    })
+
+    expect(TerminalMock.instances).toHaveLength(0)
+    expect(sentMessages).toContainEqual({
+      type: 'agent-attach',
+      sessionId: appServerSession.id,
+    })
+
+    act(() => {
+      for (const listener of listeners) {
+        listener({
+          type: 'agent-snapshot',
+          snapshot: {
+            sessionId: appServerSession.id,
+            threadId: 'thread-1',
+            model: 'gpt-5.6-sol',
+            models: [],
+            status: 'ready',
+            items: [{
+              id: 'assistant-1',
+              kind: 'assistant',
+              content: 'Structured response',
+            }],
+            pendingRequests: [],
+          },
+        })
+      }
+    })
+
+    expect(renderer.root.findByProps({ 'data-testid': 'agent-conversation' })).toBeDefined()
+    expect(renderer.root.findByProps({ 'data-testid': 'terminal-model' }).props.title)
+      .toContain('gpt-5.6-sol')
+    const controls = renderer.root.findAll((node) =>
+      typeof node.props.className === 'string' &&
+      node.props.className.includes('terminal-controls-flow')
+    )
+    expect(controls.length).toBeGreaterThan(0)
+
+    act(() => renderer.unmount())
+  })
+
   test('shows an explicit exit control for externally entered tmux copy mode', () => {
     const listeners: Array<(message: ServerMessage) => void> = []
     const sentMessages: unknown[] = []
@@ -464,7 +541,10 @@ describe('Terminal', () => {
       renameButton.props.onClick()
     })
 
-    const input = renderer.root.findByType('input')
+    const input = renderer.root.findAllByType('input').find(
+      (candidate) => candidate.props.type !== 'file'
+    )
+    if (!input) throw new Error('Expected rename input')
 
     act(() => {
       input.props.onChange({ target: { value: ' beta ' } })
@@ -478,6 +558,12 @@ describe('Terminal', () => {
     })
 
     expect(renamed).toEqual([{ id: baseSession.id, name: 'beta' }])
+
+    expect(renderer.root.findAllByProps({ 'aria-label': 'Kill session' })).toHaveLength(0)
+
+    act(() => {
+      moreButton.props.onClick()
+    })
 
     const killButton = renderer.root.findAllByType('button').find(
       (button) =>
@@ -514,7 +600,87 @@ describe('Terminal', () => {
     })
   })
 
-  test('mobile layout opens drawer and switches sessions', () => {
+  test('keeps hibernate in the more menu with an archive icon', () => {
+    const hibernated: string[] = []
+    const { createNodeMock } = createContainerMock()
+    let renderer!: TestRenderer.ReactTestRenderer
+
+    act(() => {
+      renderer = TestRenderer.create(
+        <Terminal
+          session={{ ...baseSession, agentSessionId: 'agent-session-1' }}
+          sessions={[baseSession]}
+          connectionStatus="connected"
+          sendMessage={() => {}}
+          subscribe={() => () => {}}
+          onClose={() => {}}
+          onSelectSession={() => {}}
+          onNewSession={() => {}}
+          onKillSession={() => {}}
+          onRenameSession={() => {}}
+          onResumeSession={() => {}}
+          onHibernateSession={(id) => hibernated.push(id)}
+          onOpenSettings={() => {}}
+        />,
+        { createNodeMock }
+      )
+    })
+
+    expect(renderer.root.findAllByProps({ 'aria-label': 'Hibernate session' })).toHaveLength(0)
+
+    const moreButton = renderer.root.findByProps({ title: 'More options' })
+    act(() => moreButton.props.onClick())
+
+    const hibernateButton = renderer.root.findAllByType('button').find((button) => {
+      const children = button.props.children
+      return Array.isArray(children) && children.includes('Hibernate')
+    })
+    expect(hibernateButton).toBeDefined()
+    expect(renderer.root.findAllByType(ArchiveIcon)).toHaveLength(1)
+
+    act(() => hibernateButton?.props.onClick())
+    expect(hibernated).toEqual(['agent-session-1'])
+
+    act(() => renderer.unmount())
+  })
+
+  test('switches theme from the top-right action', () => {
+    const { createNodeMock } = createContainerMock()
+    let renderer!: TestRenderer.ReactTestRenderer
+
+    act(() => {
+      renderer = TestRenderer.create(
+        <Terminal
+          session={baseSession}
+          sessions={[baseSession]}
+          connectionStatus="connected"
+          sendMessage={() => {}}
+          subscribe={() => () => {}}
+          onClose={() => {}}
+          onSelectSession={() => {}}
+          onNewSession={() => {}}
+          onKillSession={() => {}}
+          onRenameSession={() => {}}
+          onResumeSession={() => {}}
+          onOpenSettings={() => {}}
+        />,
+        { createNodeMock }
+      )
+    })
+
+    const themeButton = renderer.root.findByProps({ 'data-testid': 'theme-toggle' })
+    expect(themeButton.props['aria-label']).toBe('Switch to light mode')
+
+    act(() => themeButton.props.onClick())
+
+    expect(useThemeStore.getState().theme).toBe('light')
+    expect(renderer.root.findByProps({ 'data-testid': 'theme-toggle' }).props['aria-label'])
+      .toBe('Switch to dark mode')
+
+    act(() => renderer.unmount())
+  })
+
+  test('mobile layout opens the drawer without a quick session switcher', () => {
     let selectCalls: string[] = []
     let vibrateCalls = 0
 
@@ -580,8 +746,15 @@ describe('Terminal', () => {
     const mobileKillButton = renderer.root
       .findAllByProps({ 'aria-label': 'Kill session' })
       .find((button) => String(button.props.className ?? '').includes('md:hidden'))
-    expect(mobileKillButton).toBeDefined()
-    expect(String(mobileKillButton?.props.className)).toContain('size-[44px]')
+    expect(mobileKillButton).toBeUndefined()
+
+    const moreButton = renderer.root.findByProps({ title: 'More options' })
+    act(() => moreButton.props.onClick())
+    const menuKillButton = renderer.root.findAllByType('button').find(
+      (button) => typeof button.props.title === 'string' && button.props.title.includes('Kill session')
+    )
+    expect(menuKillButton).toBeDefined()
+    act(() => moreButton.props.onClick())
 
     act(() => {
       openButton.props.onClick()
@@ -607,17 +780,9 @@ describe('Terminal', () => {
       return children === 2 || (Array.isArray(children) && children.includes(2))
     })
 
-    if (!switchButton) {
-      throw new Error('Expected session switcher button')
-    }
-    expect(String(switchButton.props.className)).toContain('h-[44px]')
-
-    act(() => {
-      switchButton.props.onClick()
-    })
-
-    expect(selectCalls).toEqual([secondSession.id])
-    expect(vibrateCalls).toBe(1)
+    expect(switchButton).toBeUndefined()
+    expect(selectCalls).toEqual([])
+    expect(vibrateCalls).toBe(0)
 
     act(() => {
       renderer.unmount()
@@ -661,6 +826,10 @@ describe('Terminal', () => {
       terminalInstance.emitWheel({ deltaY: -60 } as WheelEvent)
     })
 
+    const shortcutButton = renderer.root.findByProps({ 'aria-label': 'Terminal shortcuts' })
+    act(() => {
+      shortcutButton.props.onClick()
+    })
     const keyboardButton = renderer.root.findByProps({ 'aria-label': 'Show keyboard' })
     act(() => {
       keyboardButton.props.onClick()
@@ -876,7 +1045,10 @@ describe('Terminal', () => {
       renameButton.props.onClick()
     })
 
-    const input = renderer.root.findByType('input')
+    const input = renderer.root.findAllByType('input').find(
+      (candidate) => candidate.props.type !== 'file'
+    )
+    if (!input) throw new Error('Expected rename input')
     act(() => {
       input.props.onKeyDown({
         key: 'Enter',
@@ -885,110 +1057,6 @@ describe('Terminal', () => {
     })
 
     expect(renamed).toEqual([])
-
-    act(() => {
-      renderer.unmount()
-    })
-  })
-
-  test('mobile session switcher shows numeric labels when preferWindowName is false even with distinct names', () => {
-    if (globalAny.window) {
-      globalAny.window.matchMedia = (() => ({
-        matches: true,
-        media: '',
-        onchange: null,
-        addEventListener: () => {},
-        removeEventListener: () => {},
-        addListener: () => {},
-        removeListener: () => {},
-        dispatchEvent: () => false,
-      })) as unknown as typeof window.matchMedia
-    }
-    useSessionStore.setState({ preferWindowName: false })
-
-    const { createNodeMock } = createContainerMock()
-    let renderer!: TestRenderer.ReactTestRenderer
-
-    act(() => {
-      renderer = TestRenderer.create(
-        <Terminal
-          session={baseSession}
-          sessions={[baseSession, secondSession]}
-          connectionStatus="connected"
-          sendMessage={() => {}}
-          subscribe={() => () => {}}
-          onClose={() => {}}
-          onSelectSession={() => {}}
-          onNewSession={() => {}}
-          onKillSession={() => {}}
-          onRenameSession={() => {}}
-          onResumeSession={() => {}}
-          onOpenSettings={() => {}}
-        />,
-        { createNodeMock }
-      )
-    })
-
-    const labels = renderer.root
-      .findAllByType('button')
-      .map((button) => button.props.children)
-      .filter((child) => child === 1 || child === 2 || child === 'alpha' || child === 'beta')
-
-    expect(labels).toContain(1)
-    expect(labels).toContain(2)
-    expect(labels).not.toContain('alpha')
-    expect(labels).not.toContain('beta')
-
-    act(() => {
-      renderer.unmount()
-    })
-  })
-
-  test('mobile session switcher shows name labels when preferWindowName is true and names are distinct', () => {
-    if (globalAny.window) {
-      globalAny.window.matchMedia = (() => ({
-        matches: true,
-        media: '',
-        onchange: null,
-        addEventListener: () => {},
-        removeEventListener: () => {},
-        addListener: () => {},
-        removeListener: () => {},
-        dispatchEvent: () => false,
-      })) as unknown as typeof window.matchMedia
-    }
-    useSessionStore.setState({ preferWindowName: true })
-
-    const { createNodeMock } = createContainerMock()
-    let renderer!: TestRenderer.ReactTestRenderer
-
-    act(() => {
-      renderer = TestRenderer.create(
-        <Terminal
-          session={baseSession}
-          sessions={[baseSession, secondSession]}
-          connectionStatus="connected"
-          sendMessage={() => {}}
-          subscribe={() => () => {}}
-          onClose={() => {}}
-          onSelectSession={() => {}}
-          onNewSession={() => {}}
-          onKillSession={() => {}}
-          onRenameSession={() => {}}
-          onResumeSession={() => {}}
-          onOpenSettings={() => {}}
-        />,
-        { createNodeMock }
-      )
-    })
-
-    const labels = renderer.root
-      .findAllByType('button')
-      .map((button) => button.props.children)
-      .filter((child) => child === 1 || child === 2 || child === 'alpha' || child === 'beta')
-
-    expect(labels).toContain('alpha')
-    expect(labels).toContain('beta')
 
     act(() => {
       renderer.unmount()

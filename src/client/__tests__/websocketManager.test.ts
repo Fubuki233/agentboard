@@ -66,6 +66,8 @@ let intervals: IntervalEntry[] = []
 let nextTimerId = 1
 let visibilityListeners: Array<() => void> = []
 let pageshowListeners: Array<(e: { persisted: boolean }) => void> = []
+let nativeResumeListeners: Array<() => void> = []
+let onlineListeners: Array<() => void> = []
 let dispatchedEvents: string[] = []
 let mockVisibilityState = 'visible'
 
@@ -93,9 +95,15 @@ function makeWindowMock() {
     },
     addEventListener: (event: string, handler: (...args: unknown[]) => void) => {
       if (event === 'pageshow') pageshowListeners.push(handler as (e: { persisted: boolean }) => void)
+      if (event === 'agentboard:native-resume') nativeResumeListeners.push(handler as () => void)
+      if (event === 'online') onlineListeners.push(handler as () => void)
     },
     removeEventListener: (event: string, handler: (...args: unknown[]) => void) => {
       if (event === 'pageshow') pageshowListeners = pageshowListeners.filter((h) => h !== handler)
+      if (event === 'agentboard:native-resume') {
+        nativeResumeListeners = nativeResumeListeners.filter((h) => h !== handler)
+      }
+      if (event === 'online') onlineListeners = onlineListeners.filter((h) => h !== handler)
     },
     dispatchEvent: (event: Event) => {
       dispatchedEvents.push(event.type)
@@ -129,6 +137,14 @@ function firePageShow(persisted: boolean) {
     listener({ persisted })
 }
 
+function fireNativeResume() {
+  for (const listener of nativeResumeListeners) listener()
+}
+
+function fireOnline() {
+  for (const listener of onlineListeners) listener()
+}
+
 function fireAllIntervals() {
   for (const entry of intervals) entry.callback()
 }
@@ -160,6 +176,8 @@ beforeEach(() => {
   nextTimerId = 1
   visibilityListeners = []
   pageshowListeners = []
+  nativeResumeListeners = []
+  onlineListeners = []
   dispatchedEvents = []
   mockVisibilityState = 'visible'
   FakeWebSocket.instances = []
@@ -519,6 +537,9 @@ describe('lifecycle listeners', () => {
     expect(visibilityListeners).toHaveLength(1)
     // Only one pageshow listener
     expect(pageshowListeners).toHaveLength(1)
+    // Only one native Android resume listener
+    expect(nativeResumeListeners).toHaveLength(1)
+    expect(onlineListeners).toHaveLength(1)
   })
 
   test('stopLifecycleListeners cleans up and allows restart', () => {
@@ -534,6 +555,8 @@ describe('lifecycle listeners', () => {
     expect(intervals).toHaveLength(1) // heartbeat remains (lifecycle doesn't own it)
     expect(visibilityListeners).toHaveLength(0)
     expect(pageshowListeners).toHaveLength(0)
+    expect(nativeResumeListeners).toHaveLength(0)
+    expect(onlineListeners).toHaveLength(0)
 
     // Can start again after stop
     manager.startLifecycleListeners()
@@ -546,6 +569,43 @@ describe('lifecycle listeners', () => {
     // Should not throw
     manager.stopLifecycleListeners()
     expect(intervals).toHaveLength(0)
+  })
+})
+
+describe('connection verification via Android native resume', () => {
+  test('keeps a healthy socket and coalesces duplicate resume events', () => {
+    const manager = new WebSocketManager()
+    manager.connect()
+    const ws = FakeWebSocket.instances[0]!
+    ws.triggerOpen()
+    manager.startLifecycleListeners()
+
+    fireNativeResume()
+    fireNativeResume()
+
+    expect(ws.onopen).not.toBeNull()
+    expect(ws.sent).toHaveLength(1)
+    expect(timers.some((timer) => timer.delay === 1500)).toBe(true)
+    expect(timers.some((timer) => timer.delay === 750)).toBe(false)
+    respondWithPong(ws)
+    expect(FakeWebSocket.instances).toHaveLength(1)
+  })
+})
+
+describe('connection verification when network returns', () => {
+  test('keeps an apparently open socket when it answers the online check', () => {
+    const manager = new WebSocketManager()
+    manager.connect()
+    const ws = FakeWebSocket.instances[0]!
+    ws.triggerOpen()
+    manager.startLifecycleListeners()
+
+    fireOnline()
+
+    expect(ws.onopen).not.toBeNull()
+    expect(ws.sent).toHaveLength(1)
+    respondWithPong(ws)
+    expect(FakeWebSocket.instances).toHaveLength(1)
   })
 })
 
@@ -651,23 +711,20 @@ describe('forceReconnect via visibilitychange', () => {
   })
 })
 
-describe('forceReconnect via pageshow', () => {
-  test('reconnects on bfcache restore (persisted=true) even with healthy socket', () => {
+describe('connection verification via pageshow', () => {
+  test('verifies a healthy socket on bfcache restore without rebuilding it', () => {
     const manager = new WebSocketManager()
     manager.connect()
-    FakeWebSocket.instances[0]!.triggerOpen()
+    const ws = FakeWebSocket.instances[0]!
+    ws.triggerOpen()
     manager.startLifecycleListeners()
 
-    // bfcache restore always forces reconnect — socket is stale
     firePageShow(true)
 
-    // Old socket should be torn down immediately
-    expect(FakeWebSocket.instances[0]!.onopen).toBeNull()
-
-    // Fire settle timer to trigger connect
-    fireSettleTimer()
-
-    expect(FakeWebSocket.instances).toHaveLength(2)
+    expect(ws.onopen).not.toBeNull()
+    expect(ws.sent).toHaveLength(1)
+    respondWithPong(ws)
+    expect(FakeWebSocket.instances).toHaveLength(1)
   })
 
   test('does not reconnect on normal navigation (persisted=false)', () => {
@@ -763,8 +820,8 @@ describe('forceReconnect via time-jump detector', () => {
   })
 })
 
-describe('forceReconnect resets backoff', () => {
-  test('resets reconnectAttempts to 0 and cancels pending reconnect timer', () => {
+describe('lifecycle events during reconnect backoff', () => {
+  test('keeps the existing reconnect attempt instead of restarting it', () => {
     const manager = new WebSocketManager()
     const statuses: string[] = []
     manager.subscribeStatus((status) => statuses.push(status))
@@ -784,13 +841,15 @@ describe('forceReconnect resets backoff', () => {
 
     manager.startLifecycleListeners()
 
-    // Now simulate wake — forceReconnect should reset backoff
+    // A wake event must not cancel and restart the already scheduled attempt.
     ;(manager as unknown as { ws: null }).ws = null
     ;(manager as unknown as { status: string }).status = 'reconnecting'
     fireVisibilityChange('visible')
 
-    // Force reconnect schedules a 750ms settle timer
-    fireSettleTimer()
+    expect(timers.some((timer) => timer.delay === 750)).toBe(false)
+    const existingBackoff = timers.find((timer) => timer.delay === 2000)
+    expect(existingBackoff).toBeDefined()
+    existingBackoff!.callback()
 
     // A new socket should be created after the settle delay
     const latestWs = FakeWebSocket.instances[FakeWebSocket.instances.length - 1]!
@@ -1041,7 +1100,7 @@ describe('heartbeat ping/pong', () => {
 })
 
 describe('forceReconnect debounce', () => {
-  test('pageshow(persisted=true) force-reconnects even during active verification', () => {
+  test('pageshow coalesces with an active visibility verification', () => {
     const manager = new WebSocketManager()
     manager.connect()
     FakeWebSocket.instances[0]!.triggerOpen()
@@ -1052,15 +1111,16 @@ describe('forceReconnect debounce', () => {
     const ws = FakeWebSocket.instances[0]!
     expect(ws.sent).toHaveLength(1) // verify ping sent
 
-    // Immediately fire pageshow(persisted=true) — always force-reconnects
+    const verifyTimer = timers.find((timer) => timer.delay === 1500)
+
+    // The same browser restore can emit both events; keep one health check.
     firePageShow(true)
 
-    // Socket destroyed by forceReconnect (cancels in-progress verify)
-    expect(ws.onopen).toBeNull()
-
-    // Fire settle timer → new socket
-    fireSettleTimer()
-    expect(FakeWebSocket.instances).toHaveLength(2)
+    expect(ws.onopen).not.toBeNull()
+    expect(ws.sent).toHaveLength(1)
+    expect(timers.filter((timer) => timer.delay === 1500)).toEqual([verifyTimer!])
+    respondWithPong(ws)
+    expect(FakeWebSocket.instances).toHaveLength(1)
   })
 })
 
@@ -1257,8 +1317,9 @@ describe('leaked socket tracking', () => {
 
     manager.startLifecycleListeners()
 
-    // Force reconnect via visibility change
-    fireVisibilityChange('visible')
+    ;(manager as unknown as {
+      forceReconnect: (trigger: string, force: boolean) => void
+    }).forceReconnect('test', true)
 
     // After forceReconnect(force=true), leaked sockets should be purged
     expect(leaked().size).toBe(0)
@@ -1280,8 +1341,9 @@ describe('leaked socket tracking', () => {
 
     expect(leaked().size).toBe(2)
 
-    manager.startLifecycleListeners()
-    fireVisibilityChange('visible')
+    ;(manager as unknown as {
+      forceReconnect: (trigger: string, force: boolean) => void
+    }).forceReconnect('test', true)
 
     // Both sockets should be force-closed (readyState = CLOSED)
     expect(ws1.readyState).toBe(FakeWebSocket.CLOSED)
@@ -1476,7 +1538,7 @@ describe('verification ping on resume', () => {
     expect(FakeWebSocket.instances).toHaveLength(1)
   })
 
-  test('second verify supersedes first (idempotent)', () => {
+  test('second verify reuses the active health check', () => {
     const manager = new WebSocketManager()
     manager.connect()
     const ws = FakeWebSocket.instances[0]!
@@ -1488,19 +1550,15 @@ describe('verification ping on resume', () => {
     const firstVerify = timers.find((t) => t.delay === 1500)
     expect(firstVerify).toBeDefined()
 
-    // Second verify — should cancel first and create new
+    // Second lifecycle signal should reuse the active verification.
     fireVisibilityChange('visible')
 
     // Only one verify timer active
     const verifyTimers = timers.filter((t) => t.delay === 1500)
     expect(verifyTimers).toHaveLength(1)
-    expect(verifyTimers[0]!.id).not.toBe(firstVerify!.id)
+    expect(verifyTimers[0]!.id).toBe(firstVerify!.id)
 
-    // Two pings sent (one per verify)
-    expect(ws.sent).toHaveLength(2)
-    const ping1 = JSON.parse(ws.sent[0]!)
-    const ping2 = JSON.parse(ws.sent[1]!)
-    expect(ping2.seq).toBe(ping1.seq + 1)
+    expect(ws.sent).toHaveLength(1)
   })
 
   test('early heartbeat fires at 5s then switches to normal 20s interval', () => {
