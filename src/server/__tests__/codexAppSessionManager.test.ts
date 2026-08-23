@@ -367,4 +367,49 @@ describe('CodexAppSessionManager', () => {
     expect(snapshots.at(-1)?.items.some((item) => item.status === 'queued'))
       .toBe(false)
   })
+
+  test('replaces an acknowledged local user item when its native echo arrives later', async () => {
+    const fake = new FakeCodexClient()
+    const snapshots: AgentConversationSnapshot[] = []
+    const manager = new CodexAppSessionManager({
+      createClient: () => fake as unknown as CodexAppServerClient,
+      onSnapshot: (snapshot) => snapshots.push(snapshot),
+      onSessionPatch: () => {},
+    })
+
+    await manager.attach(session)
+    await manager.startTurn(
+      session,
+      'Display this message once',
+      [],
+      undefined,
+      'client-user-once'
+    )
+    expect(snapshots.at(-1)?.items.filter((item) => item.kind === 'user'))
+      .toEqual([{
+        id: 'client-user-once',
+        kind: 'user',
+        content: 'Display this message once',
+      }])
+
+    fake.emit('notification', {
+      method: 'item/started',
+      params: {
+        threadId: 'thread-1',
+        turnId: 'turn-1',
+        item: {
+          id: 'server-user-once',
+          type: 'userMessage',
+          content: [{ type: 'text', text: 'Display this message once' }],
+        },
+      },
+    })
+
+    expect(snapshots.at(-1)?.items.filter((item) => item.kind === 'user'))
+      .toEqual([{
+        id: 'server-user-once',
+        kind: 'user',
+        content: 'Display this message once',
+      }])
+  })
 })

@@ -41,6 +41,8 @@ interface RuntimeSession {
   ready: boolean
   revision: number
   acceptThreadNameUpdates: boolean
+  /** Client-created user items waiting to be replaced by Codex's native echo. */
+  localUserMessageIds: Set<string>
   queuedSubmissionIds: Map<string, string>
   queueStartInFlight: boolean
   titleRefreshTimer?: ReturnType<typeof setTimeout>
@@ -128,6 +130,7 @@ export class CodexAppSessionManager {
 
     const messageId = clientUserMessageId?.trim() || randomUUID()
     const queued = Boolean(runtime.activeTurnId) || runtime.status === 'working'
+    runtime.localUserMessageIds.add(messageId)
     this.upsertConversationItem(runtime, {
       id: messageId,
       kind: 'user',
@@ -286,6 +289,7 @@ export class CodexAppSessionManager {
       revision: 0,
       acceptThreadNameUpdates:
         !session.name.trim() || isGeneratedSessionName(session.name),
+      localUserMessageIds: new Set(),
       queuedSubmissionIds: new Map(),
       queueStartInFlight: false,
       titleRefreshGeneration: 0,
@@ -583,18 +587,27 @@ export class CodexAppSessionManager {
   private upsertRawItem(runtime: RuntimeSession, raw: unknown): void {
     const item = normalizeItem(raw)
     if (!item) return
-    if (item.kind === 'user' && !runtime.items.has(item.id)) {
-      const pendingId = runtime.itemOrder.find((id) => {
-        const pending = runtime.items.get(id)
-        return pending?.kind === 'user' &&
-          (pending.status === 'sending' || pending.status === 'queued') &&
-          pending.content === item.content
-      })
-      if (pendingId) {
-        const index = runtime.itemOrder.indexOf(pendingId)
+    if (item.kind === 'user') {
+      if (runtime.localUserMessageIds.delete(item.id)) {
+        this.upsertConversationItem(runtime, item)
+        return
+      }
+      const rawItem = asRecord(raw)
+      const echoedClientId = asString(rawItem?.clientUserMessageId)
+      const localId = echoedClientId && runtime.localUserMessageIds.has(echoedClientId)
+        ? echoedClientId
+        : runtime.itemOrder.find((id) => {
+            const local = runtime.items.get(id)
+            return runtime.localUserMessageIds.has(id) &&
+              local?.kind === 'user' &&
+              local.content === item.content
+          })
+      if (localId) {
+        const index = runtime.itemOrder.indexOf(localId)
         runtime.itemOrder[index] = item.id
-        runtime.items.delete(pendingId)
-        runtime.queuedSubmissionIds.delete(pendingId)
+        runtime.items.delete(localId)
+        runtime.localUserMessageIds.delete(localId)
+        runtime.queuedSubmissionIds.delete(localId)
         runtime.items.set(item.id, item)
         return
       }
@@ -625,6 +638,7 @@ export class CodexAppSessionManager {
     if (item?.kind === 'user') {
       runtime.items.set(messageId, { ...item, status: 'failed' })
     }
+    runtime.localUserMessageIds.delete(messageId)
     runtime.queuedSubmissionIds.delete(messageId)
     this.emit(runtime)
   }

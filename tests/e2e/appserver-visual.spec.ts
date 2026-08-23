@@ -332,7 +332,11 @@ test('app-server conversation shows generated title and semantic highlighting', 
     },
   })
   await expect(queuedBubble).toHaveCount(0)
-  await expect(conversation).toContainText('Queued follow-up shown immediately')
+  await expect(
+    conversation.locator('.agent-message-user').filter({
+      hasText: 'Queued follow-up shown immediately',
+    })
+  ).toHaveCount(1)
   await expect(conversation).toContainText('Queued follow-up answered.')
 
   await conversation.locator('details[open] summary').evaluateAll((summaries) => {
