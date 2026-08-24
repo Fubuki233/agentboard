@@ -20,7 +20,7 @@ Agentboard is a web workspace for `tmux`, optimized for Claude Code, Codex, Pi, 
 - **Reliable live updates** — verify healthy sockets before reconnecting, repair missed revisions after a suspended phone or tab, and show queued messages immediately with a clear **Queued** marker until the server accepts or answers them.
 - **Shared login, isolated Unix users** — one Agentboard web account can serve several people while each browser selects its own non-root server user. Home directories, tmux servers, sessions, directory browsing, and new-session paths stay isolated.
 - **Persistent organization** — pin active sessions or move running work into a collapsible Hidden section. The choice survives refresh and sign-in and is stored per selected Unix user in that browser.
-- **Completion notifications** — send a native Windows taskbar notification from WSL with browser/PWA and Android fallbacks; browser permission is requested only from the explicit Settings action so the prompt is not silently blocked.
+- **Completion notifications** — send a native Windows taskbar notification from WSL with browser/PWA fallbacks, plus an Android foreground listener that remains active while the WebView is backgrounded; browser permission is requested only from the explicit Settings action so the prompt is not silently blocked.
 - **Desktop and mobile controls** — keyboard shortcuts, touch-friendly terminal keys, image paste, Android file upload, terminal mouse mode, touchpad/wheel forwarding, and a mobile session drawer without a duplicate top session bar.
 - **Session file manager** — open the terminal's three-dot menu to upload, download, browse, rename, or delete files without leaving the current session.
 - **English and Simplified Chinese UI** — choose the interface language on the Login or Settings screen; the browser remembers it locally.
@@ -117,7 +117,7 @@ To choose a mode, open **Settings → Codex Session Mode**, save, then create a 
 
 ## Android APK
 
-The native Kotlin client in `apps/mobile` hosts the existing Agentboard UI in a WebView and forwards completion events to Android system notifications. Address 1 and Address 2 are fixed at build time: startup shows only a progress indicator while probing them, Login automatically uses the fastest reachable backend, and their measured latency appears in Settings. There is no native address bar or free-form address input. Optional saved-login credentials are encrypted with Android Keystore; uploads use Android's file picker and downloads use the system Download Manager.
+The native Kotlin client in `apps/mobile` hosts the existing Agentboard UI in a WebView. Its foreground notification listener receives authenticated completion events even after the WebView is backgrounded or the screen is locked. Address 1 and Address 2 are fixed at build time: startup shows only a progress indicator while probing them, Login automatically uses the fastest reachable backend, and their measured latency appears in Settings. There is no native address bar or free-form address input. Optional saved-login credentials and the background-listener session state are encrypted with Android Keystore; uploads use Android's file picker and downloads use the system Download Manager.
 
 ```bash
 cd apps/mobile

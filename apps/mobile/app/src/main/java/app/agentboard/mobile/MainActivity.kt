@@ -42,6 +42,8 @@ class MainActivity : Activity() {
   private var selectionGeneration = 0
   private var pendingDownload: WebDownload? = null
   private var pendingFileChooser: ValueCallback<Array<Uri>>? = null
+  private var requestedBackgroundNotifications: Pair<Boolean, String>? = null
+  private var waitingForNotificationPermission = false
 
   override fun onCreate(savedInstanceState: Bundle?) {
     super.onCreate(savedInstanceState)
@@ -65,6 +67,15 @@ class MainActivity : Activity() {
 
   override fun onResume() {
     super.onResume()
+    if (
+      waitingForNotificationPermission &&
+      (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
+        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED)
+    ) {
+      requestedBackgroundNotifications?.let { (enabled, systemUser) ->
+        configureBackgroundNotifications(enabled, systemUser)
+      }
+    }
     val browser = webView ?: return
     browser.onResume()
     browser.post {
@@ -99,6 +110,15 @@ class MainActivity : Activity() {
     grantResults: IntArray,
   ) {
     super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+    if (requestCode == NOTIFICATION_PERMISSION_REQUEST) {
+      if (grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
+        waitingForNotificationPermission = false
+        requestedBackgroundNotifications?.let { (enabled, systemUser) ->
+          configureBackgroundNotifications(enabled, systemUser)
+        }
+      }
+      return
+    }
     if (requestCode != STORAGE_PERMISSION_REQUEST) return
     val download = pendingDownload
     pendingDownload = null
@@ -207,7 +227,11 @@ class MainActivity : Activity() {
       CookieManager.getInstance().setAcceptCookie(true)
       CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
       addJavascriptInterface(
-        CompletionNotificationBridge(this@MainActivity, configuredServerUrls),
+        CompletionNotificationBridge(
+          this@MainActivity,
+          configuredServerUrls,
+          ::configureBackgroundNotifications,
+        ),
         "ReactNativeWebView",
       )
       webViewClient = object : WebViewClient() {
@@ -319,6 +343,28 @@ class MainActivity : Activity() {
       }, matchWidth(fixedHeight(48)))
       root.addView(error, weightedHeight(1f))
       setRootContent(root)
+    }
+  }
+
+  private fun configureBackgroundNotifications(enabled: Boolean, systemUser: String) {
+    requestedBackgroundNotifications = enabled to systemUser
+    runOnUiThread {
+      if (!enabled) {
+        waitingForNotificationPermission = false
+        CompletionNotificationService.disable(this)
+        return@runOnUiThread
+      }
+      if (
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+      ) {
+        waitingForNotificationPermission = true
+        return@runOnUiThread
+      }
+      waitingForNotificationPermission = false
+      val serverUrl = activeServerUrl ?: return@runOnUiThread
+      val cookie = CookieManager.getInstance().getCookie(serverUrl).orEmpty()
+      CompletionNotificationService.configure(this, serverUrl, systemUser, cookie)
     }
   }
 

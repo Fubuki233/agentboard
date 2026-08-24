@@ -34,6 +34,14 @@ The optional **Save password and sign in automatically** control stores Android 
 
 The responsive file manager uses a compact list on phones. Upload controls open Android's system file picker and pass the selected content to the hosted app. Downloads from either configured backend are handed to Android's system Download Manager and saved in the public **Downloads** folder. Android 8 and 9 request the legacy storage permission when the first download starts; newer Android versions do not require it.
 
+## Background completion notifications
+
+When **Settings → Notifications → Completion Notification** is enabled, the native app starts a foreground notification service. It consumes the authenticated server completion feed independently of the WebView, so notifications continue after the app is minimized or the screen is locked. Android shows a low-priority, ongoing **Agentboard notifications active** status while this listener is running; completed work uses the separate high-priority completion channel.
+
+The session cookie and completion cursor are stored as AES-GCM ciphertext backed by Android Keystore. Server events are scoped to the selected Unix user, and stable event IDs prevent a reconnect from displaying the same completion twice. Turning off **Completion Notification** stops the service and clears its saved connection state. Force-stopping Agentboard in Android system settings also stops background delivery until the app is opened again.
+
+Android 13 and newer require notification permission. The app requests it on launch; if it is denied, enable notifications for Agentboard in Android system settings before expecting background delivery. No Firebase or third-party push service is required.
+
 ## Signed release APK
 
 Provide a private Android keystore through environment variables and build the release variant:

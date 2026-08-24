@@ -25,6 +25,7 @@ import { setClientLogLevel } from './utils/clientLog'
 import { getEffectiveModifier, matchesModifier } from './utils/device'
 import { playPermissionSound, playIdleSound, primeAudio, needsUserGesture } from './utils/sound'
 import {
+  configureNativeCompletionNotifications,
   sendCompletionNotification,
 } from './utils/completionNotification'
 import { useAppTranslation } from './i18n/useAppTranslation'
@@ -157,6 +158,20 @@ export default function App({
   const hostFilters = useSettingsStore((state) => state.hostFilters)
   const soundOnPermission = useSettingsStore((state) => state.soundOnPermission)
   const soundOnIdle = useSettingsStore((state) => state.soundOnIdle)
+  const notifyOnCompletion = useSettingsStore((state) => state.notifyOnCompletion)
+
+  useEffect(() => {
+    if (!settingsHydrated) return
+    const configured = configureNativeCompletionNotifications(
+      notifyOnCompletion,
+      systemUser || ''
+    )
+    return () => {
+      if (configured) {
+        configureNativeCompletionNotifications(false, systemUser || '')
+      }
+    }
+  }, [notifyOnCompletion, settingsHydrated, systemUser])
 
   const notifyCompletion = useCallback((session: Session) => {
     const title = session.agentSessionName?.trim() || session.name.trim() || 'Agentboard'

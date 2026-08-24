@@ -12,4 +12,8 @@
   <string name="load_failed">Unable to load Agentboard. Check the address and network.</string>
   <string name="notification_channel_name">Agent completions</string>
   <string name="notification_channel_description">Notifications when an agent finishes a work cycle</string>
+  <string name="background_notification_channel_name">Background connection</string>
+  <string name="background_notification_channel_description">Keeps Agentboard connected for completion notifications while the app is in the background</string>
+  <string name="background_notification_title">Agentboard notifications active</string>
+  <string name="background_notification_body">Listening for completed agent work in the background</string>
 </resources>

@@ -12,4 +12,8 @@
   <string name="load_failed">无法加载 Agentboard，请检查地址和网络。</string>
   <string name="notification_channel_name">Agent 工作完成</string>
   <string name="notification_channel_description">Agent 每次结束一轮工作时发送通知</string>
+  <string name="background_notification_channel_name">后台连接</string>
+  <string name="background_notification_channel_description">应用进入后台后继续连接 Agentboard，以接收工作完成通知</string>
+  <string name="background_notification_title">Agentboard 后台通知已启用</string>
+  <string name="background_notification_body">正在后台等待 Agent 完成工作</string>
 </resources>

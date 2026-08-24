@@ -4827,6 +4827,41 @@ describe('server signal handlers', () => {
 })
 
 describe('server fetch handlers', () => {
+  test('serves a scoped completion event to the Android long poll', async () => {
+    const { serveOptions, registryInstance } = await loadIndex()
+    const fetchHandler = serveOptions.fetch
+    if (!fetchHandler) throw new Error('Fetch handler not configured')
+    const server = {} as Bun.Server<unknown>
+
+    registryInstance.emit('session-update', baseSession)
+    registryInstance.emit('session-update', {
+      ...baseSession,
+      status: 'waiting',
+      agentSessionName: 'Background Android delivery',
+      activitySummary: 'Delivered without the WebView.',
+    })
+
+    const response = await fetchHandler.call(
+      server,
+      new Request(
+        'http://localhost/api/notifications/completion/events?systemUser=test-user&after=0'
+      ),
+      server
+    )
+
+    expect(response?.status).toBe(200)
+    expect(await response?.json()).toEqual({
+      cursor: 1,
+      events: [{
+        id: 1,
+        sessionId: baseSession.id,
+        systemUser: 'test-user',
+        title: 'Background Android delivery',
+        body: 'Delivered without the WebView.',
+      }],
+    })
+  })
+
   test('rejects directory browsing outside a routed system user home', async () => {
     configState.systemUsers = ['test-user', 'sr']
     const sshCalls: string[][] = []

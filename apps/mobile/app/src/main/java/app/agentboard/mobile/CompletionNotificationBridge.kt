@@ -17,6 +17,7 @@ import org.json.JSONObject
 internal class CompletionNotificationBridge(
   private val activity: Activity,
   private val serverAddresses: List<String>,
+  private val configureBackgroundNotifications: (Boolean, String) -> Unit,
 ) {
   private val loginCredentialStore = LoginCredentialStore(activity)
 
@@ -32,6 +33,12 @@ internal class CompletionNotificationBridge(
 
   @JavascriptInterface
   fun clearSavedLogin() = loginCredentialStore.clear()
+
+  @JavascriptInterface
+  fun configureCompletionNotifications(enabled: Boolean, systemUser: String) {
+    if (systemUser.length > MAX_SYSTEM_USER_LENGTH) return
+    configureBackgroundNotifications(enabled, systemUser.trim())
+  }
 
   @JavascriptInterface
   fun postMessage(rawMessage: String) {
@@ -85,11 +92,12 @@ internal fun createCompletionNotificationChannel(context: Context) {
   manager.createNotificationChannel(channel)
 }
 
-private fun showCompletionNotification(
+internal fun showCompletionNotification(
   context: Context,
   title: String,
   body: String,
   sessionId: String,
+  notificationKey: String = "$sessionId:${System.currentTimeMillis()}",
 ) {
   if (
     Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -120,7 +128,7 @@ private fun showCompletionNotification(
     .build()
 
   context.getSystemService(NotificationManager::class.java)
-    .notify((System.currentTimeMillis() xor sessionId.hashCode().toLong()).toInt(), notification)
+    .notify(notificationKey.hashCode(), notification)
 }
 
 private const val COMPLETION_CHANNEL_ID = "agent-completions"
@@ -129,3 +137,4 @@ private const val MAX_MESSAGE_LENGTH = 8_192
 private const val MAX_TITLE_LENGTH = 120
 private const val MAX_BODY_LENGTH = 500
 private const val MAX_SESSION_ID_LENGTH = 200
+private const val MAX_SYSTEM_USER_LENGTH = 128

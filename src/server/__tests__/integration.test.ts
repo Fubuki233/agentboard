@@ -131,6 +131,15 @@ if (!tmuxAvailable || !localhostBindable) {
       expect(managedSessions.length).toBe(0)
     })
 
+    test('completion feed returns a baseline cursor without replaying events', async () => {
+      const response = await fetch(
+        `http://${testHost}:${port}/api/notifications/completion/events`
+      )
+      expect(response.ok).toBe(true)
+      expect(await response.json()).toEqual({ cursor: 0, events: [] })
+      expect(response.headers.get('cache-control')).toBe('no-store')
+    })
+
     test('websocket emits sessions payload', async () => {
       const message = await waitForWebSocketSessions(port)
       expect(message.type).toBe('sessions')

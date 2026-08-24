@@ -6,6 +6,8 @@ Agent 每次结束一轮工作时，Agentboard 都会发送系统通知。通知
 
 打开 **设置 → 通知**，启用 **工作完成通知**。该选项默认开启，并保存在当前浏览器中。浏览器尚未决定权限时，点击 **允许浏览器通知**，由明确的用户操作触发授权请求。如果之前拒绝过授权，需要在浏览器的网站设置中重新允许通知。
 
-Agentboard 在 WSL 中运行时，会优先通过 Windows PowerShell 显示 Windows 原生任务栏通知，此通道不需要浏览器通知权限。可用 `AGENTBOARD_WINDOWS_NOTIFICATIONS=false` 关闭，也可用 `AGENTBOARD_WINDOWS_POWERSHELL` 指定 `powershell.exe` 路径。桥接不可用时，在浏览器已授权的前提下自动降级为浏览器/PWA 通知；**测试** 操作也按同样顺序尝试，并会显示实际使用的通知通道。原生 Android 应用继续使用 Android 系统通知。
+Agentboard 在 WSL 中运行时，会优先通过 Windows PowerShell 显示 Windows 原生任务栏通知，此通道不需要浏览器通知权限。可用 `AGENTBOARD_WINDOWS_NOTIFICATIONS=false` 关闭，也可用 `AGENTBOARD_WINDOWS_POWERSHELL` 指定 `powershell.exe` 路径。桥接不可用时，在浏览器已授权的前提下自动降级为浏览器/PWA 通知；**测试** 操作也按同样顺序尝试，并会显示实际使用的通知通道。
 
-至少需要一个已连接的 Agentboard 客户端观察到工作结束事件。多个浏览器标签重复上报时，服务端会在 15 秒内去重。
+启用工作完成通知时，原生 Android 应用会启动独立的前台监听服务。WebView 在后台暂停后，它仍能接收服务端完成事件；一条低优先级常驻通知会表明监听正在运行。权限、加密连接状态和强行停止行为见 [Android 构建说明](android-build.md#后台工作完成通知)。
+
+浏览器/PWA 与 Windows 通道仍需要至少一个已连接网页观察到工作结束事件。多个浏览器标签重复上报 Windows 通知时，服务端会在 15 秒内去重。Android 后台事件使用稳定 ID 并独立对账，因此前台网页与原生监听不会重复显示同一次完成通知。

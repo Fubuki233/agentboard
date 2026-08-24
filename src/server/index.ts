@@ -89,6 +89,7 @@ import {
 } from './systemUserPaths'
 import { registerFileManagerRoutes } from './fileManager'
 import { WindowsNotificationService } from './windowsNotification'
+import { CompletionEventBroker } from './completionEventBroker'
 import { extractSessionModel } from './sessionModel'
 import { CodexAppSessionManager } from './codex/CodexAppSessionManager'
 import { CodexThreadTitleStore } from './codexThreadTitles'
@@ -640,6 +641,7 @@ function ensureBaseSessionForRefresh(context: string): boolean {
   }
 }
 const registry = new SessionRegistry()
+const completionEvents = new CompletionEventBroker()
 
 interface WSData {
   terminal: ITerminalProxy | null
@@ -1571,10 +1573,18 @@ async function completeStartupVerification(): Promise<void> {
 }
 
 registry.on('session-update', (session) => {
+  completionEvents.observeSession(
+    session,
+    getSessionSystemUser(session, config.localSystemUser)
+  )
   broadcast({ type: 'session-update', session })
 })
 
 registry.on('sessions', (sessions) => {
+  completionEvents.observeSessions(
+    sessions,
+    (session) => getSessionSystemUser(session, config.localSystemUser)
+  )
   broadcast({ type: 'sessions', sessions })
 })
 
@@ -1589,6 +1599,11 @@ registry.on('agent-sessions', ({ active, hibernating, history }) => {
 registry.on('agent-sessions-active', (active) => {
   broadcast({ type: 'agent-sessions-active', active })
 })
+
+completionEvents.observeSessions(
+  registry.getAll(),
+  (session) => getSessionSystemUser(session, config.localSystemUser)
+)
 
 app.get('/api/auth/status', (c) => {
   const identity = auth.authenticate(c.req.raw)
@@ -1801,6 +1816,28 @@ app.get('/api/health', (c) => {
 app.get('/api/notifications/windows/status', (c) => c.json({
   available: windowsNotifications.isAvailable(),
 }))
+
+app.get('/api/notifications/completion/events', async (c) => {
+  const systemUser = resolveAllowedSystemUser(c.req.query('systemUser'))
+  if (!systemUser) return c.json({ error: 'System user is not allowed.' }, 403)
+
+  c.header('Cache-Control', 'no-store')
+  const afterValue = c.req.query('after')
+  if (afterValue === undefined) {
+    return c.json(completionEvents.read(systemUser))
+  }
+  if (!/^\d+$/.test(afterValue)) {
+    return c.json({ error: 'Invalid completion cursor.' }, 400)
+  }
+  const after = Number(afterValue)
+  if (!Number.isSafeInteger(after)) {
+    return c.json({ error: 'Invalid completion cursor.' }, 400)
+  }
+
+  return c.json(
+    await completionEvents.wait(systemUser, after, c.req.raw.signal)
+  )
+})
 
 app.post('/api/notifications/completion', async (c) => {
   let body: { sessionId?: unknown; systemUser?: unknown }

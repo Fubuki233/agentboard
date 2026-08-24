@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, mock, test } from 'bun:test'
 import {
+  configureNativeCompletionNotifications,
   getCompletionNotificationPermissionState,
   requestCompletionNotificationPermission,
   sendCompletionNotification,
@@ -76,6 +77,29 @@ describe('completion notifications', () => {
         body: 'Language selection and Expo packaging are complete.',
       },
     })
+  })
+
+  test('configures native background delivery and avoids a foreground duplicate', async () => {
+    const configurations: Array<{ enabled: boolean; systemUser: string }> = []
+    const messages: string[] = []
+    browserGlobals.window = {
+      ReactNativeWebView: {
+        postMessage: (message: string) => messages.push(message),
+        configureCompletionNotifications: (enabled: boolean, systemUser: string) => {
+          configurations.push({ enabled, systemUser })
+        },
+      },
+    } as unknown as Window
+
+    expect(configureNativeCompletionNotifications(true, 'alice')).toBe(true)
+    expect(await sendCompletionNotification({
+      sessionId: 'session-background',
+      title: 'Background completion',
+      body: 'Delivered by the native service.',
+    })).toBe(true)
+
+    expect(configurations).toEqual([{ enabled: true, systemUser: 'alice' }])
+    expect(messages).toEqual([])
   })
 
   test('prefers the server-side Windows notification bridge', async () => {

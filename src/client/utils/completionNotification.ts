@@ -6,6 +6,10 @@ export interface CompletionNotificationPayload {
 }
 interface NativeWebViewBridge {
   postMessage: (message: string) => void
+  configureCompletionNotifications?: (
+    enabled: boolean,
+    systemUser: string
+  ) => void
 }
 
 export type CompletionNotificationPermissionState =
@@ -36,6 +40,16 @@ export async function requestCompletionNotificationPermission(): Promise<boolean
   if (Notification.permission === 'granted') return true
   if (Notification.permission === 'denied') return false
   return (await Notification.requestPermission()) === 'granted'
+}
+
+export function configureNativeCompletionNotifications(
+  enabled: boolean,
+  systemUser: string
+): boolean {
+  const bridge = getNativeBridge()
+  if (typeof bridge?.configureCompletionNotifications !== 'function') return false
+  bridge.configureCompletionNotifications(enabled, systemUser)
+  return true
 }
 
 async function showClientNotification(
@@ -99,7 +113,14 @@ export function sendFallbackNotificationTest(
 export async function sendCompletionNotification(
   payload: CompletionNotificationPayload
 ): Promise<boolean> {
-  if (getNativeBridge()) return showClientNotification(payload)
+  const nativeBridge = getNativeBridge()
+  if (nativeBridge?.configureCompletionNotifications) {
+    // The Android foreground service receives the authoritative server event,
+    // including while WebView JavaScript is paused. Posting here as well would
+    // show the same completion twice while the app is in the foreground.
+    return true
+  }
+  if (nativeBridge) return showClientNotification(payload)
 
   try {
     const response = await fetch('/api/notifications/completion', {
