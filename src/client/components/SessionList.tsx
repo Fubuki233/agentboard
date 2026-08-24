@@ -1226,6 +1226,7 @@ function SessionRow({
       tabIndex={0}
       data-testid="session-card"
       data-session-id={session.id}
+      data-transport={session.transport ?? 'legacy-tui'}
       data-pinned={isPinned ? 'true' : undefined}
       data-hidden={isHidden ? 'true' : undefined}
       onClick={isDragging ? undefined : onSelect}

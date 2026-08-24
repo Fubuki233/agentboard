@@ -37,7 +37,7 @@ test('mobile file manager fits the viewport and downloads a file', async ({ page
   await preview.getByRole('button', { name: 'Reader' }).click()
   await expect(reader).toBeVisible()
   const previewImage = reader.getByRole('button', {
-    name: 'Agentboard workspace with pinned and hidden sessions',
+    name: 'Agentboard Codex App Server workspace with structured streaming output',
   })
   await expect(previewImage).toBeVisible()
   await previewImage.click()

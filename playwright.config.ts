@@ -51,6 +51,10 @@ process.env.PI_HOME = piDir
 
 export default defineConfig({
   testDir: 'tests/e2e',
+  // Every spec talks to the same tmux server, database, and Agentboard
+  // process. Running workers in parallel makes session creation and
+  // selection race across otherwise isolated browser contexts.
+  workers: 1,
   timeout: 30000,
   expect: {
     timeout: 5000,

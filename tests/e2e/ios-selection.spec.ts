@@ -19,7 +19,9 @@ test('accessibility rows survive identical repaints without breaking updates', a
   page,
 }) => {
   await page.goto('/')
-  const card = page.getByTestId('session-card').first()
+  const card = page
+    .locator('[data-testid="session-card"][data-transport="legacy-tui"]')
+    .first()
   await expect(card).toBeVisible()
   await card.click()
   await expect(page.locator('.xterm')).toBeVisible()
