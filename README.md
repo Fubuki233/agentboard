@@ -105,7 +105,15 @@ Open an active session, select the three-dot menu in the terminal header, then c
 
 ## Codex App Server mode
 
-New Codex sessions use **App Server** mode by default. Responses are rendered as structured conversation items and every received text delta is painted immediately. Tool, command, reasoning, plan, and file-change blocks start collapsed and can be scrolled independently when expanded. Messages submitted during an active turn appear locally at once as **Queued** and are reconciled with the server snapshot after acceptance or reply. Switch to **Legacy TUI** under **Settings → Codex Session Mode** when an extension depends on terminal-only behavior. See the [App Server guide](docs/codex-app-server.md).
+App Server is the default for new local Codex sessions. It replaces the terminal canvas with the structured workspace shown above: a conversation timeline, continuously streamed assistant text, highlighted Markdown/code/diffs, collapsible activity blocks, and a compact composer with attachments. Legacy TUI keeps the original Codex terminal for terminal-only extensions and workflows.
+
+| App Server | Legacy TUI |
+| --- | --- |
+| Structured desktop/mobile conversation; each text delta is painted immediately | Native Codex terminal rendered through xterm |
+| Reasoning, plans, commands, tools, and file changes are separate collapsible blocks | Output and interaction follow the native TUI |
+| Active-turn follow-ups appear immediately as **Queued** and reconcile to one message | Terminal-native input behavior |
+
+To choose a mode, open **Settings → Codex Session Mode**, save, then create a **New session** with the **Codex** preset. The setting affects only newly created local Codex sessions. See the [App Server and new interface guide](docs/codex-app-server.md) for the desktop/mobile walkthrough, file uploads, titles, streaming, queue states, and reconnection behavior.
 
 ## Android APK
 

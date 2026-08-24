@@ -101,7 +101,15 @@ AGENTBOARD_SYSTEM_USER_SSH_PORT=22
 
 ## Codex App Server 模式
 
-新建 Codex 会话默认使用 **App Server**。回复以结构化对话项显示，每个收到的文本增量都会立即渲染。工具、命令、推理、计划和文件变更默认收起，展开后可独立滚动。活跃轮次中提交的消息会立即出现在本地并标记“队列中”，服务端接收或回复后再与快照对账。依赖纯终端行为的扩展可在 **设置 → Codex 会话模式** 中切换到 **Legacy TUI**。详见 [App Server 使用说明](docs/zh-CN/codex-app-server.md)。
+新建本机 Codex 会话默认使用 **App Server**。它会把终端画布替换成上图所示的结构化工作台：对话时间线、逐增量连续显示的 Assistant 回复、Markdown/代码/diff 高亮、可折叠执行过程，以及带附件功能的紧凑输入区。Legacy TUI 则保留原生 Codex 终端，供依赖纯终端行为的扩展和流程使用。
+
+| App Server | Legacy TUI |
+| --- | --- |
+| 桌面/手机结构化对话；每个文本增量到达后立即显示 | 通过 xterm 显示原生 Codex 终端 |
+| 推理、计划、命令、工具和文件变更分别折叠 | 输出与操作沿用原生 TUI |
+| 活跃轮次中的后续消息立即标记“队列中”，对账后只保留一条 | 使用终端原生输入行为 |
+
+切换方式：打开**设置 → Codex 会话模式**并保存，再使用 **Codex** 预设**新建会话**。设置只影响之后新建的本机 Codex 会话。完整的桌面/手机界面导览、文件上传、标题、流式输出、队列状态和断线恢复说明见 [App Server 与新界面指南](docs/zh-CN/codex-app-server.md)。
 
 ## Android APK
 
