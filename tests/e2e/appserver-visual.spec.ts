@@ -113,6 +113,7 @@ test('app-server conversation shows generated title and semantic highlighting', 
   const consoleErrors: string[] = []
   let uploadRequests = 0
   let queuedMessage: Extract<ClientMessage, { type: 'agent-turn-start' }> | null = null
+  let interrupted = false
   let repairSync: Extract<ClientMessage, { type: 'agent-sync' }> | null = null
   let pushServerMessage: ((message: ServerMessage) => void) | null = null
   let servedSession = session
@@ -169,6 +170,10 @@ test('app-server conversation shows generated title and semantic highlighting', 
       }
       if (parsed.type === 'agent-turn-start' && parsed.sessionId === session.id) {
         queuedMessage = parsed
+        return
+      }
+      if (parsed.type === 'agent-turn-interrupt' && parsed.sessionId === session.id) {
+        interrupted = true
         return
       }
       server.send(message)
@@ -302,6 +307,11 @@ test('app-server conversation shows generated title and semantic highlighting', 
   expect(colors.addition).not.toBe(colors.deletion)
 
   const composer = page.getByRole('textbox', { name: 'Message to agent' })
+  const stopTurn = page.getByRole('button', { name: 'Stop current response' })
+  await expect(stopTurn).toBeVisible()
+  await expect(stopTurn).toHaveClass(/bg-danger/)
+  await stopTurn.click()
+  await expect.poll(() => interrupted).toBe(true)
   await composer.fill('Queued follow-up shown immediately')
   await page.getByRole('button', { name: 'Send message' }).click()
   const queuedBubble = conversation.locator('.agent-message-queued')

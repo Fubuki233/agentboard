@@ -1692,6 +1692,7 @@ export default function Terminal({
           onSubmitMessage={handleSubmitMessage}
           disabled={connectionStatus !== 'connected' || isReadOnly}
           submitDisabled={isAppServerSession ? !agentConversation.isReady : !isInputReady}
+          activeTurn={Boolean(agentConversation.snapshot?.activeTurnId)}
           sessions={sessions.map(s => ({ id: s.id, name: s.name, status: s.status }))}
           currentSessionId={session.id}
           agentType={session.agentType}
@@ -1700,6 +1701,7 @@ export default function Terminal({
           systemUser={session.systemUser || systemUser || ''}
           command={session.launchCommand || session.command}
           model={agentConversation.snapshot?.model || session.model}
+          onStop={isAppServerSession ? agentConversation.interrupt : undefined}
           flow={isAppServerSession}
           onSelectSession={onSelectSession}
           hideSessionSwitcher

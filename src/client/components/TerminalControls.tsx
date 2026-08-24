@@ -30,6 +30,7 @@ interface TerminalControlsProps {
   onPasteText?: (text: string) => void
   disabled?: boolean
   submitDisabled?: boolean
+  activeTurn?: boolean
   sessions: SessionInfo[]
   currentSessionId: string | null
   /** Agent type of the attached session — controls image-paste delivery. */
@@ -40,6 +41,7 @@ interface TerminalControlsProps {
   command?: string
   model?: string
   onSubmitMessage?: (message: string, attachments: AgentAttachment[]) => void
+  onStop?: () => void
   onSelectSession: (sessionId: string) => void
   hideSessionSwitcher?: boolean
   onRefocus?: () => void
@@ -169,6 +171,7 @@ export default function TerminalControls({
   onPasteText,
   disabled = false,
   submitDisabled = false,
+  activeTurn = false,
   sessions,
   currentSessionId,
   agentType,
@@ -178,6 +181,7 @@ export default function TerminalControls({
   command,
   model,
   onSubmitMessage,
+  onStop,
   onSelectSession,
   hideSessionSwitcher = false,
   onRefocus,
@@ -529,10 +533,12 @@ export default function TerminalControls({
         model={model}
         disabled={disabled || !sessionId || !projectPath}
         submitDisabled={submitDisabled}
+        activeTurn={activeTurn}
         shortcutsOpen={shortcutsOpen}
         onShortcutsToggle={() => setShortcutsOpen((open) => !open)}
         onSendKey={onSendKey}
         onSendMessage={submitMessage}
+        onStop={onStop}
         structuredAttachments={flow}
       />
 

@@ -45,6 +45,7 @@ interface RuntimeSession {
   localUserMessageIds: Set<string>
   queuedSubmissionIds: Map<string, string>
   queueStartInFlight: boolean
+  queueRefreshInFlight?: Promise<void>
   titleRefreshTimer?: ReturnType<typeof setTimeout>
   titleRefreshGeneration: number
 }
@@ -56,6 +57,10 @@ interface ThreadResponse {
 
 interface QueueAddResponse {
   queuedSubmission?: Record<string, unknown>
+}
+
+interface QueueListResponse {
+  data?: unknown[]
 }
 
 const MAX_THREAD_NAME_LENGTH = 250
@@ -85,6 +90,10 @@ export class CodexAppSessionManager {
   async attach(session: Session): Promise<AgentConversationSnapshot> {
     const runtime = await this.ensureRuntime(session)
     return this.snapshot(runtime)
+  }
+
+  async warm(session: Session): Promise<void> {
+    await this.ensureRuntime(session)
   }
 
   async sync(
@@ -371,6 +380,7 @@ export class CodexAppSessionManager {
       })
       if (!threadName) this.scheduleThreadTitleRefresh(runtime)
       this.emit(runtime)
+      void this.refreshQueue(runtime)
       return runtime
     } catch (error) {
       client.close()
@@ -420,9 +430,18 @@ export class CodexAppSessionManager {
         this.scheduleThreadTitleRefresh(runtime)
         break
       }
-      case 'thread/status/changed':
+      case 'thread/status/changed': {
         runtime.status = threadStatus(params.status)
+        if (runtime.status !== 'working') {
+          runtime.activeTurnId = undefined
+          shouldStartQueued = true
+          void this.refreshQueue(runtime)
+        }
         break
+      }
+      case 'thread/queue/changed':
+        void this.refreshQueue(runtime)
+        return
       case 'thread/name/updated': {
         const threadName = normalizeThreadName(params.threadName)
         if (runtime.acceptThreadNameUpdates && threadName) {
@@ -589,6 +608,7 @@ export class CodexAppSessionManager {
     if (!item) return
     if (item.kind === 'user') {
       if (runtime.localUserMessageIds.delete(item.id)) {
+        runtime.queuedSubmissionIds.delete(item.id)
         this.upsertConversationItem(runtime, item)
         return
       }
@@ -641,6 +661,68 @@ export class CodexAppSessionManager {
     runtime.localUserMessageIds.delete(messageId)
     runtime.queuedSubmissionIds.delete(messageId)
     this.emit(runtime)
+  }
+
+  private refreshQueue(runtime: RuntimeSession): Promise<void> {
+    if (runtime.queueRefreshInFlight) return runtime.queueRefreshInFlight
+
+    const refresh = (async () => {
+      try {
+        const response = await runtime.client.request<QueueListResponse>(
+          'thread/queue/list',
+          { threadId: runtime.threadId }
+        )
+        if (this.runtimes.get(runtime.session.id) !== runtime) return
+
+        const queuedIds = new Set<string>()
+        for (const rawSubmission of response.data ?? []) {
+          const submission = asRecord(rawSubmission)
+          const queuedSubmissionId = asString(submission?.id)
+          const clientUserMessageId = asString(submission?.clientUserMessageId)
+          const input = Array.isArray(submission?.input)
+            ? submission.input.flatMap((value) => {
+                const entry = asRecord(value)
+                return entry ? [entry] : []
+              })
+            : []
+          if (!queuedSubmissionId || !clientUserMessageId) continue
+
+          queuedIds.add(queuedSubmissionId)
+          runtime.queuedSubmissionIds.set(
+            clientUserMessageId,
+            queuedSubmissionId
+          )
+          runtime.localUserMessageIds.add(clientUserMessageId)
+          this.upsertConversationItem(runtime, {
+            id: clientUserMessageId,
+            kind: 'user',
+            content: userInputContent(input),
+            status: 'queued',
+          })
+        }
+
+        for (const [messageId, queuedSubmissionId] of
+          Array.from(runtime.queuedSubmissionIds.entries())) {
+          if (queuedIds.has(queuedSubmissionId)) continue
+          runtime.queuedSubmissionIds.delete(messageId)
+          this.markUserMessageDelivered(runtime, messageId)
+        }
+        this.emit(runtime)
+        if (!runtime.activeTurnId && runtime.status !== 'working') {
+          void this.startNextQueued(runtime)
+        }
+      } catch {
+        // Queue reconciliation is a repair path. A later queue/status event or
+        // periodic client sync can retry without breaking the live thread.
+      }
+    })()
+    runtime.queueRefreshInFlight = refresh
+    void refresh.finally(() => {
+      if (runtime.queueRefreshInFlight === refresh) {
+        runtime.queueRefreshInFlight = undefined
+      }
+    })
+    return refresh
   }
 
   private async startNextQueued(runtime: RuntimeSession): Promise<void> {

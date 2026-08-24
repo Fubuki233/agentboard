@@ -642,6 +642,7 @@ function ensureBaseSessionForRefresh(context: string): boolean {
 }
 const registry = new SessionRegistry()
 const completionEvents = new CompletionEventBroker()
+let codexAppSessions: CodexAppSessionManager
 
 interface WSData {
   terminal: ITerminalProxy | null
@@ -1585,6 +1586,7 @@ registry.on('sessions', (sessions) => {
     sessions,
     (session) => getSessionSystemUser(session, config.localSystemUser)
   )
+  warmCodexAppServerSessions(sessions)
   broadcast({ type: 'sessions', sessions })
 })
 
@@ -1604,6 +1606,17 @@ completionEvents.observeSessions(
   registry.getAll(),
   (session) => getSessionSystemUser(session, config.localSystemUser)
 )
+
+function warmCodexAppServerSessions(sessions: Session[]): void {
+  if (!codexAppSessions) return
+  for (const session of sessions) {
+    if (session.transport !== 'codex-app-server') continue
+    fireAndForget(
+      codexAppSessions.warm(session),
+      `codexAppSessions.warm:${session.id}`
+    )
+  }
+}
 
 app.get('/api/auth/status', (c) => {
   const identity = auth.authenticate(c.req.raw)
@@ -3051,7 +3064,7 @@ function send(ws: ServerWebSocket<WSData>, message: ServerMessage) {
 }
 
 const codexAppThreadTitles = new CodexThreadTitleStore(config.codexHomeDir)
-const codexAppSessions = new CodexAppSessionManager({
+codexAppSessions = new CodexAppSessionManager({
   onSnapshot: (snapshot) => {
     broadcast({ type: 'agent-snapshot', snapshot })
   },
@@ -3079,6 +3092,7 @@ const codexAppSessions = new CodexAppSessionManager({
   },
   resolveThreadTitle: (threadId) => codexAppThreadTitles.get(threadId),
 })
+warmCodexAppServerSessions(registry.getAll())
 
 function isCodexLaunchCommand(command: string | undefined): boolean {
   const launch = command?.trim() || 'claude'

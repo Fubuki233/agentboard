@@ -72,16 +72,22 @@ export function useAgentConversation({
   const [snapshot, setSnapshot] = useState<AgentConversationSnapshot | null>(null)
   const [optimisticItems, setOptimisticItems] = useState<AgentConversationItem[]>([])
   const snapshotRevisionRef = useRef<number | undefined>(undefined)
+  const snapshotCacheRef = useRef(new Map<string, AgentConversationSnapshot>())
+  const optimisticSessionIdRef = useRef<string | null>(null)
 
   useEffect(() => {
     if (!enabled || !sessionId) {
       setSnapshot(null)
       setOptimisticItems([])
+      optimisticSessionIdRef.current = null
       snapshotRevisionRef.current = undefined
       return
     }
+    const cachedSnapshot = snapshotCacheRef.current.get(sessionId) ?? null
+    setSnapshot(cachedSnapshot)
     setOptimisticItems([])
-    snapshotRevisionRef.current = undefined
+    optimisticSessionIdRef.current = sessionId
+    snapshotRevisionRef.current = cachedSnapshot?.revision
     return subscribe((message) => {
       if (
         message.type === 'agent-snapshot' &&
@@ -98,6 +104,7 @@ export function useAgentConversation({
         if (incomingRevision !== undefined) {
           snapshotRevisionRef.current = incomingRevision
         }
+        snapshotCacheRef.current.set(sessionId, message.snapshot)
         setOptimisticItems((current) =>
           reconcileOptimisticItems(current, message.snapshot.items)
         )
@@ -135,34 +142,41 @@ export function useAgentConversation({
           snapshotRevisionRef.current = incomingRevision
         }
         setSnapshot((current) => {
-          if (!current || current.sessionId !== sessionId) return current
-          const itemIndex = current.items.findIndex(
+          const active = current?.sessionId === sessionId
+            ? current
+            : snapshotCacheRef.current.get(sessionId)
+          if (!active) return current
+          const itemIndex = active.items.findIndex(
             (item) => item.id === message.delta.itemId
           )
           if (itemIndex < 0) {
-            return {
-              ...current,
-              revision: incomingRevision ?? current.revision,
-              items: [...current.items, {
+            const next: AgentConversationSnapshot = {
+              ...active,
+              revision: incomingRevision ?? active.revision,
+              items: [...active.items, {
                 id: message.delta.itemId,
                 kind: message.delta.kind,
                 content: message.delta.delta,
                 status: 'inProgress',
               }],
             }
+            snapshotCacheRef.current.set(sessionId, next)
+            return next
           }
-          const items = [...current.items]
+          const items = [...active.items]
           const item = items[itemIndex]
-          if (!item) return current
+          if (!item) return active
           items[itemIndex] = {
             ...item,
             content: `${item.content}${message.delta.delta}`,
           }
-          return {
-            ...current,
-            revision: incomingRevision ?? current.revision,
+          const next: AgentConversationSnapshot = {
+            ...active,
+            revision: incomingRevision ?? active.revision,
             items,
           }
+          snapshotCacheRef.current.set(sessionId, next)
+          return next
         })
       }
     })
@@ -190,17 +204,24 @@ export function useAgentConversation({
     sessionId,
   ])
 
+  const activeSnapshot = snapshot?.sessionId === sessionId
+    ? snapshot
+    : sessionId
+      ? snapshotCacheRef.current.get(sessionId) ?? null
+      : null
+
   const submit = useCallback((
     text: string,
     attachments: AgentAttachment[] = []
   ) => {
     if (!enabled || !sessionId || connectionStatus !== 'connected') return
     const clientUserMessageId = createClientUserMessageId()
+    optimisticSessionIdRef.current = sessionId
     setOptimisticItems((current) => [...current, {
       id: clientUserMessageId,
       kind: 'user',
       content: optimisticMessageContent(text, attachments),
-      status: snapshot?.activeTurnId || snapshot?.status === 'working'
+      status: activeSnapshot?.activeTurnId || activeSnapshot?.status === 'working'
         ? 'queued'
         : 'sending',
     }])
@@ -211,12 +232,12 @@ export function useAgentConversation({
       attachments,
       clientUserMessageId,
     })
-  }, [connectionStatus, enabled, sendMessage, sessionId, snapshot?.activeTurnId, snapshot?.status])
+  }, [activeSnapshot?.activeTurnId, activeSnapshot?.status, connectionStatus, enabled, sendMessage, sessionId])
 
   const interrupt = useCallback(() => {
-    if (!enabled || !sessionId || !snapshot?.activeTurnId) return
+    if (!enabled || !sessionId || !activeSnapshot?.activeTurnId) return
     sendMessage({ type: 'agent-turn-interrupt', sessionId })
-  }, [enabled, sendMessage, sessionId, snapshot?.activeTurnId])
+  }, [activeSnapshot?.activeTurnId, enabled, sendMessage, sessionId])
 
   const respond = useCallback((
     requestId: string,
@@ -235,22 +256,26 @@ export function useAgentConversation({
   }, [enabled, sendMessage, sessionId])
 
   const visibleSnapshot = useMemo(() => {
-    if (!snapshot || optimisticItems.length === 0) return snapshot
-    const serverItemIds = new Set(snapshot.items.map((item) => item.id))
+    if (
+      !activeSnapshot ||
+      optimisticItems.length === 0 ||
+      optimisticSessionIdRef.current !== sessionId
+    ) return activeSnapshot
+    const serverItemIds = new Set(activeSnapshot.items.map((item) => item.id))
     const pending = optimisticItems.filter((item) => !serverItemIds.has(item.id))
     return pending.length > 0
-      ? { ...snapshot, items: [...snapshot.items, ...pending] }
-      : snapshot
-  }, [optimisticItems, snapshot])
+      ? { ...activeSnapshot, items: [...activeSnapshot.items, ...pending] }
+      : activeSnapshot
+  }, [activeSnapshot, optimisticItems, sessionId])
 
   return {
     snapshot: visibleSnapshot,
     isReady:
       enabled &&
       connectionStatus === 'connected' &&
-      snapshot != null &&
-      snapshot.status !== 'connecting' &&
-      snapshot.status !== 'error',
+      visibleSnapshot != null &&
+      visibleSnapshot.status !== 'connecting' &&
+      visibleSnapshot.status !== 'error',
     submit,
     interrupt,
     respond,

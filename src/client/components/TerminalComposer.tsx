@@ -17,6 +17,7 @@ import CommandIcon from '@untitledui-icons/react/line/esm/CommandIcon'
 import PaperclipIcon from '@untitledui-icons/react/line/esm/PaperclipIcon'
 import PlusIcon from '@untitledui-icons/react/line/esm/PlusIcon'
 import Send01Icon from '@untitledui-icons/react/line/esm/Send01Icon'
+import StopCircleIcon from '@untitledui-icons/react/line/esm/StopCircleIcon'
 import XCloseIcon from '@untitledui-icons/react/line/esm/XCloseIcon'
 import { appPath } from '../lib/basePath'
 import { useAppTranslation } from '../i18n/useAppTranslation'
@@ -47,10 +48,12 @@ interface TerminalComposerProps {
   model?: string
   disabled?: boolean
   submitDisabled?: boolean
+  activeTurn?: boolean
   shortcutsOpen: boolean
   onShortcutsToggle: () => void
   onSendKey: (key: string) => void
   onSendMessage: (message: string, attachments: AgentAttachment[]) => void
+  onStop?: () => void
   structuredAttachments?: boolean
 }
 
@@ -88,10 +91,12 @@ const TerminalComposer = forwardRef<TerminalComposerHandle, TerminalComposerProp
     model,
     disabled = false,
     submitDisabled = false,
+    activeTurn = false,
     shortcutsOpen,
     onShortcutsToggle,
     onSendKey,
     onSendMessage,
+    onStop,
     structuredAttachments = false,
   }, ref) {
     const { t, i18n } = useAppTranslation()
@@ -287,11 +292,13 @@ const TerminalComposer = forwardRef<TerminalComposerHandle, TerminalComposerProp
     }
 
     const resolvedModel = model?.trim() || getCommandModel(command)
+    const hasDraft = !!value.trim() || attachments.length > 0
     const canSend =
       !disabled &&
       !submitDisabled &&
       !uploading &&
-      (!!value.trim() || attachments.length > 0)
+      hasDraft
+    const showStop = activeTurn && !hasDraft && typeof onStop === 'function'
 
     return (
       <div className="terminal-composer relative w-full min-w-0 rounded-xl border border-border bg-surface p-2 shadow-[0_-8px_30px_rgba(0,0,0,0.12)] md:p-3">
@@ -467,13 +474,20 @@ const TerminalComposer = forwardRef<TerminalComposerHandle, TerminalComposerProp
 
           <button
             type="button"
-            className="flex size-10 shrink-0 items-center justify-center rounded-full bg-accent text-white transition-all hover:bg-accent/90 active:scale-95 disabled:cursor-not-allowed disabled:opacity-35 sm:size-11"
-            onClick={submit}
-            disabled={!canSend}
-            aria-label={t('terminal.sendMessage')}
-            title={t('terminal.sendMessage')}
+            className={`flex size-10 shrink-0 items-center justify-center rounded-full text-white transition-all active:scale-95 disabled:cursor-not-allowed disabled:opacity-35 sm:size-11 ${
+              showStop
+                ? 'bg-danger hover:bg-danger/90'
+                : 'bg-accent hover:bg-accent/90'
+            }`}
+            onClick={showStop ? onStop : submit}
+            disabled={showStop ? disabled : !canSend}
+            aria-label={showStop ? t('terminal.stopResponse') : t('terminal.sendMessage')}
+            title={showStop ? t('terminal.stopResponse') : t('terminal.sendMessage')}
+            data-testid={showStop ? 'terminal-stop-turn' : 'terminal-send-message'}
           >
-            <Send01Icon width={18} height={18} />
+            {showStop
+              ? <StopCircleIcon width={19} height={19} />
+              : <Send01Icon width={18} height={18} />}
           </button>
         </div>
 
