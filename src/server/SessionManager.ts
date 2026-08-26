@@ -24,6 +24,11 @@ import {
   type PaneCacheState,
 } from './statusInference'
 import { summarizeCompletionOutput } from '../shared/completionSummary'
+import {
+  isValidSessionName,
+  normalizeSessionName,
+  SESSION_NAME_ERROR,
+} from './validators'
 import type { Session, SessionStatus } from '../shared/types'
 
 interface WindowInfo {
@@ -664,16 +669,13 @@ export class SessionManager {
   }
 
   renameWindow(tmuxWindow: string, newName: string): void {
-    const trimmed = newName.trim()
+    const trimmed = normalizeSessionName(newName)
     if (!trimmed) {
       throw new Error('Name cannot be empty')
     }
 
-    // Validate: alphanumeric, hyphens, underscores only
-    if (!/^[\w-]+$/.test(trimmed)) {
-      throw new Error(
-        'Name can only contain letters, numbers, hyphens, and underscores'
-      )
+    if (!isValidSessionName(trimmed)) {
+      throw new Error(SESSION_NAME_ERROR)
     }
     this.assertNotReservedWindowName(trimmed)
 

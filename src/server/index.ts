@@ -62,7 +62,10 @@ import { TmuxTimeoutError } from './tmuxTimeout'
 import {
   MAX_FIELD_LENGTH,
   isValidSessionId,
+  isValidSessionName,
   isValidTmuxTarget,
+  normalizeSessionName,
+  SESSION_NAME_ERROR,
 } from './validators'
 import { RemoteSessionPoller, splitSshOptions, buildRemoteSessionId } from './remoteSessions'
 import { normalizePaneStartCommand } from './agentDetection'
@@ -3469,9 +3472,10 @@ async function handleRemoteCreate(
   }
 
   // Validate name format if provided (same rules as rename)
-  const windowName = name?.trim() || generateSessionName()
-  if (name?.trim() && !/^[\w-]+$/.test(windowName)) {
-    send(ws, { type: 'error', message: 'Name can only contain letters, numbers, hyphens, and underscores' })
+  const requestedName = name ? normalizeSessionName(name) : ''
+  const windowName = requestedName || generateSessionName()
+  if (requestedName && !isValidSessionName(windowName)) {
+    send(ws, { type: 'error', message: SESSION_NAME_ERROR })
     return
   }
 
@@ -3963,15 +3967,15 @@ async function handleRename(
     if (!session) {
       const record = db.getSessionById(sessionId)
       if (record && !record.currentWindow) {
-        const trimmed = newName.trim()
+        const trimmed = normalizeSessionName(newName)
         if (!trimmed) {
           send(ws, { type: 'error', message: 'Name cannot be empty' })
           return
         }
-        if (!/^[\w-]+$/.test(trimmed)) {
+        if (!isValidSessionName(trimmed)) {
           send(ws, {
             type: 'error',
-            message: 'Name can only contain letters, numbers, hyphens, and underscores',
+            message: SESSION_NAME_ERROR,
           })
           return
         }
@@ -4001,13 +4005,13 @@ async function handleRename(
       send(ws, { type: 'error', message: 'Cannot rename external remote sessions' })
       return
     }
-    const trimmed = newName.trim()
+    const trimmed = normalizeSessionName(newName)
     if (!trimmed) {
       send(ws, { type: 'error', message: 'Name cannot be empty' })
       return
     }
-    if (!/^[\w-]+$/.test(trimmed)) {
-      send(ws, { type: 'error', message: 'Name can only contain letters, numbers, hyphens, and underscores' })
+    if (!isValidSessionName(trimmed)) {
+      send(ws, { type: 'error', message: SESSION_NAME_ERROR })
       return
     }
     try {

@@ -1094,13 +1094,13 @@ describe('server message handlers', () => {
       JSON.stringify({
         type: 'session-rename',
         sessionId: baseSession.id,
-        newName: 'renamed',
+        newName: '中文会话',
       })
     )
 
     expect(killed).toEqual([baseSession.tmuxWindow])
     expect(renamed).toEqual([
-      { tmuxWindow: baseSession.tmuxWindow, name: 'renamed' },
+      { tmuxWindow: baseSession.tmuxWindow, name: '中文会话' },
     ])
 
     sessionManagerState.killWindow = () => {
@@ -1344,16 +1344,16 @@ describe('server message handlers', () => {
       JSON.stringify({
         type: 'session-rename',
         sessionId,
-        newName: '  renamed-dormant  ',
+        newName: '  中文休眠会话  ',
       })
     )
 
     expect(renamed).toEqual([])
-    expect(dbState.records.get(sessionId)?.displayName).toBe('renamed-dormant')
+    expect(dbState.records.get(sessionId)?.displayName).toBe('中文休眠会话')
     expect(registryInstance.agentSessions.hibernating).toMatchObject([
       expect.objectContaining({
         sessionId,
-        displayName: 'renamed-dormant',
+        displayName: '中文休眠会话',
       }),
     ])
     expect(sent).toEqual([])
@@ -1745,7 +1745,7 @@ describe('server message handlers', () => {
 
     websocket.message?.(
       ws as never,
-      JSON.stringify({ type: 'session-rename', sessionId: 'remote-1', newName: 'new-name' })
+      JSON.stringify({ type: 'session-rename', sessionId: 'remote-1', newName: '中文远程会话' })
     )
     await new Promise((r) => setTimeout(r, 0))
 
@@ -1754,6 +1754,7 @@ describe('server message handlers', () => {
     )
     expect(sshRenameCall).toBeTruthy()
     expect(sshRenameCall).toContain('remote-host')
+    expect(sshRenameCall?.some((arg) => arg.includes('中文远程会话'))).toBe(true)
     // Should not send error
     expect(sent.find((m) => m.type === 'error')).toBeUndefined()
   })

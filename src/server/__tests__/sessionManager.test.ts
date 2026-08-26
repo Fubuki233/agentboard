@@ -1036,10 +1036,10 @@ describe('SessionManager', () => {
       /already exists/
     )
 
-    manager.renameWindow(`${sessionName}:1`, 'new_name')
+    manager.renameWindow(`${sessionName}:1`, '中文会话')
     const renameCall = runner.calls.find((call) => call[0] === 'rename-window')
     expect(renameCall).toBeTruthy()
-    expect(renameCall?.[3]).toBe('new_name')
+    expect(renameCall?.[3]).toBe('中文会话')
   })
 
   test('renameWindow rejects invalid names', () => {

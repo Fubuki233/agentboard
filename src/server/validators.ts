@@ -4,6 +4,22 @@ export const MAX_FIELD_LENGTH = 4096
 export const SESSION_ID_PATTERN = /^[A-Za-z0-9_.:@-]+$/
 export const TMUX_TARGET_PATTERN =
   /^(?:[A-Za-z0-9_.-]+:)?(?:@[0-9]+|[A-Za-z0-9_.-]+)$/
+const SESSION_NAME_PATTERN = /^[\p{L}\p{M}\p{N}_-]+$/u
+
+export const SESSION_NAME_ERROR =
+  'Name can only contain letters, numbers, hyphens, and underscores'
+
+export function normalizeSessionName(name: string): string {
+  return name.trim().normalize('NFC')
+}
+
+export function isValidSessionName(name: string): boolean {
+  return (
+    name.length > 0 &&
+    name.length <= MAX_FIELD_LENGTH &&
+    SESSION_NAME_PATTERN.test(name)
+  )
+}
 
 export function isValidSessionId(sessionId: string): boolean {
   if (!sessionId || sessionId.length > MAX_FIELD_LENGTH) {
