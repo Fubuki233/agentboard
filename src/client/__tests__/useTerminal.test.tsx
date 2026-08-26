@@ -686,6 +686,45 @@ describe('useTerminal', () => {
     expect(handledCopy).toBe(false)
     expect(clipboardWrites).toEqual(['copy-me'])
 
+    let fallbackCopy = ''
+    let fallbackTextarea: { value: string } | null = null
+    globalAny.document = {
+      ...globalAny.document,
+      createElement: (() => ({
+        value: '',
+        style: {},
+        focus: () => {},
+        select: () => {},
+      })) as unknown as Document['createElement'],
+      body: {
+        appendChild: (node: Node) => {
+          fallbackTextarea = node as unknown as { value: string }
+          return node
+        },
+        removeChild: (node: Node) => node,
+      } as unknown as HTMLElement,
+      execCommand: ((command: string) => {
+        if (command === 'copy' && fallbackTextarea) {
+          fallbackCopy = fallbackTextarea.value
+          return true
+        }
+        return false
+      }) as unknown as Document['execCommand'],
+    } as unknown as Document
+    globalAny.navigator = {
+      userAgent: 'Chrome',
+      platform: 'Linux x86_64',
+      maxTouchPoints: 0,
+    } as Navigator
+
+    terminal.selection = 'copy-without-clipboard-api'
+    expect(terminal.emitKey({
+      key: 'c',
+      type: 'keydown',
+      ctrlKey: true,
+    })).toBe(false)
+    expect(fallbackCopy).toBe('copy-without-clipboard-api')
+
     terminal.emitKey({ key: 'Backspace', type: 'keydown', ctrlKey: true })
 
     expect(sendCalls).toContainEqual({

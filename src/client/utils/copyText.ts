@@ -3,17 +3,26 @@
  * Falls back to navigator.clipboard if execCommand is unavailable.
  */
 export function copyText(text: string): void {
-  const textarea = document.createElement('textarea')
-  textarea.value = text
-  textarea.style.position = 'fixed'
-  textarea.style.left = '-9999px'
-  document.body.appendChild(textarea)
-  textarea.focus()
-  textarea.select()
+  let textarea: HTMLTextAreaElement | null = null
   try {
+    textarea = document.createElement('textarea')
+    textarea.value = text
+    textarea.style.position = 'fixed'
+    textarea.style.left = '-9999px'
+    document.body.appendChild(textarea)
+    textarea.focus()
+    textarea.select()
     if (!document.execCommand('copy')) throw 0
+    return
   } catch {
-    navigator.clipboard?.writeText(text).catch(() => {})
+    void navigator.clipboard?.writeText(text).catch(() => {})
+  } finally {
+    if (textarea) {
+      try {
+        document.body.removeChild(textarea)
+      } catch {
+        // The fallback may fail before the textarea is attached.
+      }
+    }
   }
-  document.body.removeChild(textarea)
 }

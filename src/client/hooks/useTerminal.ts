@@ -883,9 +883,7 @@ export function useTerminal({
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'c') {
         if (terminal.hasSelection()) {
           const selection = terminal.getSelection()
-          if (selection?.trim() && navigator.clipboard) {
-            void navigator.clipboard.writeText(selection)
-          }
+          if (selection?.trim()) copyText(selection)
           return false
         }
       }
