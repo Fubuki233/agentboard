@@ -41,6 +41,7 @@ import {
   TOUCH_SCROLL_MAX_LINES_PER_FRAME,
   TOUCH_SCROLL_MOMENTUM_DECAY,
 } from '../utils/touchScroll'
+import type { FilePreviewTarget } from './FilePreviewModal'
 
 const FileManagerModal = lazy(() => import('./FileManagerModal'))
 
@@ -147,7 +148,7 @@ export default function Terminal({
   const [showEndConfirm, setShowEndConfirm] = useState(false)
   const [showMoreMenu, setShowMoreMenu] = useState(false)
   const [showFileManager, setShowFileManager] = useState(false)
-  const [initialPreviewPath, setInitialPreviewPath] = useState<string | null>(null)
+  const [initialPreview, setInitialPreview] = useState<FilePreviewTarget | null>(null)
   const [isDrawerOpen, setIsDrawerOpen] = useState(false)
   const [isRenaming, setIsRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState('')
@@ -178,6 +179,11 @@ export default function Terminal({
     session.source === 'managed' &&
     !session.remote &&
     !!session.agentSessionId?.trim()
+
+  const handleFilePathOpen = useCallback((path: string, line?: number, column?: number) => {
+    setInitialPreview({ path, line, column })
+    setShowFileManager(true)
+  }, [])
 
   const {
     containerRef,
@@ -210,10 +216,7 @@ export default function Terminal({
     onScrollChange: (isAtBottom) => {
       setShowScrollButton(!isAtBottom)
     },
-    onFilePathOpen: (path) => {
-      setInitialPreviewPath(path)
-      setShowFileManager(true)
-    },
+    onFilePathOpen: handleFilePathOpen,
     filePathHint: t('files.pathDetected'),
   })
 
@@ -1431,7 +1434,7 @@ export default function Terminal({
                     <button
                       onClick={() => {
                         setShowMoreMenu(false)
-                        setInitialPreviewPath(null)
+                        setInitialPreview(null)
                         setShowFileManager(true)
                       }}
                       className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary"
@@ -1493,10 +1496,10 @@ export default function Terminal({
           <FileManagerModal
             session={session}
             systemUser={session.systemUser || systemUser || ''}
-            initialPreviewPath={initialPreviewPath}
+            initialPreview={initialPreview}
             onClose={() => {
               setShowFileManager(false)
-              setInitialPreviewPath(null)
+              setInitialPreview(null)
             }}
           />
         </Suspense>

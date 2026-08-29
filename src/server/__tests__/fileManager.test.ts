@@ -128,6 +128,17 @@ describe('session file manager routes', () => {
     expect(await downloadResponse.text()).toBe('archive')
   })
 
+  test('resolves relative file references to canonical project paths', async () => {
+    const sourceDirectory = path.join(tempRoot, 'src')
+    const sourcePath = path.join(sourceDirectory, 'App.tsx')
+    await fs.mkdir(sourceDirectory)
+    await fs.writeFile(sourcePath, 'export default function App() {}')
+
+    const response = await app.request(`/api/files/resolve?${query('./src/App.tsx')}`)
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ path: sourcePath, name: 'App.tsx' })
+  })
+
   test('truncates large text previews without truncating downloads', async () => {
     const largePath = path.join(tempRoot, 'large.log')
     const size = 1024 * 1024 + 17
@@ -156,6 +167,10 @@ describe('session file manager routes', () => {
         `/api/files/preview?${query(path.join(sibling, 'outside.txt'))}`
       )
       expect(previewTraversal.status).toBe(403)
+      const resolveTraversal = await app.request(
+        `/api/files/resolve?${query(path.join(sibling, 'outside.txt'))}`
+      )
+      expect(resolveTraversal.status).toBe(403)
     } finally {
       await fs.rm(sibling, { recursive: true, force: true })
     }

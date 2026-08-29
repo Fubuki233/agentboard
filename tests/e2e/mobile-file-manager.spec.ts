@@ -23,7 +23,11 @@ test('mobile file manager fits the viewport and downloads a file', async ({ page
   const previewResponsePromise = page.waitForResponse((response) =>
     new URL(response.url()).pathname === '/api/files/preview'
   )
+  const resolveResponsePromise = page.waitForResponse((response) =>
+    new URL(response.url()).pathname === '/api/files/resolve'
+  )
   await dialog.getByRole('button', { name: 'Preview README.md' }).click()
+  expect((await resolveResponsePromise).status()).toBe(200)
   expect((await previewResponsePromise).status()).toBe(200)
 
   const preview = page.getByTestId('file-preview-modal')
@@ -33,7 +37,10 @@ test('mobile file manager fits the viewport and downloads a file', async ({ page
   await expect(reader.getByRole('heading', { name: 'Agentboard' })).toBeVisible()
   await expect(reader).not.toContainText('# Agentboard')
   await preview.getByRole('button', { name: 'Source' }).click()
-  await expect(preview.locator('pre')).toContainText('# Agentboard')
+  const editor = preview.getByTestId('monaco-file-preview')
+  await expect(editor).toBeVisible()
+  await expect(editor.locator('.view-lines')).toContainText('Agentboard')
+  await expect(preview.getByTestId('resolved-file-path')).toContainText('/README.md')
   await preview.getByRole('button', { name: 'Reader' }).click()
   await expect(reader).toBeVisible()
   const previewImage = reader.getByRole('button', {

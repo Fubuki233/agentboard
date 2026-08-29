@@ -66,7 +66,8 @@ def inside(candidate):
         return False
 
 def existing(value, follow=True):
-    absolute = os.path.abspath(os.path.expanduser(value))
+    expanded = os.path.expanduser(value)
+    absolute = os.path.abspath(expanded if os.path.isabs(expanded) else os.path.join(root, expanded))
     if not inside(absolute):
         fail("forbidden", "Path must stay within the session directory", 3)
     if not os.path.lexists(absolute):
@@ -499,6 +500,30 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
       if (target.remote) parseRemoteJson(await runRemote(target.remote, 'upload', target.root, requestedPath, file.name, bytes))
       else await localMutation(target, 'upload', requestedPath, file.name, bytes)
       return c.json({ ok: true, name: file.name }, 201)
+    } catch (error) {
+      return respondError(c, error)
+    }
+  })
+
+  app.get('/api/files/resolve', async (c) => {
+    try {
+      const target = resolveTarget(c.req.query('sessionId') ?? '', c.req.query('systemUser') ?? '')
+      const requestedPath = c.req.query('path')?.trim() || ''
+      if (!requestedPath || requestedPath.length > 4096 || requestedPath.includes('\0')) {
+        throw new FileManagerError('invalid_request', 'Invalid file reference', 400)
+      }
+
+      if (target.remote) {
+        const info = parseRemoteJson<{ path: string; name: string }>(
+          await runRemote(target.remote, 'stat', target.root, requestedPath)
+        )
+        return c.json({ path: info.path, name: info.name })
+      }
+
+      const resolved = await localExisting(target.root, requestedPath)
+      const stats = await fs.stat(resolved.path)
+      if (!stats.isFile()) throw new FileManagerError('not_found', 'Path is not a file', 404)
+      return c.json({ path: resolved.path, name: path.basename(resolved.path) })
     } catch (error) {
       return respondError(c, error)
     }

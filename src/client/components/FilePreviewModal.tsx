@@ -1,20 +1,31 @@
-import { useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
 import { describeFilePreview, isMarkdownFileName } from '@shared/filePreview'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import { DownloadIcon, FileIcon, XCloseIcon } from './LocalIcons'
 import MarkdownDocumentContent from './MarkdownDocumentContent'
 import { appPath } from '../lib/basePath'
 
+const MonacoFilePreview = lazy(() => import('./MonacoFilePreview'))
+
+export interface FilePreviewTarget {
+  path: string
+  name?: string
+  line?: number
+  column?: number
+}
+
 interface FilePreviewModalProps {
   sessionId: string
   systemUser: string
   path: string
   name?: string
+  line?: number
+  column?: number
   onClose: () => void
 }
 
 export function fileUrl(
-  action: 'preview' | 'download',
+  action: 'resolve' | 'preview' | 'download',
   sessionId: string,
   systemUser: string,
   path: string
@@ -61,25 +72,33 @@ export default function FilePreviewModal({
   systemUser,
   path,
   name = pathName(path),
+  line,
+  column,
   onClose,
 }: FilePreviewModalProps) {
   const { t } = useAppTranslation()
-  const descriptor = useMemo(() => describeFilePreview(name), [name])
-  const markdown = useMemo(() => isMarkdownFileName(name), [name])
-  const previewUrl = useMemo(
-    () => fileUrl('preview', sessionId, systemUser, path),
+  const [resolvedPath, setResolvedPath] = useState<string | null>(path.startsWith('/') ? path : null)
+  const [resolvedName, setResolvedName] = useState(name)
+  const descriptor = useMemo(() => describeFilePreview(resolvedName), [resolvedName])
+  const markdown = useMemo(() => isMarkdownFileName(resolvedName), [resolvedName])
+  const resolveUrl = useMemo(
+    () => fileUrl('resolve', sessionId, systemUser, path),
     [path, sessionId, systemUser]
   )
+  const previewUrl = useMemo(
+    () => resolvedPath ? fileUrl('preview', sessionId, systemUser, resolvedPath) : '',
+    [resolvedPath, sessionId, systemUser]
+  )
   const downloadUrl = useMemo(
-    () => fileUrl('download', sessionId, systemUser, path),
-    [path, sessionId, systemUser]
+    () => fileUrl('download', sessionId, systemUser, resolvedPath ?? path),
+    [path, resolvedPath, sessionId, systemUser]
   )
   const resolveMarkdownImageUrl = useMemo(
     () => (source: string) => {
-      const assetPath = resolveMarkdownAssetPath(path, source)
+      const assetPath = resolveMarkdownAssetPath(resolvedPath ?? path, source)
       return assetPath ? fileUrl('preview', sessionId, systemUser, assetPath) : null
     },
-    [path, sessionId, systemUser]
+    [path, resolvedPath, sessionId, systemUser]
   )
   const [textContent, setTextContent] = useState('')
   const [loading, setLoading] = useState(descriptor.kind !== 'unsupported')
@@ -87,6 +106,7 @@ export default function FilePreviewModal({
   const [error, setError] = useState<string | null>(null)
   const [markdownView, setMarkdownView] = useState<'reader' | 'source'>('reader')
   const [enlargedImage, setEnlargedImage] = useState<{ src: string; alt: string } | null>(null)
+  const sourceEditorVisible = descriptor.kind === 'text' && (!markdown || markdownView === 'source')
 
   useEffect(() => {
     setMarkdownView('reader')
@@ -106,6 +126,42 @@ export default function FilePreviewModal({
   }, [enlargedImage])
 
   useEffect(() => {
+    const controller = new AbortController()
+    setResolvedPath(null)
+    setResolvedName(name)
+    setLoading(true)
+    setError(null)
+    setTextContent('')
+    setTruncated(false)
+    void fetch(resolveUrl, { signal: controller.signal })
+      .then(async (response) => {
+        if (!response.ok) {
+          let message: string = t('files.resolveFailed')
+          try {
+            const payload = await response.json() as { message?: string }
+            if (payload.message) message = payload.message
+          } catch {
+            // Keep the localized fallback for non-JSON proxy errors.
+          }
+          throw new Error(message)
+        }
+        const payload = await response.json() as { path?: unknown; name?: unknown }
+        if (typeof payload.path !== 'string' || !payload.path) {
+          throw new Error(t('files.resolveFailed'))
+        }
+        setResolvedPath(payload.path)
+        if (typeof payload.name === 'string' && payload.name) setResolvedName(payload.name)
+      })
+      .catch((resolveError: unknown) => {
+        if (controller.signal.aborted) return
+        setError(resolveError instanceof Error ? resolveError.message : t('files.resolveFailed'))
+        setLoading(false)
+      })
+    return () => controller.abort()
+  }, [name, resolveUrl, t])
+
+  useEffect(() => {
+    if (!resolvedPath) return
     if (descriptor.kind !== 'text') {
       setLoading(descriptor.kind !== 'unsupported')
       setError(null)
@@ -142,7 +198,7 @@ export default function FilePreviewModal({
         if (!controller.signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [descriptor.kind, previewUrl, t])
+  }, [descriptor.kind, previewUrl, resolvedPath, t])
 
   const finishMediaLoad = () => {
     setLoading(false)
@@ -169,16 +225,22 @@ export default function FilePreviewModal({
         <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:gap-3 md:px-4 md:py-3">
           <FileIcon width={17} height={17} className="text-accent" aria-hidden="true" />
           <div className="min-w-0 flex-1">
-            <h2 id="file-preview-title" className="truncate text-sm font-semibold text-primary" title={name}>
-              {name}
+            <h2 id="file-preview-title" className="truncate text-sm font-semibold text-primary" title={resolvedName}>
+              {resolvedName}
             </h2>
-            <p className="truncate font-mono text-[10px] text-muted" title={path}>{path}</p>
+            <p
+              className="truncate font-mono text-[10px] text-muted"
+              title={resolvedPath ?? path}
+              data-testid="resolved-file-path"
+            >
+              {resolvedPath ?? path}{line ? `:${line}${column ? `:${column}` : ''}` : ''}
+            </p>
           </div>
           <a
             className="btn btn-primary flex h-9 items-center gap-1.5 px-2.5"
             href={downloadUrl}
-            download={name}
-            aria-label={`${t('files.download')} ${name}`}
+            download={resolvedName}
+            aria-label={`${t('files.download')} ${resolvedName}`}
           >
             <DownloadIcon width={14} height={14} />
             <span>{t('files.download')}</span>
@@ -215,13 +277,25 @@ export default function FilePreviewModal({
           </div>
         )}
 
-        <div className="mobile-scroll-y relative min-h-0 min-w-0 flex-1 overflow-auto bg-base/70">
-          {descriptor.kind === 'text' && !error && (!markdown || markdownView === 'source') && (
-            <pre className="min-h-full whitespace-pre-wrap break-words p-4 font-mono text-xs leading-5 text-primary md:p-5">
-              {textContent}
-            </pre>
+        <div className={`relative min-h-0 min-w-0 flex-1 bg-base/70 ${sourceEditorVisible ? 'overflow-hidden' : 'mobile-scroll-y overflow-auto'}`}>
+          {sourceEditorVisible && !loading && !error && resolvedPath && (
+            <Suspense
+              fallback={(
+                <div className="flex h-full items-center justify-center text-sm text-muted" role="status">
+                  {t('files.editorLoading')}
+                </div>
+              )}
+            >
+              <MonacoFilePreview
+                value={textContent}
+                filePath={resolvedPath}
+                line={line}
+                column={column}
+                ariaLabel={t('files.codePreview', { name: resolvedName })}
+              />
+            </Suspense>
           )}
-          {descriptor.kind === 'text' && markdown && markdownView === 'reader' && !error && (
+          {descriptor.kind === 'text' && markdown && markdownView === 'reader' && !loading && !error && (
             <article className="min-h-full p-4 md:p-8" data-testid="markdown-reader">
               <MarkdownDocumentContent
                 content={textContent}
@@ -231,31 +305,31 @@ export default function FilePreviewModal({
               />
             </article>
           )}
-          {descriptor.kind === 'image' && !error && (
+          {descriptor.kind === 'image' && resolvedPath && !error && (
             <div className="flex min-h-full items-center justify-center p-3 md:p-6">
               <img
                 src={previewUrl}
-                alt={name}
+                alt={resolvedName}
                 className="max-h-full max-w-full cursor-zoom-in object-contain shadow-xl"
                 onLoad={finishMediaLoad}
                 onError={failMediaLoad}
-                onClick={() => setEnlargedImage({ src: previewUrl, alt: name })}
+                onClick={() => setEnlargedImage({ src: previewUrl, alt: resolvedName })}
               />
             </div>
           )}
-          {descriptor.kind === 'pdf' && !error && (
+          {descriptor.kind === 'pdf' && resolvedPath && !error && (
             <iframe
               src={previewUrl}
-              title={name}
+              title={resolvedName}
               className="h-full min-h-[60dvh] w-full border-0 bg-white"
               onLoad={finishMediaLoad}
             />
           )}
-          {descriptor.kind === 'unsupported' && (
+          {descriptor.kind === 'unsupported' && resolvedPath && !loading && !error && (
             <div className="flex h-full min-h-60 flex-col items-center justify-center gap-3 p-6 text-center">
               <FileIcon width={32} height={32} className="text-muted" aria-hidden="true" />
               <p className="text-sm text-secondary">{t('files.previewUnsupported')}</p>
-              <a className="btn btn-primary" href={downloadUrl} download={name}>{t('files.download')}</a>
+              <a className="btn btn-primary" href={downloadUrl} download={resolvedName}>{t('files.download')}</a>
             </div>
           )}
           {loading && (

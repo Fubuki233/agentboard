@@ -16,7 +16,7 @@ import type { ManagedFileEntry, ManagedFileListing, Session } from '@shared/type
 import { useThemeStore } from '../stores/themeStore'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import FileManagerEntries from './FileManagerEntries'
-import FilePreviewModal from './FilePreviewModal'
+import FilePreviewModal, { type FilePreviewTarget } from './FilePreviewModal'
 import { appPath } from '../lib/basePath'
 
 export { formatFileSize } from '../lib/fileManagerFormat'
@@ -37,7 +37,7 @@ interface UploadResponse extends Record<string, unknown> {
 interface FileManagerModalProps {
   session: Session
   systemUser: string
-  initialPreviewPath?: string | null
+  initialPreview?: FilePreviewTarget | null
   onClose: () => void
 }
 
@@ -65,7 +65,7 @@ async function responseError(response: Response, fallback: string): Promise<Erro
 export default function FileManagerModal({
   session,
   systemUser,
-  initialPreviewPath = null,
+  initialPreview = null,
   onClose,
 }: FileManagerModalProps) {
   const { t, i18n } = useAppTranslation()
@@ -76,9 +76,7 @@ export default function FileManagerModal({
   const [error, setError] = useState<string | null>(null)
   const [dialog, setDialog] = useState<FileDialog>(null)
   const [showUploader, setShowUploader] = useState(false)
-  const [previewFile, setPreviewFile] = useState<{ path: string; name?: string } | null>(
-    initialPreviewPath ? { path: initialPreviewPath } : null
-  )
+  const [previewFile, setPreviewFile] = useState<FilePreviewTarget | null>(initialPreview)
   const [mutating, setMutating] = useState(false)
   const dialogInputRef = useRef<HTMLInputElement>(null)
 
@@ -417,6 +415,8 @@ export default function FileManagerModal({
           systemUser={systemUser}
           path={previewFile.path}
           name={previewFile.name}
+          line={previewFile.line}
+          column={previewFile.column}
           onClose={() => setPreviewFile(null)}
         />
       )}

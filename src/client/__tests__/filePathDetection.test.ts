@@ -8,6 +8,8 @@ describe('file path detection', () => {
       {
         display: '/project/src/App.tsx:42:7',
         path: '/project/src/App.tsx',
+        line: 42,
+        column: 7,
         start: 8,
         end: 33,
       },
@@ -39,6 +41,26 @@ describe('file path detection', () => {
 
   test('normalizes markdown punctuation around a file path', () => {
     expect(normalizeDetectedFilePath('/project/report.pdf:12)')).toBe('/project/report.pdf')
+  })
+
+  test('keeps VS Code line and column locations for colon and parenthesized references', () => {
+    expect(detectFilePaths('README.md:12 and src/App.tsx(8,4)')).toEqual([
+      {
+        display: 'README.md:12',
+        path: 'README.md',
+        line: 12,
+        start: 0,
+        end: 12,
+      },
+      {
+        display: 'src/App.tsx(8,4)',
+        path: 'src/App.tsx',
+        line: 8,
+        column: 4,
+        start: 17,
+        end: 33,
+      },
+    ])
   })
 
   test('classifies previewable files without allowing active SVG or HTML content', () => {

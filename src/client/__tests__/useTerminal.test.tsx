@@ -377,7 +377,7 @@ function TerminalHarness(props: {
   fontFamily?: string
   useWebGL?: boolean
   onScrollChange?: (isAtBottom: boolean) => void
-  onFilePathOpen?: (path: string) => void
+  onFilePathOpen?: (path: string, line?: number, column?: number) => void
   filePathHint?: string
 }) {
   const { containerRef, isTmuxCopyMode } = useTerminal({
@@ -501,9 +501,9 @@ describe('sanitizeLink', () => {
 })
 
 describe('useTerminal', () => {
-  test('opens a detected terminal file path through the preview callback', async () => {
+  test('opens a detected terminal file path at its line and column', async () => {
     const { container } = createContainerMock()
-    const openedPaths: string[] = []
+    const openedPaths: Array<{ path: string; line?: number; column?: number }> = []
     let renderer!: TestRenderer.ReactTestRenderer
 
     await act(async () => {
@@ -515,7 +515,7 @@ describe('useTerminal', () => {
           subscribe={() => () => {}}
           theme={{ background: '#000' }}
           fontSize={12}
-          onFilePathOpen={(path) => openedPaths.push(path)}
+          onFilePathOpen={(path, line, column) => openedPaths.push({ path, line, column })}
         />,
         { createNodeMock: () => container },
       )
@@ -523,7 +523,11 @@ describe('useTerminal', () => {
     })
 
     TerminalMock.instances[0]?.emitFilePath('Updated /tmp/alpha/src/App.tsx:18:2')
-    expect(openedPaths).toEqual(['/tmp/alpha/src/App.tsx'])
+    expect(openedPaths).toEqual([{
+      path: '/tmp/alpha/src/App.tsx',
+      line: 18,
+      column: 2,
+    }])
 
     act(() => renderer.unmount())
   })

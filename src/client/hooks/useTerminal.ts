@@ -74,8 +74,8 @@ type XtermLinkProvider = Parameters<Terminal['registerLinkProvider']>[0]
 
 function createFilePathLinkProvider(
   terminal: Terminal,
-  activate: (event: MouseEvent, path: string) => void,
-  hover: (event: MouseEvent, path: string) => void,
+  activate: (event: MouseEvent, path: string, line?: number, column?: number) => void,
+  hover: (event: MouseEvent, path: string, line?: number, column?: number) => void,
   leave: () => void
 ): XtermLinkProvider {
   return {
@@ -110,8 +110,8 @@ function createFilePathLinkProvider(
           end: { x: cellAtStringIndex(match.end - 1) + 1, y: bufferLineNumber },
         },
         text: match.path,
-        activate,
-        hover,
+        activate: (event) => activate(event, match.path, match.line, match.column),
+        hover: (event) => hover(event, match.path, match.line, match.column),
         leave,
       })))
     },
@@ -341,7 +341,7 @@ interface UseTerminalOptions {
   fontFamily: string
   useWebGL: boolean
   onScrollChange?: (isAtBottom: boolean) => void
-  onFilePathOpen?: (path: string) => void
+  onFilePathOpen?: (path: string, line?: number, column?: number) => void
   filePathHint?: string
 }
 
@@ -753,7 +753,7 @@ export function useTerminal({
     // Track the currently hovered link URL so we can open it on mousedown
     // before xterm.js sends mouse sequences to tmux that exit copy-mode
     let hoveredLinkUrl: string | null = null
-    let hoveredFilePath: string | null = null
+    let hoveredFilePath: { path: string; line?: number; column?: number } | null = null
     let linkOpenedOnMouseDown = false
     let linkOpenedResetTimer: ReturnType<typeof setTimeout> | null = null
 
@@ -788,7 +788,11 @@ export function useTerminal({
         e.preventDefault()
         e.stopPropagation()
         linkOpenedOnMouseDown = true
-        onFilePathOpenRef.current?.(hoveredFilePath)
+        onFilePathOpenRef.current?.(
+          hoveredFilePath.path,
+          hoveredFilePath.line,
+          hoveredFilePath.column
+        )
         if (linkOpenedResetTimer) clearTimeout(linkOpenedResetTimer)
         linkOpenedResetTimer = setTimeout(() => { linkOpenedOnMouseDown = false }, 100)
         return
@@ -823,14 +827,15 @@ export function useTerminal({
     if (onFilePathOpenRef.current && typeof terminal.registerLinkProvider === 'function') {
       const filePathLinkProvider = terminal.registerLinkProvider(createFilePathLinkProvider(
         terminal,
-        (event, path) => {
+        (event, path, line, column) => {
           if (linkOpenedOnMouseDown) return
           event.preventDefault()
-          onFilePathOpenRef.current?.(path)
+          onFilePathOpenRef.current?.(path, line, column)
         },
-        (event, path) => {
-          hoveredFilePath = path
-          showTooltip(event, path, filePathHintRef.current)
+        (event, path, line, column) => {
+          hoveredFilePath = { path, line, column }
+          const location = line ? `${path}:${line}${column ? `:${column}` : ''}` : path
+          showTooltip(event, location, filePathHintRef.current)
         },
         () => {
           hoveredFilePath = null

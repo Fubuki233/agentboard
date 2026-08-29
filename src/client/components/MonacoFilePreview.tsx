@@ -1,0 +1,136 @@
+import { useEffect, useRef } from 'react'
+import * as monaco from 'monaco-editor/editor/editor.api.js'
+import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker'
+import 'monaco-editor/languages/definitions/cpp/register.js'
+import 'monaco-editor/languages/definitions/csharp/register.js'
+import 'monaco-editor/languages/definitions/css/register.js'
+import 'monaco-editor/languages/definitions/dockerfile/register.js'
+import 'monaco-editor/languages/definitions/go/register.js'
+import 'monaco-editor/languages/definitions/html/register.js'
+import 'monaco-editor/languages/definitions/ini/register.js'
+import 'monaco-editor/languages/definitions/java/register.js'
+import 'monaco-editor/languages/definitions/javascript/register.js'
+import 'monaco-editor/languages/definitions/kotlin/register.js'
+import 'monaco-editor/languages/definitions/less/register.js'
+import 'monaco-editor/languages/definitions/lua/register.js'
+import 'monaco-editor/languages/definitions/markdown/register.js'
+import 'monaco-editor/languages/definitions/php/register.js'
+import 'monaco-editor/languages/definitions/python/register.js'
+import 'monaco-editor/languages/definitions/ruby/register.js'
+import 'monaco-editor/languages/definitions/rust/register.js'
+import 'monaco-editor/languages/definitions/scss/register.js'
+import 'monaco-editor/languages/definitions/shell/register.js'
+import 'monaco-editor/languages/definitions/sql/register.js'
+import 'monaco-editor/languages/definitions/swift/register.js'
+import 'monaco-editor/languages/definitions/typescript/register.js'
+import 'monaco-editor/languages/definitions/xml/register.js'
+import 'monaco-editor/languages/definitions/yaml/register.js'
+import { useThemeStore } from '../stores/themeStore'
+
+type MonacoWorkerScope = typeof self & {
+  MonacoEnvironment?: {
+    getWorker: (workerId: string, label: string) => Worker
+  }
+}
+
+;(self as MonacoWorkerScope).MonacoEnvironment = {
+  getWorker() {
+    return new EditorWorker()
+  },
+}
+
+interface MonacoFilePreviewProps {
+  value: string
+  filePath: string
+  line?: number
+  column?: number
+  ariaLabel: string
+}
+
+function languageForPath(filePath: string): string | undefined {
+  const normalized = filePath.toLowerCase()
+  if (/\.jsonl?$/.test(normalized)) return 'javascript'
+  const fileName = normalized.split('/').at(-1) ?? normalized
+  return monaco.languages.getLanguages().find((language) =>
+    language.filenames?.some((name) => name.toLowerCase() === fileName) ||
+    language.extensions?.some((extension) => normalized.endsWith(extension.toLowerCase()))
+  )?.id
+}
+
+export default function MonacoFilePreview({
+  value,
+  filePath,
+  line,
+  column,
+  ariaLabel,
+}: MonacoFilePreviewProps) {
+  const containerRef = useRef<HTMLDivElement>(null)
+  const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
+  const theme = useThemeStore((state) => state.theme)
+
+  useEffect(() => {
+    const container = containerRef.current
+    if (!container) return
+
+    const model = monaco.editor.createModel(
+      value,
+      languageForPath(filePath),
+      monaco.Uri.file(filePath)
+    )
+    const editor = monaco.editor.create(container, {
+      model,
+      theme: theme === 'dark' ? 'vs-dark' : 'vs',
+      readOnly: true,
+      domReadOnly: true,
+      ariaLabel,
+      automaticLayout: true,
+      wordWrap: 'on',
+      scrollBeyondLastLine: false,
+      minimap: { enabled: false },
+      fontFamily: 'JetBrains Mono Variable, JetBrains Mono, monospace',
+      fontSize: 13,
+      lineHeight: 20,
+      lineNumbersMinChars: 3,
+      renderWhitespace: 'selection',
+      renderLineHighlight: line ? 'all' : 'line',
+      padding: { top: 12, bottom: 12 },
+    })
+    editorRef.current = editor
+
+    if (line) {
+      const position = {
+        lineNumber: Math.min(line, model.getLineCount()),
+        column: column ?? 1,
+      }
+      const validated = model.validatePosition(position)
+      editor.setPosition(validated)
+      editor.setSelection(new monaco.Selection(
+        validated.lineNumber,
+        validated.column,
+        validated.lineNumber,
+        validated.column
+      ))
+      editor.revealPositionNearTop(validated, monaco.editor.ScrollType.Immediate)
+    }
+
+    return () => {
+      editorRef.current = null
+      editor.dispose()
+      model.dispose()
+    }
+  }, [ariaLabel, column, filePath, line, value])
+
+  useEffect(() => {
+    monaco.editor.setTheme(theme === 'dark' ? 'vs-dark' : 'vs')
+  }, [theme])
+
+  return (
+    <div
+      ref={containerRef}
+      className="h-full min-h-0 w-full"
+      data-testid="monaco-file-preview"
+      role="region"
+      aria-label={ariaLabel}
+    />
+  )
+}
