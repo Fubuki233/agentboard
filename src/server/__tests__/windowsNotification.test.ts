@@ -2,16 +2,21 @@ import { describe, expect, test } from 'bun:test'
 import { WindowsNotificationService } from '../windowsNotification'
 
 describe('WindowsNotificationService', () => {
-  test('reports unavailable without a Windows PowerShell bridge', () => {
+  test('reports unavailable without a Windows PowerShell bridge', async () => {
     const service = new WindowsNotificationService({ executable: null, iconBase64: 'aWNvbg==' })
-    expect(service.send('session-1', 'Title', 'Body')).toEqual({
+    expect(service.status()).toEqual({
+      available: false,
+      reason: 'powershell-unavailable',
+    })
+    expect(await service.send('session-1', 'Title', 'Body')).toEqual({
       available: false,
       delivered: false,
       deduplicated: false,
+      reason: 'powershell-unavailable',
     })
   })
 
-  test('spawns a hidden native notification and deduplicates repeated sessions', () => {
+  test('spawns a hidden native notification and deduplicates repeated sessions', async () => {
     const calls: string[][] = []
     let now = 1_000
     const service = new WindowsNotificationService({
@@ -24,11 +29,11 @@ describe('WindowsNotificationService', () => {
       },
     })
 
-    expect(service.send('session-1', 'Agent title', 'Finished work')).toMatchObject({
+    expect(await service.send('session-1', 'Agent title', 'Finished work')).toMatchObject({
       delivered: true,
       deduplicated: false,
     })
-    expect(service.send('session-1', 'Agent title', 'Finished work')).toMatchObject({
+    expect(await service.send('session-1', 'Agent title', 'Finished work')).toMatchObject({
       delivered: true,
       deduplicated: true,
     })
@@ -43,19 +48,35 @@ describe('WindowsNotificationService', () => {
     expect(script).not.toContain('Agent title')
 
     now += 15_001
-    expect(service.send('session-1', 'Agent title', 'Finished again').deduplicated).toBe(false)
+    expect((await service.send('session-1', 'Agent title', 'Finished again')).deduplicated)
+      .toBe(false)
     expect(calls).toHaveLength(2)
   })
 
-  test('reports a spawn failure without throwing', () => {
+  test('reports a spawn failure without throwing', async () => {
     const service = new WindowsNotificationService({
       executable: 'powershell.exe',
       iconBase64: 'aWNvbg==',
       spawn: () => { throw new Error('cannot spawn') },
     })
-    expect(service.send('session-1', 'Title', 'Body')).toMatchObject({
+    expect(await service.send('session-1', 'Title', 'Body')).toMatchObject({
       available: true,
       delivered: false,
+      reason: 'spawn-failed',
+    })
+  })
+
+  test('does not report delivery when PowerShell exits immediately with an error', async () => {
+    const service = new WindowsNotificationService({
+      executable: 'powershell.exe',
+      iconBase64: 'aWNvbg==',
+      spawn: () => ({ exited: Promise.resolve(1) }),
+    })
+
+    expect(await service.send('session-1', 'Title', 'Body')).toMatchObject({
+      available: true,
+      delivered: false,
+      reason: 'process-failed',
     })
   })
 })

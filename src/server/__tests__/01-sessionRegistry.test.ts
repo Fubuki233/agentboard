@@ -65,24 +65,6 @@ describe('SessionRegistry', () => {
     expect(sessionsEvents).toHaveLength(2)
   })
 
-  test('replaceSessions preserves an app-server generated title across tmux refreshes', () => {
-    const registry = new SessionRegistry()
-    const appServerSession = makeSession({
-      id: 'app-server',
-      transport: 'codex-app-server',
-      agentSessionName: 'Generated session title',
-    })
-
-    registry.replaceSessions([appServerSession])
-    registry.replaceSessions([{
-      ...appServerSession,
-      agentSessionName: undefined,
-    }])
-
-    expect(registry.get('app-server')?.agentSessionName)
-      .toBe('Generated session title')
-  })
-
   test('updateSession merges updates and emits event', () => {
     const registry = new SessionRegistry()
     const updates: Session[] = []

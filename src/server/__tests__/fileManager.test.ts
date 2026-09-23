@@ -154,23 +154,36 @@ describe('session file manager routes', () => {
     expect((await downloadResponse.bytes()).byteLength).toBe(size)
   })
 
-  test('rejects another Unix user and paths outside the session directory', async () => {
+  test('allows read-only access outside the session directory but keeps file management confined', async () => {
     const wrongUser = await app.request(`/api/files?sessionId=${session.id}&systemUser=other`)
     expect(wrongUser.status).toBe(403)
 
     const sibling = await fs.mkdtemp(path.join(os.tmpdir(), 'agentboard-files-sibling-'))
     try {
+      const outsidePath = path.join(sibling, 'outside.txt')
+      await fs.writeFile(outsidePath, 'outside')
       const traversal = await app.request(`/api/files?${query(sibling)}`)
       expect(traversal.status).toBe(403)
       expect(await traversal.json()).toMatchObject({ error: 'forbidden' })
       const previewTraversal = await app.request(
-        `/api/files/preview?${query(path.join(sibling, 'outside.txt'))}`
+        `/api/files/preview?${query(outsidePath)}`
       )
-      expect(previewTraversal.status).toBe(403)
+      expect(previewTraversal.status).toBe(200)
+      expect(await previewTraversal.text()).toBe('outside')
       const resolveTraversal = await app.request(
-        `/api/files/resolve?${query(path.join(sibling, 'outside.txt'))}`
+        `/api/files/resolve?${query(outsidePath)}`
       )
-      expect(resolveTraversal.status).toBe(403)
+      expect(resolveTraversal.status).toBe(200)
+      expect(await resolveTraversal.json()).toEqual({ path: outsidePath, name: 'outside.txt' })
+      const downloadTraversal = await app.request(`/api/files/download?${query(outsidePath)}`)
+      expect(downloadTraversal.status).toBe(200)
+      expect(await downloadTraversal.text()).toBe('outside')
+
+      const deleteTraversal = await app.request(`/api/files?${query(outsidePath)}`, {
+        method: 'DELETE',
+      })
+      expect(deleteTraversal.status).toBe(403)
+      expect(await Bun.file(outsidePath).exists()).toBe(true)
     } finally {
       await fs.rm(sibling, { recursive: true, force: true })
     }

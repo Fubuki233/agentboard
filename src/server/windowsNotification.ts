@@ -6,6 +6,7 @@ const POWERSHELL_CANDIDATES = [
   '/mnt/c/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
   '/mnt/d/Windows/System32/WindowsPowerShell/v1.0/powershell.exe',
 ]
+const PROCESS_START_PROBE_MS = 250
 
 interface SpawnedNotificationProcess {
   exited: Promise<number>
@@ -22,18 +23,50 @@ interface WindowsNotificationOptions {
   spawn?: NotificationSpawner
 }
 
+export type WindowsNotificationFailureReason =
+  | 'disabled'
+  | 'interop-unavailable'
+  | 'powershell-unavailable'
+  | 'icon-unavailable'
+  | 'spawn-failed'
+  | 'process-failed'
+
+export interface WindowsNotificationStatus {
+  available: boolean
+  reason: WindowsNotificationFailureReason | null
+}
+
 export interface WindowsNotificationResult {
   available: boolean
   delivered: boolean
   deduplicated: boolean
+  reason: WindowsNotificationFailureReason | null
 }
 
-function resolvePowerShellExecutable(): string | null {
-  if (process.env.AGENTBOARD_WINDOWS_NOTIFICATIONS === 'false') return null
+interface PowerShellResolution {
+  executable: string | null
+  reason: WindowsNotificationFailureReason | null
+}
+
+function resolvePowerShellExecutable(): PowerShellResolution {
+  if (process.env.AGENTBOARD_WINDOWS_NOTIFICATIONS === 'false') {
+    return { executable: null, reason: 'disabled' }
+  }
   const configured = process.env.AGENTBOARD_WINDOWS_POWERSHELL?.trim()
-  if (configured) return configured
-  if (process.platform === 'win32') return Bun.which('powershell.exe') || 'powershell.exe'
-  return POWERSHELL_CANDIDATES.find((candidate) => existsSync(candidate)) ?? null
+  if (configured) return { executable: configured, reason: null }
+  if (process.platform === 'win32') {
+    return {
+      executable: Bun.which('powershell.exe') || 'powershell.exe',
+      reason: null,
+    }
+  }
+  const executable = POWERSHELL_CANDIDATES.find((candidate) => existsSync(candidate)) ?? null
+  if (!executable) return { executable: null, reason: 'powershell-unavailable' }
+  // Do not require /proc/sys/fs/binfmt_misc/WSLInterop here. The registration
+  // file is absent in some WSL configurations and restricted environments
+  // even when invoking the mounted Windows executable is supported. Let the
+  // spawn attempt determine whether interop actually works.
+  return { executable, reason: null }
 }
 
 function encodeUtf8(value: string): string {
@@ -96,18 +129,25 @@ function encodePowerShell(script: string): string {
 export class WindowsNotificationService {
   private readonly executable: string | null
   private readonly iconBase64: string | null
+  private readonly unavailableReason: WindowsNotificationFailureReason | null
   private readonly dedupeMs: number
   private readonly now: () => number
   private readonly spawn: NotificationSpawner
   private readonly deliveredAt = new Map<string, number>()
 
   constructor(options: WindowsNotificationOptions = {}) {
-    this.executable = options.executable === undefined
+    const powerShell = options.executable === undefined
       ? resolvePowerShellExecutable()
-      : options.executable
+      : {
+          executable: options.executable,
+          reason: options.executable === null ? 'powershell-unavailable' as const : null,
+        }
+    this.executable = powerShell.executable
     this.iconBase64 = options.iconBase64 === undefined
       ? resolveNotificationIcon()
       : options.iconBase64
+    this.unavailableReason = powerShell.reason
+      ?? (this.iconBase64 === null ? 'icon-unavailable' : null)
     this.dedupeMs = options.dedupeMs ?? DEFAULT_DEDUPE_MS
     this.now = options.now ?? Date.now
     this.spawn = options.spawn ?? ((args) => Bun.spawn(args, {
@@ -121,15 +161,27 @@ export class WindowsNotificationService {
     return this.executable !== null && this.iconBase64 !== null
   }
 
-  send(key: string, title: string, body: string): WindowsNotificationResult {
+  status(): WindowsNotificationStatus {
+    return {
+      available: this.isAvailable(),
+      reason: this.isAvailable() ? null : this.unavailableReason,
+    }
+  }
+
+  async send(key: string, title: string, body: string): Promise<WindowsNotificationResult> {
     if (!this.executable || !this.iconBase64) {
-      return { available: false, delivered: false, deduplicated: false }
+      return {
+        available: false,
+        delivered: false,
+        deduplicated: false,
+        reason: this.unavailableReason,
+      }
     }
 
     const now = this.now()
     const previous = this.deliveredAt.get(key)
     if (previous !== undefined && now - previous < this.dedupeMs) {
-      return { available: true, delivered: true, deduplicated: true }
+      return { available: true, delivered: true, deduplicated: true, reason: null }
     }
 
     try {
@@ -146,20 +198,44 @@ export class WindowsNotificationService {
         encoded,
       ])
       child.unref?.()
-      void child.exited.then((exitCode) => {
-        if (exitCode !== 0) logger.warn('windows_notification_failed', { exitCode })
-      }).catch((error) => {
-        logger.warn('windows_notification_failed', {
-          message: error instanceof Error ? error.message : String(error),
+      let probeTimer: ReturnType<typeof setTimeout> | undefined
+      const earlyExit = await Promise.race([
+        child.exited.then((exitCode) => ({ exited: true as const, exitCode })),
+        new Promise<{ exited: false }>((resolve) => {
+          probeTimer = setTimeout(() => resolve({ exited: false }), PROCESS_START_PROBE_MS)
+        }),
+      ])
+      if (probeTimer) clearTimeout(probeTimer)
+      if (earlyExit.exited && earlyExit.exitCode !== 0) {
+        logger.warn('windows_notification_failed', { exitCode: earlyExit.exitCode })
+        return {
+          available: true,
+          delivered: false,
+          deduplicated: false,
+          reason: 'process-failed',
+        }
+      }
+      if (!earlyExit.exited) {
+        void child.exited.then((exitCode) => {
+          if (exitCode !== 0) logger.warn('windows_notification_failed', { exitCode })
+        }).catch((error) => {
+          logger.warn('windows_notification_failed', {
+            message: error instanceof Error ? error.message : String(error),
+          })
         })
-      })
+      }
       this.deliveredAt.set(key, now)
-      return { available: true, delivered: true, deduplicated: false }
+      return { available: true, delivered: true, deduplicated: false, reason: null }
     } catch (error) {
       logger.warn('windows_notification_spawn_failed', {
         message: error instanceof Error ? error.message : String(error),
       })
-      return { available: true, delivered: false, deduplicated: false }
+      return {
+        available: true,
+        delivered: false,
+        deduplicated: false,
+        reason: 'spawn-failed',
+      }
     }
   }
 }

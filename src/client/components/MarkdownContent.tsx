@@ -8,6 +8,7 @@ import {
 import ReactMarkdown, { type Components, type Options as ReactMarkdownOptions } from 'react-markdown'
 import remarkBreaks from 'remark-breaks'
 import remarkGfm from 'remark-gfm'
+import { normalizeDetectedFilePath } from '../lib/filePathDetection'
 import type { HighlightedMarkdownCode } from '../lib/markdownHighlight'
 
 export type MarkdownContentVariant = 'compact' | 'document'
@@ -18,7 +19,48 @@ export interface MarkdownContentProps {
   className?: string
   resolveImageUrl?: (source: string) => string | null
   onImageOpen?: (source: string, alt: string) => void
+  onFileOpen?: (path: string) => void
   rehypePlugins?: ReactMarkdownOptions['rehypePlugins']
+}
+
+function localFilePathFromHref(href: string | undefined): string | null {
+  if (!href || href.startsWith('#') || href.startsWith('//')) return null
+  if (/^[a-z][a-z\d+.-]*:/i.test(href)) return null
+
+  const pathWithoutQuery = href.split(/[?#]/, 1)[0]
+  if (!pathWithoutQuery) return null
+  try {
+    return normalizeDetectedFilePath(decodeURIComponent(pathWithoutQuery)) || null
+  } catch {
+    return normalizeDetectedFilePath(pathWithoutQuery) || null
+  }
+}
+
+function MarkdownLink({
+  children,
+  href,
+  onFileOpen,
+}: {
+  children?: ReactNode
+  href?: string
+  onFileOpen?: (path: string) => void
+}) {
+  const filePath = onFileOpen ? localFilePathFromHref(href) : null
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noreferrer noopener"
+      className="break-words text-accent underline underline-offset-2 hover:text-primary"
+      onClick={filePath ? (event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        onFileOpen?.(filePath)
+      } : undefined}
+    >
+      {children}
+    </a>
+  )
 }
 
 function MarkdownImage({
@@ -122,16 +164,7 @@ function createMarkdownComponents(variant: MarkdownContentVariant): Components {
         {children}
       </p>
     ),
-    a: ({ children, href }) => (
-      <a
-        href={href}
-        target="_blank"
-        rel="noreferrer noopener"
-        className="break-words text-accent underline underline-offset-2 hover:text-primary"
-      >
-        {children}
-      </a>
-    ),
+    a: ({ children, href }) => <MarkdownLink href={href}>{children}</MarkdownLink>,
     ul: ({ children }) => (
       <ul className={`${document ? 'my-4' : 'my-2'} list-disc space-y-1 pl-6`}>{children}</ul>
     ),
@@ -200,12 +233,16 @@ export default function MarkdownContent({
   className = '',
   resolveImageUrl,
   onImageOpen,
+  onFileOpen,
   rehypePlugins,
 }: MarkdownContentProps) {
   const baseComponents = variant === 'document' ? documentComponents : compactComponents
-  const components = resolveImageUrl || onImageOpen
+  const components = resolveImageUrl || onImageOpen || onFileOpen
     ? {
         ...baseComponents,
+        a: ({ children, href }: { children?: ReactNode; href?: string }) => (
+          <MarkdownLink href={href} onFileOpen={onFileOpen}>{children}</MarkdownLink>
+        ),
         img: ({ alt, src }: { alt?: string; src?: string }) => (
           <MarkdownImage
             alt={alt}

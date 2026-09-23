@@ -70,7 +70,35 @@ export function sanitizeLink(text: string): string {
   return result
 }
 
+/**
+ * Translate a wheel event's client position into a 1-based terminal cell,
+ * for the SGR mouse report sent to tmux/the in-pane app. Falls back to the
+ * terminal's center when the screen element isn't measurable yet.
+ */
+export function wheelEventToCell(
+  ev: { clientX: number; clientY: number },
+  container: HTMLElement,
+  cols: number,
+  rows: number
+): { col: number; row: number } {
+  const fallback = { col: Math.floor(cols / 2), row: Math.floor(rows / 2) }
+  if (!Number.isFinite(ev.clientX) || !Number.isFinite(ev.clientY)) return fallback
+  const screen = container.querySelector('.xterm-screen') as HTMLElement | null
+  const rect = screen?.getBoundingClientRect()
+  if (!rect || rect.width <= 0 || rect.height <= 0) return fallback
+
+  const cellW = rect.width / cols
+  const cellH = rect.height / rows
+  if (cellW <= 0 || cellH <= 0) return fallback
+
+  return {
+    col: Math.min(cols, Math.max(1, Math.floor((ev.clientX - rect.left) / cellW) + 1)),
+    row: Math.min(rows, Math.max(1, Math.floor((ev.clientY - rect.top) / cellH) + 1)),
+  }
+}
+
 type XtermLinkProvider = Parameters<Terminal['registerLinkProvider']>[0]
+const MAX_WRAPPED_FILE_LINK_ROWS = 64
 
 function createFilePathLinkProvider(
   terminal: Terminal,
@@ -80,19 +108,52 @@ function createFilePathLinkProvider(
 ): XtermLinkProvider {
   return {
     provideLinks(bufferLineNumber, callback) {
-      const line = terminal.buffer.active.getLine(bufferLineNumber - 1)
-      if (!line) {
+      const buffer = terminal.buffer.active
+      const requestedLineIndex = bufferLineNumber - 1
+      const requestedLine = buffer.getLine(requestedLineIndex)
+      if (!requestedLine) {
         callback(undefined)
         return
       }
-      const text = line.translateToString(true)
+
+      let firstLineIndex = requestedLineIndex
+      let rowCount = 1
+      while (firstLineIndex > 0 && buffer.getLine(firstLineIndex)?.isWrapped && rowCount < MAX_WRAPPED_FILE_LINK_ROWS) {
+        firstLineIndex -= 1
+        rowCount += 1
+      }
+
+      let lastLineIndex = requestedLineIndex
+      while (rowCount < MAX_WRAPPED_FILE_LINK_ROWS && buffer.getLine(lastLineIndex + 1)?.isWrapped) {
+        lastLineIndex += 1
+        rowCount += 1
+      }
+
+      const lines: Array<{
+        lineIndex: number
+        line: NonNullable<ReturnType<typeof buffer.getLine>>
+        text: string
+        start: number
+      }> = []
+      let text = ''
+      for (let lineIndex = firstLineIndex; lineIndex <= lastLineIndex; lineIndex += 1) {
+        const line = buffer.getLine(lineIndex)
+        if (!line) break
+        const lineText = line.translateToString(true)
+        lines.push({ lineIndex, line, text: lineText, start: text.length })
+        text += lineText
+      }
+
       const matches = detectFilePaths(text)
       if (matches.length === 0) {
         callback(undefined)
         return
       }
 
-      const cellAtStringIndex = (targetIndex: number): number => {
+      const cellAtStringIndex = (
+        line: NonNullable<ReturnType<typeof buffer.getLine>>,
+        targetIndex: number
+      ): number => {
         let stringIndex = 0
         for (let cellIndex = 0; cellIndex < line.length; cellIndex += 1) {
           const cell = line.getCell(cellIndex)
@@ -104,16 +165,31 @@ function createFilePathLinkProvider(
         return Math.max(0, line.length - 1)
       }
 
-      callback(matches.map((match) => ({
-        range: {
-          start: { x: cellAtStringIndex(match.start) + 1, y: bufferLineNumber },
-          end: { x: cellAtStringIndex(match.end - 1) + 1, y: bufferLineNumber },
-        },
-        text: match.path,
-        activate: (event) => activate(event, match.path, match.line, match.column),
-        hover: (event) => hover(event, match.path, match.line, match.column),
-        leave,
-      })))
+      const bufferPositionAt = (targetIndex: number): { x: number; y: number } | null => {
+        for (const candidate of lines) {
+          const end = candidate.start + candidate.text.length
+          if (targetIndex < candidate.start || targetIndex >= end) continue
+          return {
+            x: cellAtStringIndex(candidate.line, targetIndex - candidate.start) + 1,
+            y: candidate.lineIndex + 1,
+          }
+        }
+        return null
+      }
+
+      const links = matches.flatMap((match) => {
+        const start = bufferPositionAt(match.start)
+        const end = bufferPositionAt(match.end - 1)
+        if (!start || !end) return []
+        return [{
+          range: { start, end },
+          text: match.path,
+          activate: (event: MouseEvent) => activate(event, match.path, match.line, match.column),
+          hover: (event: MouseEvent) => hover(event, match.path, match.line, match.column),
+          leave,
+        }]
+      })
+      callback(links.length > 0 ? links : undefined)
     },
   }
 }
@@ -386,9 +462,12 @@ export function useTerminal({
   const wheelAccumRef = useRef<number>(0)
   const inTmuxCopyModeRef = useRef<boolean>(false)
   const [isTmuxCopyMode, setIsTmuxCopyMode] = useState(false)
+  const [scrollback, setScrollback] = useState({ sessionId: '', historySize: 0, scrollPosition: 0, paneHeight: 24 })
   const appMouseRef = useRef<boolean>(false)
   const altScreenRef = useRef<boolean>(false)
   const copyModeCheckTimer = useRef<number | null>(null)
+  const copyModeCheckInFlight = useRef(false)
+  const copyModeCheckAgain = useRef(false)
   const clipboardOfferIdRef = useRef(0)
   const [pendingClipboardOffer, setPendingClipboardOffer] = useState<PendingClipboardOffer | null>(null)
 
@@ -553,20 +632,34 @@ export function useTerminal({
     checkScrollPosition()
   }, [checkScrollPosition])
 
-  // Request tmux copy-mode status from server (debounced)
+  // Coalesce updates without waiting for scrolling/output to stop. Keep at
+  // most one event-driven query in flight, including on slow remote hosts.
   const requestCopyModeCheck = useCallback(() => {
     const attached = readySessionRef.current
     if (!attached) return
-
-    // Debounce: clear existing timer and set a new one
-    if (copyModeCheckTimer.current !== null) {
-      window.clearTimeout(copyModeCheckTimer.current)
+    if (copyModeCheckInFlight.current) {
+      copyModeCheckAgain.current = true
+      return
     }
+    if (copyModeCheckTimer.current !== null) return
     copyModeCheckTimer.current = window.setTimeout(() => {
       copyModeCheckTimer.current = null
+      if (readySessionRef.current !== attached) return
+      copyModeCheckInFlight.current = true
       sendMessageRef.current({ type: 'tmux-check-copy-mode', sessionId: attached })
-    }, 150) // Check 150ms after last scroll
+    }, 32)
   }, [])
+
+  useEffect(() => {
+    copyModeCheckInFlight.current = false
+    copyModeCheckAgain.current = false
+    return () => {
+      if (copyModeCheckTimer.current !== null) {
+        window.clearTimeout(copyModeCheckTimer.current)
+        copyModeCheckTimer.current = null
+      }
+    }
+  }, [sessionId, connectionEpoch, connectionStatus])
 
   const fitAndResize = useCallback(() => {
     const terminal = terminalRef.current
@@ -1104,11 +1197,10 @@ export function useTerminal({
       const STEP = 30
       wheelAccumRef.current += ev.deltaY
 
-      // Get approximate cell position for SGR mouse event
-      const cols = terminal.cols
-      const rows = terminal.rows
-      const col = Math.floor(cols / 2)
-      const row = Math.floor(rows / 2)
+      // Cell position under the pointer for the SGR mouse event. Apps that own
+      // the mouse (e.g. Claude Code's fullscreen renderer) may only scroll the
+      // widget under the cursor, so a fixed mid-screen guess can silently miss.
+      const { col, row } = wheelEventToCell(ev, container, terminal.cols, terminal.rows)
 
       let scrolledUp = false
       let didScroll = false
@@ -1131,7 +1223,7 @@ export function useTerminal({
       if (scrolledUp && !appMouseRef.current) {
         setTmuxCopyMode(true)
       }
-      // Request actual copy-mode status from tmux (debounced) - only if we sent scroll
+      // Request actual copy-mode status while scrolling, not after it stops.
       if (didScroll && !appMouseRef.current) {
         requestCopyModeCheck()
       }
@@ -1646,6 +1738,9 @@ export function useTerminal({
           isiOS ? forceTextPresentation(message.data) : message.data
         )
         scheduleFlush()
+        // tmux has now repainted after wheel/touch/external scrolling or new
+        // output. Query here as well so the scrollbar tracks the actual frame.
+        requestCopyModeCheck()
       }
 
       if (
@@ -1741,6 +1836,19 @@ export function useTerminal({
         attachedSession &&
         message.sessionId === attachedSession
       ) {
+        copyModeCheckInFlight.current = false
+        if (copyModeCheckAgain.current) {
+          copyModeCheckAgain.current = false
+          requestCopyModeCheck()
+        }
+        if (message.historySize !== undefined && message.paneHeight !== undefined) {
+          setScrollback({
+            sessionId: message.sessionId,
+            historySize: message.historySize,
+            scrollPosition: message.inCopyMode ? (message.scrollPosition ?? 0) : 0,
+            paneHeight: Math.max(1, message.paneHeight),
+          })
+        }
         const nextAppMouse = message.appMouse === true && !message.inCopyMode
         const wasAppMouse = appMouseRef.current
         appMouseRef.current = nextAppMouse
@@ -1760,7 +1868,7 @@ export function useTerminal({
       flush()
       cancelIosRepaint()
     }
-  }, [subscribe, checkScrollPosition, setTmuxCopyMode, offerClipboardCopy])
+  }, [subscribe, checkScrollPosition, setTmuxCopyMode, offerClipboardCopy, requestCopyModeCheck])
 
   // Handle resize - with longer debounce to prevent flickering
   useEffect(() => {
@@ -1904,6 +2012,7 @@ export function useTerminal({
     progressAddonRef,
     inTmuxCopyModeRef,
     isTmuxCopyMode,
+    scrollback: scrollback.sessionId === sessionId ? scrollback : { historySize: 0, scrollPosition: 0, paneHeight: 24 },
     appMouseRef,
     setTmuxCopyMode,
     isSwitching,

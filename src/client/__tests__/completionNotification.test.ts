@@ -6,6 +6,7 @@ import {
   sendCompletionNotification,
   sendFallbackNotificationTest,
   sendWindowsNotificationTest,
+  watchCompletionNotificationPermission,
 } from '../utils/completionNotification'
 
 const browserGlobals = globalThis as unknown as {
@@ -79,6 +80,81 @@ describe('completion notifications', () => {
     })
   })
 
+  test('explains when browser notifications are blocked by an insecure origin', async () => {
+    class FakeNotification {
+      static permission: NotificationPermission = 'default'
+    }
+    browserGlobals.window = { isSecureContext: false } as Window
+    browserGlobals.Notification = FakeNotification as unknown as typeof Notification
+
+    expect(getCompletionNotificationPermissionState()).toBe('insecure')
+    expect(await requestCompletionNotificationPermission()).toBe(false)
+  })
+
+  test('keeps an already-granted Edge permission usable when secure-context reporting is stale', async () => {
+    class FakeNotification {
+      static permission: NotificationPermission = 'granted'
+
+      constructor() {}
+    }
+    browserGlobals.window = { isSecureContext: false } as Window
+    browserGlobals.Notification = FakeNotification as unknown as typeof Notification
+
+    expect(getCompletionNotificationPermissionState()).toBe('granted')
+    expect(await requestCompletionNotificationPermission()).toBe(true)
+  })
+
+  test('re-requests a denied permission from an explicit user action', async () => {
+    let permissionRequests = 0
+    class FakeNotification {
+      static permission: NotificationPermission = 'denied'
+
+      static async requestPermission(): Promise<NotificationPermission> {
+        permissionRequests += 1
+        this.permission = 'granted'
+        return this.permission
+      }
+    }
+    browserGlobals.window = {} as Window
+    browserGlobals.Notification = FakeNotification as unknown as typeof Notification
+
+    expect(await requestCompletionNotificationPermission()).toBe(true)
+    expect(permissionRequests).toBe(1)
+    expect(getCompletionNotificationPermissionState()).toBe('granted')
+  })
+
+  test('refreshes permission when the browser regains focus after site settings change', () => {
+    let permission: NotificationPermission = 'denied'
+    let focusListener: (() => void) | undefined
+    class FakeNotification {
+      static get permission() {
+        return permission
+      }
+    }
+    browserGlobals.window = {
+      addEventListener: (type: string, listener: EventListenerOrEventListenerObject) => {
+        if (type === 'focus' && typeof listener === 'function') {
+          focusListener = () => listener(new Event('focus'))
+        }
+      },
+      removeEventListener: (type: string) => {
+        if (type === 'focus') focusListener = undefined
+      },
+    } as unknown as Window
+    browserGlobals.Notification = FakeNotification as unknown as typeof Notification
+    const states: string[] = []
+
+    const stop = watchCompletionNotificationPermission((state) => states.push(state))
+    expect(states).toEqual(['denied'])
+
+    permission = 'granted'
+    focusListener?.()
+    expect(states).toEqual(['denied', 'granted'])
+
+    stop()
+    expect(focusListener).toBeUndefined()
+  })
+
   test('configures native background delivery and avoids a foreground duplicate', async () => {
     const configurations: Array<{ enabled: boolean; systemUser: string }> = []
     const messages: string[] = []
@@ -102,7 +178,38 @@ describe('completion notifications', () => {
     expect(messages).toEqual([])
   })
 
-  test('prefers the server-side Windows notification bridge', async () => {
+  test('uses the frontend browser notification before the server fallback', async () => {
+    const notifications: Array<{ title: string; body?: string }> = []
+    class FakeNotification {
+      static permission: NotificationPermission = 'granted'
+
+      constructor(title: string, options?: NotificationOptions) {
+        notifications.push({ title, body: options?.body })
+      }
+    }
+    browserGlobals.window = {} as Window
+    browserGlobals.Notification = FakeNotification as unknown as typeof Notification
+    const fetchMock = mock(async () => new Response(JSON.stringify({ delivered: true }), {
+      status: 200,
+      headers: { 'Content-Type': 'application/json' },
+    }))
+    globalThis.fetch = fetchMock as unknown as typeof fetch
+
+    expect(await sendCompletionNotification({
+      sessionId: 'session-browser',
+      systemUser: 'alice',
+      title: 'Frontend notification',
+      body: 'Delivered directly by the browser.',
+    })).toBe(true)
+
+    expect(notifications).toEqual([{
+      title: 'Frontend notification',
+      body: 'Delivered directly by the browser.',
+    }])
+    expect(fetchMock).toHaveBeenCalledTimes(0)
+  })
+
+  test('falls back to the server-side Windows notification bridge', async () => {
     browserGlobals.window = {} as Window
     const fetchMock = mock(async (_input: RequestInfo | URL, _init?: RequestInit) => new Response(
       JSON.stringify({ delivered: true }),
@@ -133,9 +240,14 @@ describe('completion notifications', () => {
     ))
     globalThis.fetch = fetchMock as unknown as typeof fetch
 
-    expect(await sendWindowsNotificationTest('zh-CN')).toBe(true)
+    expect(await sendWindowsNotificationTest('zh-CN')).toEqual({
+      available: true,
+      delivered: true,
+      reason: null,
+    })
     expect(fetchMock).toHaveBeenCalledTimes(1)
     const options = fetchMock.mock.calls[0]?.[1] as RequestInit
     expect(JSON.parse(String(options.body))).toEqual({ language: 'zh-CN' })
   })
+
 })

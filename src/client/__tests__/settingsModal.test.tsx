@@ -43,7 +43,6 @@ beforeEach(() => {
     selectedSystemUser: null,
     defaultProjectDir: '/projects',
     defaultCommand: 'codex',
-    codexSessionMode: 'app-server',
     commandPresets: DEFAULT_PRESETS,
     defaultPresetId: 'codex',
     lastProjectPath: null,
@@ -66,7 +65,6 @@ afterEach(() => {
     selectedSystemUser: null,
     defaultProjectDir: DEFAULT_PROJECT_DIR,
     defaultCommand: 'claude',
-    codexSessionMode: 'app-server',
     commandPresets: DEFAULT_PRESETS,
     defaultPresetId: 'claude',
     lastProjectPath: null,
@@ -124,7 +122,66 @@ describe('SettingsModal', () => {
 
       expect(permissionRequests).toBe(1)
       expect(renderer.root.findAll((node) =>
-        node.type === 'p' && node.children.join('') === 'Browser notifications are allowed.'
+        node.type === 'p' && node.children.join('') === 'Windows system notifications are allowed through this browser.'
+      )).toHaveLength(1)
+    } finally {
+      renderer.unmount()
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  test('offers a recovery action after browser notification permission was denied', async () => {
+    let permission: NotificationPermission = 'denied'
+    let permissionRequests = 0
+    class FakeNotification {
+      static get permission() {
+        return permission
+      }
+
+      static async requestPermission(): Promise<NotificationPermission> {
+        permissionRequests += 1
+        if (permission === 'denied') return permission
+        permission = 'granted'
+        return permission
+      }
+    }
+    globalAny.Notification = FakeNotification as unknown as typeof Notification
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = (async () => new Response(JSON.stringify({ enabled: true }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })) as unknown as typeof fetch
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    try {
+      await act(async () => {
+        renderer = TestRenderer.create(
+          <SettingsModal isOpen onClose={() => {}} />
+        )
+      })
+      const retryButton = renderer.root.findAllByType('button').find(
+        (button) => button.children.join('') === 'Request notification permission again'
+      )
+      expect(retryButton).toBeDefined()
+      expect(renderer.root.findAll((node) =>
+        node.type === 'p' && node.children.join('').startsWith('This browser is blocking Windows system notifications.')
+      )).toHaveLength(1)
+
+      await act(async () => {
+        retryButton!.props.onClick()
+        await Promise.resolve()
+      })
+      expect(permissionRequests).toBe(1)
+
+      permission = 'default'
+      await act(async () => {
+        retryButton!.props.onClick()
+        await Promise.resolve()
+      })
+
+      expect(permissionRequests).toBe(2)
+      expect(renderer.root.findAll((node) =>
+        node.type === 'p' && node.children.join('') === 'Windows system notifications are allowed through this browser.'
       )).toHaveLength(1)
     } finally {
       renderer.unmount()
@@ -346,7 +403,7 @@ describe('SettingsModal', () => {
     expect(state.defaultProjectDir).toBe(DEFAULT_PROJECT_DIR)
     expect(state.sessionSortMode).toBe('status')
     expect(state.sessionSortDirection).toBe('desc')
-    expect(state.commandPresets.length).toBe(3)
+    expect(state.commandPresets.length).toBe(4)
     expect(closed).toBe(1)
 
     act(() => {
@@ -417,10 +474,9 @@ describe('SettingsModal', () => {
 
     // Find the command input for Claude preset (first preset)
     const inputs = renderer.root.findAllByType('input')
-    // Input layout: [dir, Claude label, Claude command, Codex label, Codex command]
-    // The command input for Claude has placeholder 'command --flags'
+    // Select Claude by its current command so this stays stable as built-in presets grow.
     const claudeCommandInput = inputs.find((input) =>
-      input.props.placeholder === 'command --flags'
+      input.props.value === 'claude'
     )
 
     if (!claudeCommandInput) {
@@ -452,9 +508,11 @@ describe('SettingsModal', () => {
       const url = String(input)
       const payload = url.includes('/api/notifications/windows/test')
         ? { delivered: true }
-        : url.includes('history-max-age-hours')
-          ? { hours: 24 }
-          : { enabled: true }
+        : url.includes('/api/notifications/windows/status')
+          ? { available: true, reason: null }
+          : url.includes('history-max-age-hours')
+            ? { hours: 24 }
+            : { enabled: true }
       return new Response(JSON.stringify(payload), {
         status: 200,
         headers: { 'content-type': 'application/json' },
@@ -481,9 +539,72 @@ describe('SettingsModal', () => {
 
       const status = renderer.root
         .findAllByProps({ role: 'status' })
-        .find((candidate) => candidate.props.children === 'Windows notification sent.')
+        .find((candidate) => candidate.props.children ===
+          'Browser delivery was unavailable; the Windows native fallback sent the notification.'
+        )
       if (!status) throw new Error('Expected notification delivery status')
-      expect(status.props.children).toBe('Windows notification sent.')
+      expect(status.props.children).toBe(
+        'Browser delivery was unavailable; the Windows native fallback sent the notification.'
+      )
+    } finally {
+      globalThis.fetch = originalFetch
+      if (renderer) {
+        act(() => renderer.unmount())
+      }
+    }
+  })
+
+  test('distinguishes allowed permission from a failed notification delivery', async () => {
+    class FakeNotification {
+      static permission: NotificationPermission = 'granted'
+
+      constructor() {
+        throw new Error('Windows rejected the notification')
+      }
+    }
+    globalAny.Notification = FakeNotification as unknown as typeof Notification
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input)
+      const payload = url.includes('/api/notifications/windows/test')
+        ? { available: true, delivered: false, reason: 'process-failed' }
+        : url.includes('/api/notifications/windows/status')
+          ? { available: false, reason: 'interop-unavailable' }
+          : url.includes('history-max-age-hours')
+            ? { hours: 24 }
+            : { enabled: true }
+      return new Response(JSON.stringify(payload), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    }) as typeof fetch
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    try {
+      await act(async () => {
+        renderer = TestRenderer.create(
+          <SettingsModal isOpen onClose={() => {}} />
+        )
+      })
+
+      const testButton = renderer.root
+        .findAllByType('button')
+        .find((button) => button.props.children === 'Test')
+      if (!testButton) throw new Error('Expected notification test button')
+
+      await act(async () => {
+        testButton.props.onClick()
+        await Promise.resolve()
+      })
+
+      expect(renderer.root.findAllByProps({ role: 'status' }).some(
+        (candidate) => candidate.props.children ===
+          'Notification permission is granted, but delivery failed. Check Windows Focus Assist and browser notification settings.'
+      )).toBe(true)
+      expect(renderer.root.findAllByProps({ role: 'status' }).some(
+        (candidate) => candidate.props.children ===
+          'Windows system notifications are allowed through this browser.'
+      )).toBe(true)
     } finally {
       globalThis.fetch = originalFetch
       if (renderer) {

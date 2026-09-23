@@ -8,7 +8,6 @@ import {
   resolveSystemUserPathPreferences,
   useSettingsStore,
   type CommandPreset,
-  type CodexSessionMode,
   type FontOption,
   type SessionSortDirection,
   type SessionSortMode,
@@ -25,6 +24,7 @@ import {
   requestCompletionNotificationPermission,
   sendFallbackNotificationTest,
   sendWindowsNotificationTest,
+  watchCompletionNotificationPermission,
   type CompletionNotificationPermissionState,
 } from '../utils/completionNotification'
 import {
@@ -131,8 +131,6 @@ export default function SettingsModal({
   const setSoundOnIdle = useSettingsStore((state) => state.setSoundOnIdle)
   const notifyOnCompletion = useSettingsStore((state) => state.notifyOnCompletion)
   const setNotifyOnCompletion = useSettingsStore((state) => state.setNotifyOnCompletion)
-  const codexSessionMode = useSettingsStore((state) => state.codexSessionMode)
-  const setCodexSessionMode = useSettingsStore((state) => state.setCodexSessionMode)
 
   const [draftDir, setDraftDir] = useState(defaultProjectDir)
   const [draftPresets, setDraftPresets] = useState<CommandPreset[]>(commandPresets)
@@ -161,10 +159,13 @@ export default function SettingsModal({
   const [draftSoundOnPermission, setDraftSoundOnPermission] = useState(soundOnPermission)
   const [draftSoundOnIdle, setDraftSoundOnIdle] = useState(soundOnIdle)
   const [draftNotifyOnCompletion, setDraftNotifyOnCompletion] = useState(notifyOnCompletion)
-  const [draftCodexSessionMode, setDraftCodexSessionMode] =
-    useState<CodexSessionMode>(codexSessionMode)
   const [notificationTestStatus, setNotificationTestStatus] = useState<
-    'idle' | 'sending' | 'windows-sent' | 'browser-sent' | 'unavailable'
+    | 'idle'
+    | 'sending'
+    | 'windows-sent'
+    | 'browser-sent'
+    | 'delivery-failed'
+    | 'unavailable'
   >('idle')
   const [notificationPermissionState, setNotificationPermissionState] =
     useState<CompletionNotificationPermissionState>(() =>
@@ -193,6 +194,11 @@ export default function SettingsModal({
   const terminalColorsLoadIdRef = useRef(0)
 
   useEffect(() => {
+    if (!isOpen) return
+    return watchCompletionNotificationPermission(setNotificationPermissionState)
+  }, [isOpen])
+
+  useEffect(() => {
     const terminalColorsLoadId = ++terminalColorsLoadIdRef.current
     if (reenableTimeoutRef.current) {
       clearTimeout(reenableTimeoutRef.current)
@@ -219,7 +225,6 @@ export default function SettingsModal({
       setDraftSoundOnPermission(soundOnPermission)
       setDraftSoundOnIdle(soundOnIdle)
       setDraftNotifyOnCompletion(notifyOnCompletion)
-      setDraftCodexSessionMode(codexSessionMode)
       setNotificationTestStatus('idle')
       setNotificationPermissionState(getCompletionNotificationPermissionState())
       setShowAddForm(false)
@@ -304,7 +309,6 @@ export default function SettingsModal({
     soundOnPermission,
     soundOnIdle,
     notifyOnCompletion,
-    codexSessionMode,
     selectedSystemUser,
     systemUser,
     systemUsers,
@@ -363,7 +367,6 @@ export default function SettingsModal({
     setSoundOnPermission(draftSoundOnPermission)
     setSoundOnIdle(draftSoundOnIdle)
     setNotifyOnCompletion(draftNotifyOnCompletion)
-    setCodexSessionMode(draftCodexSessionMode)
     if (systemUserChanged) {
       try {
         await saveCloudSettingsNow(draftSystemUser, authUsername)
@@ -391,7 +394,11 @@ export default function SettingsModal({
 
     // Update default if deleted preset was default
     if (presetId === draftDefaultPresetId) {
-      setDraftDefaultPresetId(filtered[0]?.id || 'claude')
+      setDraftDefaultPresetId(
+        filtered.find((candidate) => candidate.id === 'claude')?.id ||
+        filtered[0]?.id ||
+        'claude'
+      )
     }
   }
 
@@ -490,23 +497,40 @@ export default function SettingsModal({
     return permissionRequest
   }
 
+  const retryBrowserNotificationPermission = () => {
+    // Re-read after a site-settings change and still issue requestPermission
+    // from this direct click so Edge refreshes its renderer-side state.
+    const permissionState = getCompletionNotificationPermissionState()
+    setNotificationPermissionState(permissionState)
+    if (permissionState === 'default' || permissionState === 'denied') {
+      return requestBrowserNotificationPermission()
+    }
+    return Promise.resolve(permissionState === 'granted' || permissionState === 'native')
+  }
+
   const handleNotificationTest = () => {
     setNotificationTestStatus('sending')
+    // Permission requests must start directly from this click. Once granted,
+    // let the frontend deliver to Windows through the browser first.
     const permissionRequest = requestBrowserNotificationPermission()
-    const windowsTest = sendWindowsNotificationTest(i18n.language)
-    void Promise.all([windowsTest, permissionRequest]).then(async ([windowsSent, permitted]) => {
-      if (windowsSent) {
+    void permissionRequest.then(async (permitted) => {
+      if (permitted) {
+        const browserSent = await sendFallbackNotificationTest(
+          t('settings.notificationTestTitle'),
+          t('settings.notificationTestBody')
+        )
+        if (browserSent) {
+          setNotificationTestStatus('browser-sent')
+          return
+        }
+      }
+
+      const windowsResult = await sendWindowsNotificationTest(i18n.language)
+      if (windowsResult.delivered) {
         setNotificationTestStatus('windows-sent')
         return
       }
-      if (permitted && await sendFallbackNotificationTest(
-        t('settings.notificationTestTitle'),
-        t('settings.notificationTestBody')
-      )) {
-        setNotificationTestStatus('browser-sent')
-        return
-      }
-      setNotificationTestStatus('unavailable')
+      setNotificationTestStatus(permitted ? 'delivery-failed' : 'unavailable')
     })
   }
 
@@ -549,27 +573,6 @@ export default function SettingsModal({
           </div>
           <div className="border-b border-border pb-4">
             <BackendAddressSettings enabled={isOpen} />
-          </div>
-          <div className="border-b border-border pb-4">
-            <label className="mb-2 block text-xs text-secondary">
-              {t('settings.codexSessionMode')}
-            </label>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                className={`btn ${draftCodexSessionMode === 'app-server' ? 'btn-primary' : ''}`}
-                onClick={() => setDraftCodexSessionMode('app-server')}
-              >
-                {t('settings.codexAppServer')}
-              </button>
-              <button
-                type="button"
-                className={`btn ${draftCodexSessionMode === 'legacy-tui' ? 'btn-primary' : ''}`}
-                onClick={() => setDraftCodexSessionMode('legacy-tui')}
-              >
-                {t('settings.codexLegacyTui')}
-              </button>
-            </div>
           </div>
           {systemUsers.length > 0 && (
             <div className="border-b border-border pb-4">
@@ -908,7 +911,9 @@ export default function SettingsModal({
               <p
                 role="status"
                 className={`text-[10px] ${
-                  notificationPermissionState === 'granted' ? 'text-working' : 'text-approval'
+                  notificationPermissionState === 'granted'
+                    ? 'text-working'
+                    : 'text-approval'
                 }`}
               >
                 {t(`settings.browserNotificationPermission${
@@ -916,22 +921,38 @@ export default function SettingsModal({
                     ? 'Granted'
                     : notificationPermissionState === 'denied'
                       ? 'Denied'
-                      : 'Unsupported'
+                      : notificationPermissionState === 'insecure'
+                        ? 'Insecure'
+                        : 'Unsupported'
                 }`)}
               </p>
+            )}
+            {notificationPermissionState === 'denied' && (
+              <button
+                type="button"
+                className="btn w-full px-3 py-2 text-xs"
+                onClick={retryBrowserNotificationPermission}
+              >
+                {t('settings.retryBrowserNotifications')}
+              </button>
             )}
             {notificationTestStatus !== 'idle' && notificationTestStatus !== 'sending' && (
               <p
                 role="status"
                 className={`text-[10px] ${
-                  notificationTestStatus !== 'unavailable' ? 'text-working' : 'text-approval'
+                  notificationTestStatus === 'windows-sent'
+                    || notificationTestStatus === 'browser-sent'
+                    ? 'text-working'
+                    : 'text-approval'
                 }`}
               >
                 {t(notificationTestStatus === 'windows-sent'
                   ? 'settings.notificationTestSent'
                   : notificationTestStatus === 'browser-sent'
                     ? 'settings.notificationTestBrowserSent'
-                    : 'settings.notificationTestUnavailable')}
+                    : notificationTestStatus === 'delivery-failed'
+                      ? 'settings.notificationTestDeliveryFailed'
+                      : 'settings.notificationTestUnavailable')}
               </p>
             )}
             <div className="flex items-center justify-between">

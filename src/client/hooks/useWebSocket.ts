@@ -245,7 +245,11 @@ export class WebSocketManager {
         withDiag._rawLength = raw.length
         // Intercept pong — clear timeout only for the current seq.
         if (parsed.type === 'pong') {
-          if (parsed.seq === this.pingSeq) {
+          // Older Agentboard backends reply with `{ type: 'pong' }` and do
+          // not echo the optional sequence. Accept that response while still
+          // rejecting an explicitly stale sequence. This keeps a freshly
+          // built frontend compatible with a backend that has not restarted.
+          if (parsed.seq == null || parsed.seq === this.pingSeq) {
             this.clearPongTimer()
             // If we were waiting for a verification pong, the socket is
             // confirmed alive — cancel the verify timeout and resume normal

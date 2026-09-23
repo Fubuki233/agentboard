@@ -68,7 +68,11 @@ import {
   SESSION_NAME_ERROR,
 } from './validators'
 import { RemoteSessionPoller, splitSshOptions, buildRemoteSessionId } from './remoteSessions'
-import { normalizePaneStartCommand } from './agentDetection'
+import {
+  keepShellAfterSessionCommand,
+  normalizePaneStartCommand,
+  normalizeSessionCreateCommand,
+} from './agentDetection'
 import { generateSessionName } from './nameGenerator'
 import { shellQuote } from './shellQuote'
 import { SshTerminalProxy } from './terminal/SshTerminalProxy'
@@ -93,9 +97,8 @@ import {
 import { registerFileManagerRoutes } from './fileManager'
 import { WindowsNotificationService } from './windowsNotification'
 import { CompletionEventBroker } from './completionEventBroker'
+import { parseScrollback, scrollbackCommands } from './terminal/scrollback'
 import { extractSessionModel } from './sessionModel'
-import { CodexAppSessionManager } from './codex/CodexAppSessionManager'
-import { CodexThreadTitleStore } from './codexThreadTitles'
 
 function checkPortAvailable(port: number): void {
   let result: ReturnType<typeof Bun.spawnSync>
@@ -465,7 +468,7 @@ function pruneOrphanedWsSessions(): void {
     const attached = Number.parseInt(attachedRaw ?? '', 10)
     if (Number.isNaN(attached) || attached > 0) continue
     try {
-      const killResult = Bun.spawnSync(['tmux', 'kill-session', '-t', name], {
+      const killResult = Bun.spawnSync(['tmux', 'kill-session', '-t', `=${name}`], {
         stdout: 'pipe',
         stderr: 'pipe',
         timeout: config.tmuxTimeoutMs,
@@ -645,7 +648,6 @@ function ensureBaseSessionForRefresh(context: string): boolean {
 }
 const registry = new SessionRegistry()
 const completionEvents = new CompletionEventBroker()
-let codexAppSessions: CodexAppSessionManager
 
 interface WSData {
   terminal: ITerminalProxy | null
@@ -1164,10 +1166,11 @@ export function hydrateSessionsWithAgentSessions(
         windowSetSize: windowSet.size,
         windowSetSample: Array.from(windowSet).slice(0, 5),
       })
-      // Kill any leftover dead window from remain-on-exit
-      if (currentWindow) {
-        try { sessionManager.killWindow(currentWindow) } catch { /* may already be gone */ }
-      }
+      // Absence from a refresh snapshot is evidence for orphaning the DB
+      // association, never authority to mutate tmux. In particular, stale
+      // `session:@id` targets can be resolved by tmux to a different current
+      // window after a server restart. Killing here previously deleted newly
+      // recovered sessions while reconciling old database rows.
       const orphanedSession = db.orphanSession(agentSession.sessionId)
       if (orphanedSession) {
         orphaned.push(toAgentSession(orphanedSession))
@@ -1263,7 +1266,6 @@ export function hydrateSessionsWithAgentSessions(
       ...session,
       // Use log-based agentType if command-based detection failed
       agentType,
-      launchCommand: agentSession.launchCommand ?? session.launchCommand,
       model: extractSessionModel(agentSession.logFilePath, agentType) ?? session.model,
       agentSessionId: agentSession.sessionId,
       agentSessionName: resolveAgentSessionDisplayName(agentSession),
@@ -1589,7 +1591,6 @@ registry.on('sessions', (sessions) => {
     sessions,
     (session) => getSessionSystemUser(session, config.localSystemUser)
   )
-  warmCodexAppServerSessions(sessions)
   broadcast({ type: 'sessions', sessions })
 })
 
@@ -1609,17 +1610,6 @@ completionEvents.observeSessions(
   registry.getAll(),
   (session) => getSessionSystemUser(session, config.localSystemUser)
 )
-
-function warmCodexAppServerSessions(sessions: Session[]): void {
-  if (!codexAppSessions) return
-  for (const session of sessions) {
-    if (session.transport !== 'codex-app-server') continue
-    fireAndForget(
-      codexAppSessions.warm(session),
-      `codexAppSessions.warm:${session.id}`
-    )
-  }
-}
 
 app.get('/api/auth/status', (c) => {
   const identity = auth.authenticate(c.req.raw)
@@ -1829,9 +1819,9 @@ app.get('/api/health', (c) => {
   c.header('Timing-Allow-Origin', '*')
   return c.json({ ok: true })
 })
-app.get('/api/notifications/windows/status', (c) => c.json({
-  available: windowsNotifications.isAvailable(),
-}))
+app.get('/api/notifications/windows/status', (c) => c.json(
+  windowsNotifications.status()
+))
 
 app.get('/api/notifications/completion/events', async (c) => {
   const systemUser = resolveAllowedSystemUser(c.req.query('systemUser'))
@@ -1873,9 +1863,14 @@ app.post('/api/notifications/completion', async (c) => {
   }
   const title = session.agentSessionName?.trim() || session.name.trim() || 'Agentboard'
   const summary = session.activitySummary?.trim() || 'The agent finished its current work cycle.'
+  const notificationResult = await windowsNotifications.send(
+    `completion:${session.id}`,
+    title,
+    summary
+  )
   return c.json({
     channel: 'windows-native',
-    ...windowsNotifications.send(`completion:${session.id}`, title, summary),
+    ...notificationResult,
   })
 })
 
@@ -1890,9 +1885,10 @@ app.post('/api/notifications/windows/test', async (c) => {
   const summary = language === 'zh-CN'
     ? 'Windows 原生通知工作正常。'
     : 'Windows native notifications are working.'
+  const notificationResult = await windowsNotifications.send('test', 'Agentboard', summary)
   return c.json({
     channel: 'windows-native',
-    ...windowsNotifications.send('test', 'Agentboard', summary),
+    ...notificationResult,
   })
 })
 
@@ -3015,21 +3011,6 @@ function broadcast(message: ServerMessage) {
       case 'session-removed':
         if (sessionOwnerById.get(message.sessionId) !== socket.data.systemUser) scoped = null
         break
-      case 'agent-snapshot': {
-        const session = registry.get(message.snapshot.sessionId)
-        if (!session || !canSocketAccessSession(socket, session)) scoped = null
-        break
-      }
-      case 'agent-delta': {
-        const session = registry.get(message.delta.sessionId)
-        if (!session || !canSocketAccessSession(socket, session)) scoped = null
-        break
-      }
-      case 'agent-request': {
-        const session = registry.get(message.sessionId)
-        if (!session || !canSocketAccessSession(socket, session)) scoped = null
-        break
-      }
       case 'host-status':
         scoped = {
           type: 'host-status',
@@ -3064,117 +3045,6 @@ function broadcast(message: ServerMessage) {
 
 function send(ws: ServerWebSocket<WSData>, message: ServerMessage) {
   ws.send(JSON.stringify(message))
-}
-
-const codexAppThreadTitles = new CodexThreadTitleStore(config.codexHomeDir)
-codexAppSessions = new CodexAppSessionManager({
-  onSnapshot: (snapshot) => {
-    broadcast({ type: 'agent-snapshot', snapshot })
-  },
-  onDelta: (delta) => {
-    broadcast({ type: 'agent-delta', delta })
-  },
-  onSessionPatch: (sessionId, patch) => {
-    const session = registry.get(sessionId)
-    if (!session) return
-    if (patch.agentThreadId && patch.agentThreadId !== session.agentThreadId) {
-      try {
-        sessionManager.setWindowOption(
-          session.tmuxWindow,
-          '@agentboard_thread_id',
-          patch.agentThreadId
-        )
-      } catch (error) {
-        logger.warn('codex_app_server_thread_persist_failed', {
-          sessionId,
-          error: error instanceof Error ? error.message : String(error),
-        })
-      }
-    }
-    registry.updateSession(sessionId, patch)
-  },
-  resolveThreadTitle: (threadId) => codexAppThreadTitles.get(threadId),
-})
-warmCodexAppServerSessions(registry.getAll())
-
-function isCodexLaunchCommand(command: string | undefined): boolean {
-  const launch = command?.trim() || 'claude'
-  return /(?:^|[/\\])codex(?:\s|$)/i.test(launch)
-}
-
-async function handleCodexAppServerCreate(
-  projectPath: string,
-  name: string | undefined,
-  originalCommand: string | undefined,
-  ws: ServerWebSocket<WSData>
-): Promise<void> {
-  // The backend owns the structured App Server over stdio. The tmux window is
-  // only a durable session marker and never renders the Codex TUI. After a
-  // backend restart, the persisted thread id is resumed in a fresh process.
-  const endpoint = 'stdio://'
-  const appServerCommand = 'sleep infinity'
-
-  let created: Session
-  try {
-    created = stampLocalSession(sessionManager.createWindow(
-      projectPath,
-      name,
-      appServerCommand
-    ))
-    sessionManager.setWindowOption(
-      created.tmuxWindow,
-      '@agentboard_transport',
-      'codex-app-server'
-    )
-    sessionManager.setWindowOption(
-      created.tmuxWindow,
-      '@agentboard_app_server_socket',
-      endpoint
-    )
-  } catch (error) {
-    send(ws, {
-      type: 'error',
-      message: error instanceof Error ? error.message : 'Unable to create Codex App Server session',
-    })
-    return
-  }
-
-  created = {
-    ...created,
-    agentType: 'codex',
-    transport: 'codex-app-server',
-    appServerSocket: endpoint,
-    launchCommand: originalCommand?.trim() || 'codex',
-    model: readCodexModelFlag(originalCommand),
-    status: 'unknown',
-  }
-  refreshGeneration += 1
-  registry.replaceSessions([
-    created,
-    ...registry.getAll().filter((session) => session.id !== created.id),
-  ])
-  send(ws, { type: 'session-created', session: created })
-
-  try {
-    await codexAppSessions.attach(created)
-    refreshSessions()
-  } catch (error) {
-    logger.error('codex_app_server_create_failed', {
-      sessionId: created.id,
-      error: error instanceof Error ? error.message : String(error),
-    })
-    send(ws, {
-      type: 'error',
-      message: error instanceof Error
-        ? `Codex App Server failed: ${error.message}`
-        : 'Codex App Server failed to initialize',
-    })
-  }
-}
-
-function readCodexModelFlag(command: string | undefined): string | undefined {
-  const match = command?.match(/(?:^|\s)(?:--model(?:=|\s+)|-m\s+)["']?([^\s"']+)/)
-  return match?.[1]?.trim() || undefined
 }
 
 function fireAndForget(promise: Promise<unknown>, context: string): void {
@@ -3248,23 +3118,6 @@ function handleMessage(
         )
       } else if (message.host) {
         fireAndForget(handleRemoteCreate(message.host, message.projectPath, message.name, message.command, ws), 'handleRemoteCreate')
-      } else if (message.transport === 'codex-app-server') {
-        if (!isCodexLaunchCommand(message.command)) {
-          send(ws, {
-            type: 'error',
-            message: 'Codex App Server mode is only available for Codex sessions',
-          })
-          return
-        }
-        fireAndForget(
-          handleCodexAppServerCreate(
-            message.projectPath,
-            message.name,
-            message.command,
-            ws
-          ),
-          'handleCodexAppServerCreate'
-        )
       } else {
         try {
           const created = stampLocalSession(sessionManager.createWindow(
@@ -3287,73 +3140,6 @@ function handleMessage(
         }
       }
       return
-    case 'agent-attach': {
-      const session = registry.get(message.sessionId)
-      if (!session || session.transport !== 'codex-app-server') {
-        send(ws, { type: 'error', message: 'Codex App Server session not found' })
-        return
-      }
-      fireAndForget(
-        codexAppSessions.attach(session).then((snapshot) => {
-          send(ws, { type: 'agent-snapshot', snapshot })
-        }),
-        'codexAppSessions.attach'
-      )
-      return
-    }
-    case 'agent-detach':
-      codexAppSessions.detach(message.sessionId)
-      return
-    case 'agent-sync': {
-      const session = registry.get(message.sessionId)
-      if (!session || session.transport !== 'codex-app-server') return
-      fireAndForget(
-        codexAppSessions.sync(session, message.revision).then((snapshot) => {
-          if (snapshot) send(ws, { type: 'agent-snapshot', snapshot })
-        }),
-        'codexAppSessions.sync'
-      )
-      return
-    }
-    case 'agent-turn-start': {
-      const session = registry.get(message.sessionId)
-      if (!session || session.transport !== 'codex-app-server') {
-        send(ws, { type: 'error', message: 'Codex App Server session not found' })
-        return
-      }
-      fireAndForget(
-        codexAppSessions.startTurn(
-          session,
-          message.text,
-          message.attachments,
-          message.model,
-          message.clientUserMessageId
-        ),
-        'codexAppSessions.startTurn'
-      )
-      return
-    }
-    case 'agent-turn-interrupt': {
-      const session = registry.get(message.sessionId)
-      if (!session || session.transport !== 'codex-app-server') return
-      fireAndForget(
-        codexAppSessions.interrupt(session),
-        'codexAppSessions.interrupt'
-      )
-      return
-    }
-    case 'agent-request-response': {
-      const session = registry.get(message.sessionId)
-      if (!session || session.transport !== 'codex-app-server') return
-      fireAndForget(
-        codexAppSessions.respond(session, message.requestId, {
-          decision: message.decision,
-          answers: message.answers,
-        }),
-        'codexAppSessions.respond'
-      )
-      return
-    }
     case 'session-kill':
       fireAndForget(handleKill(message.sessionId, ws, message.source), 'handleKill')
       return
@@ -3384,9 +3170,6 @@ function handleMessage(
     case 'terminal-paste':
       handleTerminalPastePersistent(ws, message.sessionId, message.data)
       return
-    case 'terminal-submit':
-      handleTerminalSubmitPersistent(ws, message.sessionId, message.data)
-      return
     case 'terminal-resize':
       handleTerminalResizePersistent(
         ws,
@@ -3401,6 +3184,9 @@ function handleMessage(
       return
     case 'tmux-check-copy-mode':
       fireAndForget(handleCheckCopyMode(message.sessionId, ws), 'handleCheckCopyMode')
+      return
+    case 'tmux-scroll-to':
+      queueScrollback(message.sessionId, message.position, ws)
       return
     case 'session-wake':
       handleSessionWake(message, ws)
@@ -3518,14 +3304,17 @@ async function handleRemoteCreate(
     const hasSessionResult = await runRemoteTmux(host, ['has-session', '-t', tmuxSession], systemUser)
     const sessionExists = hasSessionResult.exitCode === 0
 
-    const windowCommand = normalizePaneStartCommand(command?.trim() || '') || 'claude'
+    const windowCommand = normalizeSessionCreateCommand(
+      normalizePaneStartCommand(command?.trim() || '')
+    )
+    const retainedWindowCommand = keepShellAfterSessionCommand(windowCommand)
     // Wrap in interactive login shell so .bashrc PATH is available
     // (non-interactive shells skip .bashrc due to [ -z "$PS1" ] && return guard).
     // Fall back to raw command on systems without bash (e.g. Alpine).
     const bashCheck = await runRemoteSsh(host, 'command -v bash', systemUser)
     const wrappedCommand = bashCheck.exitCode === 0
-      ? `bash -lic ${shellQuote(windowCommand)}`
-      : windowCommand
+      ? `bash -lic ${shellQuote(retainedWindowCommand)}`
+      : retainedWindowCommand
     let createResult: { exitCode: number; stdout: string; stderr: string }
 
     // Launch with Claude Code fullscreen ("no-flicker") rendering enabled so its
@@ -3538,7 +3327,7 @@ async function handleRemoteCreate(
         'new-window', '-P',
         ...noFlickerEnv,
         '-F', buildTmuxFormat(['#{window_index}', '#{window_id}']),
-        '-t', tmuxSession, '-n', windowName, '-c', trimmedPath, wrappedCommand,
+        '-t', `${tmuxSession}:`, '-n', windowName, '-c', trimmedPath, wrappedCommand,
       ], systemUser)
     } else {
       // Session doesn't exist — create it with the desired window directly
@@ -3648,6 +3437,31 @@ async function handleCancelCopyMode(sessionId: string, ws: ServerWebSocket<WSDat
   }
 }
 
+const scrollbackQueues = new WeakMap<ServerWebSocket<WSData>, Promise<void>>()
+
+function queueScrollback(sessionId: string, position: number, ws: ServerWebSocket<WSData>) {
+  const previous = scrollbackQueues.get(ws) ?? Promise.resolve()
+  const next = previous.catch(() => {}).then(async () => {
+    if (ws.data.currentSessionId !== sessionId) return
+    const session = registry.get(sessionId)
+    if (!session || !canAttachSession(session)) return
+    const target = resolveCopyModeTarget(sessionId, ws, session)
+    const args = scrollbackCommands(target, position)
+    if (!args) return
+    const sshTarget = getSessionSshTarget(session)
+    if (sshTarget) {
+      await runRemoteTmux(sshTarget, args, session.systemUser)
+    } else {
+      Bun.spawnSync(['tmux', ...withTmuxUtf8Flag(args)], {
+        stdout: 'pipe', stderr: 'pipe', timeout: 5000,
+      })
+    }
+    if (ws.data.currentSessionId === sessionId) await handleCheckCopyMode(sessionId, ws)
+  })
+  scrollbackQueues.set(ws, next)
+  fireAndForget(next, 'scrollback')
+}
+
 async function handleCheckCopyMode(sessionId: string, ws: ServerWebSocket<WSData>) {
   const session = registry.get(sessionId)
   if (!session) return
@@ -3659,7 +3473,7 @@ async function handleCheckCopyMode(sessionId: string, ws: ServerWebSocket<WSData
     //   pane_in_mode  -> tmux copy-mode active
     //   alternate_on  -> pane on the alternate screen buffer
     //   mouse_any_flag-> the in-pane app requested mouse tracking (owns the mouse)
-    const fmt = '#{pane_in_mode},#{alternate_on},#{mouse_any_flag}'
+    const fmt = '#{pane_in_mode},#{alternate_on},#{mouse_any_flag},#{history_size},#{scroll_position},#{pane_height}'
     let output: string
     const sshTarget = getSessionSshTarget(session)
     if (sshTarget) {
@@ -3680,7 +3494,7 @@ async function handleCheckCopyMode(sessionId: string, ws: ServerWebSocket<WSData
     const inCopyMode = inCopyModeField === '1'
     const altScreen = altScreenField === '1'
     const appMouse = appMouseField === '1'
-    send(ws, { type: 'tmux-copy-mode-status', sessionId, inCopyMode, altScreen, appMouse })
+    send(ws, { type: 'tmux-copy-mode-status', sessionId, inCopyMode, altScreen, appMouse, ...parseScrollback(output.split(',')) })
   } catch {
     // On error, assume not in copy mode and no fullscreen app
     send(ws, { type: 'tmux-copy-mode-status', sessionId, inCopyMode: false, altScreen: false, appMouse: false })
@@ -3910,13 +3724,6 @@ async function handleKill(
     return
   }
 
-  if (session.transport === 'codex-app-server') {
-    codexAppSessions.closeSession(session.id)
-    if (session.appServerSocket && session.appServerSocket !== 'stdio://') {
-      fs.unlink(session.appServerSocket).catch(() => {})
-    }
-  }
-
   // Bump generation so any in-flight refresh discards its stale result
   refreshGeneration++
   const orphaned = new Map<string, AgentSession>()
@@ -4042,14 +3849,6 @@ async function handleRename(
 
   try {
     sessionManager.renameWindow(session.tmuxWindow, newName)
-    if (session.transport === 'codex-app-server') {
-      const trimmed = newName.trim()
-      codexAppSessions.setSessionName(session.id, trimmed)
-      registry.updateSession(session.id, {
-        name: trimmed,
-        agentSessionName: trimmed,
-      })
-    }
     refreshSessions()
   } catch (error) {
     send(ws, {
@@ -4332,21 +4131,12 @@ function renderResumeCommandTemplate(
     .replace(/\{logFilePath\}/g, shellQuote(record.logFilePath))
 }
 
-function buildResumeCommand(
-  record: AgentSessionRecord
-): string {
-  const resumeTemplate = getResumeCommandTemplate(record.agentType)
-  const baseResumeCmd = renderResumeCommandTemplate(resumeTemplate, record)
-
-  if (!record.launchCommand) {
-    return baseResumeCmd
-  }
-
+function injectResumeFlags(baseResumeCmd: string, launchCommand: string): string {
   // Extract flags from the stored command: strip the executable (first token)
   // and any existing resume subcommand/flag + its session ID argument.
   // Normalize first to handle tmux quoting and bash -lc wrappers.
   const resumableArg = /(?:"[^"]*"|'[^']*'|\S+)/
-  const flags = normalizePaneStartCommand(record.launchCommand)
+  const flags = normalizePaneStartCommand(launchCommand)
     .replace(/^\S+\s*/, '')             // strip executable
     .replace(new RegExp(`--resume(?:\\s+|=)${resumableArg.source}`, 'g'), '') // strip --resume <id> / --resume=<id> (Claude)
     .replace(new RegExp(`\\bresume\\s+${resumableArg.source}`, 'g'), '') // strip resume <id> (Codex subcommand)
@@ -4366,6 +4156,16 @@ function buildResumeCommand(
   const exe = baseResumeCmd.slice(0, firstSpace)
   const rest = baseResumeCmd.slice(firstSpace + 1)
   return `${exe} ${flags} ${rest}`
+}
+
+function buildResumeCommand(
+  record: AgentSessionRecord
+): string {
+  const resumeTemplate = getResumeCommandTemplate(record.agentType)
+  const baseResumeCmd = renderResumeCommandTemplate(resumeTemplate, record)
+  return record.launchCommand
+    ? injectResumeFlags(baseResumeCmd, record.launchCommand)
+    : baseResumeCmd
 }
 
 function validateWakeTemplate(record: AgentSessionRecord): WakeError | null {
@@ -4406,7 +4206,6 @@ function hydrateWakeSession(
   return stampLocalSession({
     ...session,
     agentType,
-    launchCommand: record.launchCommand ?? session.launchCommand,
     model: extractSessionModel(record.logFilePath, agentType) ?? session.model,
     agentSessionId: record.sessionId,
     agentSessionName: resolveAgentSessionDisplayName(record),
@@ -5439,24 +5238,6 @@ function handleTerminalPastePersistent(
   // Pasting stages text in the pane's input; it is NOT a submit, so unlike
   // terminal-input we deliberately skip the Enter/"working" status heuristics.
   ws.data.terminal?.paste(data)
-}
-
-function handleTerminalSubmitPersistent(
-  ws: ServerWebSocket<WSData>,
-  sessionId: string,
-  data: string
-) {
-  if (sessionId !== ws.data.currentSessionId || !data.trim()) return
-
-  const session = registry.get(sessionId)
-  if (session && !canAttachSession(session)) return
-
-  ws.data.terminal?.submit(data)
-  if (!session?.remote) {
-    setForceWorking(sessionId)
-    scheduleEnterRefresh()
-    scheduleLastUserMessageCapture(sessionId)
-  }
 }
 
 function handleTerminalResizePersistent(

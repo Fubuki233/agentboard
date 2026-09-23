@@ -253,82 +253,7 @@ afterEach(() => {
 })
 
 describe('Terminal', () => {
-  test('uses the structured App Server view without creating xterm', () => {
-    const appServerSession: Session = {
-      ...baseSession,
-      agentType: 'codex',
-      transport: 'codex-app-server',
-      agentThreadId: 'thread-1',
-      appServerSocket: '/tmp/codex.sock',
-    }
-    const listeners: Array<(message: ServerMessage) => void> = []
-    const sentMessages: unknown[] = []
-    const { createNodeMock } = createContainerMock()
-    let renderer!: TestRenderer.ReactTestRenderer
-
-    act(() => {
-      renderer = TestRenderer.create(
-        <Terminal
-          session={appServerSession}
-          sessions={[appServerSession]}
-          connectionStatus="connected"
-          sendMessage={(message) => sentMessages.push(message)}
-          subscribe={(listener) => {
-            listeners.push(listener)
-            return () => {}
-          }}
-          onClose={() => {}}
-          onSelectSession={() => {}}
-          onNewSession={() => {}}
-          onKillSession={() => {}}
-          onRenameSession={() => {}}
-          onResumeSession={() => {}}
-          onOpenSettings={() => {}}
-        />,
-        { createNodeMock }
-      )
-    })
-
-    expect(TerminalMock.instances).toHaveLength(0)
-    expect(sentMessages).toContainEqual({
-      type: 'agent-attach',
-      sessionId: appServerSession.id,
-    })
-
-    act(() => {
-      for (const listener of listeners) {
-        listener({
-          type: 'agent-snapshot',
-          snapshot: {
-            sessionId: appServerSession.id,
-            threadId: 'thread-1',
-            model: 'gpt-5.6-sol',
-            models: [],
-            status: 'ready',
-            items: [{
-              id: 'assistant-1',
-              kind: 'assistant',
-              content: 'Structured response',
-            }],
-            pendingRequests: [],
-          },
-        })
-      }
-    })
-
-    expect(renderer.root.findByProps({ 'data-testid': 'agent-conversation' })).toBeDefined()
-    expect(renderer.root.findByProps({ 'data-testid': 'terminal-model' }).props.title)
-      .toContain('gpt-5.6-sol')
-    const controls = renderer.root.findAll((node) =>
-      typeof node.props.className === 'string' &&
-      node.props.className.includes('terminal-controls-flow')
-    )
-    expect(controls.length).toBeGreaterThan(0)
-
-    act(() => renderer.unmount())
-  })
-
-  test('shows an explicit exit control for externally entered tmux copy mode', () => {
+  test('does not show a separate indicator for tmux copy mode', () => {
     const listeners: Array<(message: ServerMessage) => void> = []
     const sentMessages: unknown[] = []
     const { createNodeMock } = createContainerMock()
@@ -366,19 +291,19 @@ describe('Terminal', () => {
       })
     })
 
-    const exitButton = renderer.root.findByProps({ title: 'Exit tmux copy mode and return to live output' })
-    expect(exitButton.props['aria-label']).toBe('Exit copy mode')
-    expect(renderer.root.findAllByProps({ title: 'Scroll to bottom' })).toHaveLength(0)
+    expect(renderer.root.findAllByProps({ title: 'Exit tmux copy mode and return to live output' })).toHaveLength(0)
+    const scrollButton = renderer.root.findByProps({ title: 'Scroll to bottom' })
+    expect(scrollButton.props.className).toContain('bg-blue-600/90')
+    expect(scrollButton.props.className).not.toContain('amber')
 
     act(() => {
-      exitButton.props.onClick()
+      scrollButton.props.onClick()
     })
 
     expect(sentMessages[sentMessages.length - 1]).toEqual({
       type: 'tmux-cancel-copy-mode',
       sessionId: baseSession.id,
     })
-    expect(renderer.root.findAllByProps({ title: 'Exit tmux copy mode and return to live output' })).toHaveLength(0)
 
     act(() => {
       renderer.unmount()
@@ -425,25 +350,7 @@ describe('Terminal', () => {
       terminalInstance.emitWheel({ deltaY: -30 } as WheelEvent)
     })
 
-    const scrollButton = renderer.root.findAllByType('button').find(
-      (button) => button.props.title === 'Exit tmux copy mode and return to live output'
-    )
-    if (!scrollButton) {
-      throw new Error('Expected copy-mode exit button')
-    }
-
-    const initialMessageCount = sentMessages.length
-
-    act(() => {
-      scrollButton.props.onClick()
-    })
-
-    // Scroll to bottom now sends tmux-cancel-copy-mode to exit copy-mode
-    expect(sentMessages.length).toBe(initialMessageCount + 1)
-    expect(sentMessages[sentMessages.length - 1]).toEqual({
-      type: 'tmux-cancel-copy-mode',
-      sessionId: baseSession.id,
-    })
+    expect(renderer.root.findAllByProps({ title: 'Exit tmux copy mode and return to live output' })).toHaveLength(0)
 
     const moreButton = renderer.root.findByProps({ title: 'More options' })
 
@@ -826,10 +733,6 @@ describe('Terminal', () => {
       terminalInstance.emitWheel({ deltaY: -60 } as WheelEvent)
     })
 
-    const shortcutButton = renderer.root.findByProps({ 'aria-label': 'Terminal shortcuts' })
-    act(() => {
-      shortcutButton.props.onClick()
-    })
     const keyboardButton = renderer.root.findByProps({ 'aria-label': 'Show keyboard' })
     act(() => {
       keyboardButton.props.onClick()

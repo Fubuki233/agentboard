@@ -81,6 +81,28 @@ describe('cloud settings', () => {
     expect(useThemeStore.getState().theme).toBe('light')
   })
 
+  test('restores built-in presets missing from an older cloud profile', async () => {
+    const applied = await applyCloudSettingsSnapshot({
+      settings: {
+        commandPresets: [
+          { id: 'claude', label: 'Claude', command: 'claude', isBuiltIn: true, agentType: 'claude' },
+          { id: 'codex', label: 'Codex', command: 'codex', isBuiltIn: true, agentType: 'codex' },
+          { id: 'pi', label: 'Pi', command: 'pi', isBuiltIn: true, agentType: 'pi' },
+        ],
+        defaultPresetId: 'codex',
+      },
+    }, 'zyh')
+
+    expect(applied).toBe(true)
+    expect(useSettingsStore.getState().commandPresets).toContainEqual({
+      id: 'terminal',
+      label: 'Terminal',
+      command: 'exec "${SHELL:-/bin/sh}" -i',
+      isBuiltIn: true,
+    })
+    expect(useSettingsStore.getState().defaultPresetId).toBe('codex')
+  })
+
   test('separates mobile browsers from web clients', () => {
     Object.defineProperty(globalThis, 'navigator', {
       configurable: true,

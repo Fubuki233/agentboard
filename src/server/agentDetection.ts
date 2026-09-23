@@ -3,6 +3,41 @@
 
 import type { AgentType } from '../shared/types'
 
+export const INTERACTIVE_SHELL_COMMAND = 'exec "${SHELL:-/bin/sh}" -i'
+const SESSION_SHELL_GUARD_PREFIX = "trap ':' INT; "
+const SESSION_SHELL_FALLBACK_SUFFIX = `; trap - INT; ${INTERACTIVE_SHELL_COMMAND}`
+
+const LEGACY_TERMINAL_COMMANDS = new Set([
+  'bash -l',
+  'exec "${SHELL:-/bin/sh}"',
+])
+
+export function normalizeSessionCreateCommand(command?: string): string {
+  const trimmed = command?.trim() || ''
+  if (!trimmed) return 'claude'
+  return LEGACY_TERMINAL_COMMANDS.has(trimmed)
+    ? INTERACTIVE_SHELL_COMMAND
+    : trimmed
+}
+
+/**
+ * Keep the tmux pane alive when an agent exits (including after Ctrl+C) by
+ * replacing the completed launch shell with an interactive shell.
+ */
+export function keepShellAfterSessionCommand(command?: string): string {
+  const normalized = normalizeSessionCreateCommand(command)
+  if (
+    normalized === INTERACTIVE_SHELL_COMMAND ||
+    (
+      normalized.startsWith(SESSION_SHELL_GUARD_PREFIX) &&
+      normalized.endsWith(SESSION_SHELL_FALLBACK_SUFFIX)
+    )
+  ) {
+    return normalized
+  }
+  return `${SESSION_SHELL_GUARD_PREFIX}${normalized}${SESSION_SHELL_FALLBACK_SUFFIX}`
+}
+
 function unquoteShellString(value: string): string {
   const trimmed = value.trim()
   if (trimmed.length >= 2) {
@@ -78,7 +113,18 @@ export function normalizePaneStartCommand(command: string): string {
   // tmux #{pane_start_command} may wrap the entire command in quotes
   const unquoted = unquoteShellString(trimmed)
   const unwrapped = unwrapBashLoginWrapper(unquoted)
-  return unwrapped ?? unquoted
+  const normalized = unwrapped ?? unquoted
+  return (
+    normalized.startsWith(SESSION_SHELL_GUARD_PREFIX) &&
+    normalized.endsWith(SESSION_SHELL_FALLBACK_SUFFIX)
+  )
+    ? normalized
+      .slice(
+        SESSION_SHELL_GUARD_PREFIX.length,
+        -SESSION_SHELL_FALLBACK_SUFFIX.length
+      )
+      .trim()
+    : normalized
 }
 
 /**

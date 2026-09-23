@@ -4,9 +4,9 @@
 // `sessions` argument transiently returns an empty array (e.g. the tmux server
 // is briefly unresponsive or a parse path returns []), every active session in
 // the DB is treated as orphaned because `windowSet.size === 0` and none of the
-// DB-recorded `currentWindow` values can match. The post-orphan branch then
-// calls `sessionManager.killWindow(currentWindow)` for each, deleting all of
-// the user's working tmux windows in one pass.
+// DB-recorded `currentWindow` values can match. Reconciliation must never use
+// a missing snapshot entry as authority to delete a tmux window: after a tmux
+// server restart, stale @ids may resolve to newly-created live windows.
 //
 // This test reproduces that case: it seeds the DB with several active sessions
 // pointing at tmux windows, mocks Bun.spawnSync so we can observe tmux calls,
@@ -235,5 +235,27 @@ describe('hydrateSessionsWithAgentSessions — empty windowSet guard', () => {
     const killCalls = callsDuringHydrate.filter((c) => c.args.includes('kill-window'))
     expect(killCalls).toHaveLength(0)
     expect(result).toEqual([])
+  })
+
+  test('orphans a missing DB association without issuing kill-window', () => {
+    seedActiveSession('stale-session', 'agentboard:@101', 'stale-project')
+    const callCountBefore = tmuxCalls.length
+
+    hydrate([{
+      id: 'agentboard:@2',
+      name: 'new-live-window',
+      tmuxWindow: 'agentboard:@2',
+      projectPath: tempDir,
+      status: 'waiting',
+      lastActivity: '2026-05-19T07:12:00.000Z',
+      createdAt: '2026-05-19T07:12:00.000Z',
+      source: 'managed',
+    }])
+
+    const callsDuringHydrate = tmuxCalls.slice(callCountBefore)
+    expect(callsDuringHydrate.some((call) => call.args.includes('kill-window'))).toBe(false)
+    const probe = initDatabase({ path: tempDbPath })
+    expect(probe.getActiveSessions()).toHaveLength(0)
+    ;(probe as unknown as { db: { close: () => void } }).db.close()
   })
 })

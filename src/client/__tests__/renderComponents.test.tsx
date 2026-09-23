@@ -490,7 +490,7 @@ describe('component rendering', () => {
     )
     expect(html).toContain('Settings')
     expect(html).toContain('Terminal Colors')
-    expect(html).not.toContain('App Server removes the native Codex prompt')
+    expect(html).not.toContain('Codex Session Mode')
   })
 
   test('renders controls widgets', () => {

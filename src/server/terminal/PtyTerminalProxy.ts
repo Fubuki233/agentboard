@@ -379,7 +379,7 @@ class PtyTerminalProxy extends TerminalProxyBase {
     }
 
     try {
-      this.runTmuxMutation(['kill-session', '-t', this.options.sessionName])
+      this.runTmuxMutation(['kill-session', '-t', `=${this.options.sessionName}`])
       this.logEvent('terminal_session_cleanup', {
         sessionName: this.options.sessionName,
       })

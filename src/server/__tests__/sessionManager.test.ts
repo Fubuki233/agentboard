@@ -31,6 +31,7 @@ interface SessionState {
   name: string
   group?: string
   windows: WindowState[]
+  options?: Record<string, string>
 }
 
 function normalizeParsedTmuxArgs(args: string[]): string[] {
@@ -57,6 +58,12 @@ function createTmuxRunner(sessions: SessionState[], baseIndex = 0) {
   )
   const sessionGroups = new Map<string, string>(
     sessions.map((session) => [session.name, session.group ?? session.name])
+  )
+  const sessionOptions = new Map<string, Map<string, string>>(
+    sessions.map((session) => [
+      session.name,
+      new Map(Object.entries(session.options ?? {})),
+    ])
   )
   const calls: string[][] = []
 
@@ -152,6 +159,7 @@ function createTmuxRunner(sessions: SessionState[], baseIndex = 0) {
       }
       sessionMap.set(sessionName, windows)
       sessionGroups.set(sessionName, targetGroup ?? sessionName)
+      sessionOptions.set(sessionName, new Map())
       return ''
     }
 
@@ -169,6 +177,13 @@ function createTmuxRunner(sessions: SessionState[], baseIndex = 0) {
 
     if (command === 'show-options') {
       return String(baseIndex)
+    }
+
+    if (command === 'show-option') {
+      const targetIndex = normalizedArgs.indexOf('-t')
+      const target = targetIndex >= 0 ? normalizedArgs[targetIndex + 1] ?? '' : ''
+      const option = normalizedArgs.at(-1) ?? ''
+      return sessionOptions.get(normalizeTarget(target))?.get(option) ?? ''
     }
 
     if (command === 'list-windows') {
@@ -198,8 +213,10 @@ function createTmuxRunner(sessions: SessionState[], baseIndex = 0) {
       const cwd = normalizedArgs[6]
       const startCommand = normalizedArgs[7]
       const [sessionName, indexText] = target.split(':')
-      const index = Number.parseInt(indexText ?? '', 10)
       const windows = groupWindows(sessionName)
+      const used = new Set(windows.map((window) => window.index))
+      let index = indexText ? Number.parseInt(indexText, 10) : baseIndex
+      while (used.has(index)) index += 1
       windows.push({
         id: String(index),
         index,
@@ -254,13 +271,32 @@ function createTmuxRunner(sessions: SessionState[], baseIndex = 0) {
         if (!window) {
           return ''
         }
+        if (format.includes('#{window_id}') && format.includes('#{window_index}')) {
+          return buildTmuxRow([
+            sessionName,
+            window.id.startsWith('@') ? window.id : `@${window.id}`,
+            window.index,
+            window.name,
+            window.path,
+          ])
+        }
         return buildTmuxRow([window.name, window.path])
       }
       return sessionName
     }
 
     if (command === 'set-option') {
-      // Handle set-option commands (e.g., mouse mode)
+      const targetIndex = normalizedArgs.indexOf('-t')
+      const target = targetIndex >= 0 ? normalizedArgs[targetIndex + 1] ?? '' : ''
+      const optionIndex = targetIndex + 2
+      const option = normalizedArgs[optionIndex]
+      const value = normalizedArgs[optionIndex + 1]
+      if (target && option && value !== undefined) {
+        const sessionName = normalizeTarget(target)
+        const options = sessionOptions.get(sessionName) ?? new Map<string, string>()
+        options.set(option, value)
+        sessionOptions.set(sessionName, options)
+      }
       return ''
     }
 
@@ -938,6 +974,32 @@ describe('SessionManager', () => {
     const newWindowCall = runner.calls.find((call) => call[0] === 'new-window')
     expect(newWindowCall).toBeTruthy()
     expect(newWindowCall?.includes('My-Project-2')).toBe(true)
+    expect(newWindowCall?.at(-1)).toBe(
+      'trap \':\' INT; codex; trap - INT; exec "${SHELL:-/bin/sh}" -i'
+    )
+  })
+
+  test('createWindow upgrades legacy terminal commands to an interactive shell', () => {
+    const sessionName = 'agentboard'
+    const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'agentboard-'))
+    const runner = createTmuxRunner(
+      [{ name: sessionName, windows: [] }],
+      1
+    )
+    const manager = new SessionManager(sessionName, {
+      runTmux: runner.runTmux,
+      capturePaneContent: () => makePaneCapture(''),
+    })
+
+    const created = manager.createWindow(
+      tempDir,
+      'terminal',
+      'exec "${SHELL:-/bin/sh}"'
+    )
+
+    expect(created.command).toBe('exec "${SHELL:-/bin/sh}" -i')
+    const newWindowCall = runner.calls.find((call) => call[0] === 'new-window')
+    expect(newWindowCall?.at(-1)).toBe('exec "${SHELL:-/bin/sh}" -i')
   })
 
   test('createWindow rejects missing or empty project paths', () => {
@@ -1141,6 +1203,32 @@ describe('SessionManager', () => {
     manager.killWindow(`${sessionName}:1`)
     const killCall = runner.calls.find((call) => call[0] === 'kill-window')
     expect(killCall).toEqual(['kill-window', '-t', `${sessionName}:1`])
+  })
+
+  test('killWindow refuses an unresolved stale target', () => {
+    const sessionName = 'agentboard-safe-kill'
+    const runner = createTmuxRunner([
+      {
+        name: sessionName,
+        windows: [{
+          id: '1',
+          index: 1,
+          name: 'live',
+          path: '/tmp/live',
+          activity: 0,
+          command: 'codex',
+        }],
+      },
+    ])
+    const manager = new SessionManager(sessionName, {
+      runTmux: runner.runTmux,
+      capturePaneContent: () => makePaneCapture(''),
+    })
+
+    expect(() => manager.killWindow(`${sessionName}:99`)).toThrow(
+      'Unable to resolve tmux window target',
+    )
+    expect(runner.calls.some((call) => call[0] === 'kill-window')).toBe(false)
   })
 
   test('setWindowOption sends tmux set-option -w command', () => {
@@ -1516,7 +1604,9 @@ describe('SessionManager', () => {
     expect(newSessionCalls.length).toBe(1)
     expect(newSessionCalls[0]).toContain(sessionName)
     expect(newSessionCalls[0]).toContain('my-project')
-    expect(newSessionCalls[0]).toContain('claude')
+    expect(newSessionCalls[0]?.at(-1)).toBe(
+      'trap \':\' INT; claude; trap - INT; exec "${SHELL:-/bin/sh}" -i'
+    )
 
     // Should NOT have called new-window
     const newWindowCalls = runner.calls.filter(
@@ -1556,7 +1646,7 @@ describe('SessionManager', () => {
         if (!newSessionCall) throw new Error('expected a new-session call')
         expect(newSessionCall).toContain(expected)
         expect(newSessionCall.indexOf(expected)).toBeLessThan(
-          newSessionCall.indexOf('claude')
+          newSessionCall.length - 1
         )
       }
     } finally {
@@ -1587,7 +1677,9 @@ describe('SessionManager', () => {
     expect(eIdx).toBeGreaterThanOrEqual(0)
     expect(newSessionCall[eIdx + 1]).toBe('CLAUDE_CODE_NO_FLICKER=1')
     // The window command is still parsed correctly despite the injected env flag.
-    expect(newSessionCall).toContain('claude')
+    expect(newSessionCall.at(-1)).toBe(
+      'trap \':\' INT; claude; trap - INT; exec "${SHELL:-/bin/sh}" -i'
+    )
     expect(created.command).toBe('claude')
 
     fs.rmSync(tempDir, { recursive: true, force: true })
@@ -1616,6 +1708,10 @@ describe('SessionManager', () => {
       (call) => getTmuxCommand(call) === 'new-window'
     )
     expect(newWindowCalls.length).toBe(1)
+    expect(newWindowCalls[0]?.[newWindowCalls[0].indexOf('-t') + 1]).toBe(`${sessionName}:`)
+    expect(newWindowCalls[0]?.at(-1)).toBe(
+      'trap \':\' INT; codex; trap - INT; exec "${SHELL:-/bin/sh}" -i'
+    )
 
     // Should NOT have called new-session
     const newSessionCalls = runner.calls.filter(
@@ -1699,6 +1795,12 @@ describe('SessionManager', () => {
         { name: sessionName, windows: [] },
         { name: `${sessionName}-ws-a`, windows: [] },
         { name: `${sessionName}-ws-b`, windows: [] },
+        { name: `${sessionName}-ws-vscode-123-abcdef123456`, windows: [] },
+        {
+          name: `${sessionName}-ws-vscode-456-fedcba987654`,
+          windows: [],
+          options: { '@agentboard_vscode_main_screen': 'on' },
+        },
         { name: 'other-session', windows: [] },
       ],
       1
@@ -1745,6 +1847,52 @@ describe('SessionManager', () => {
     expect(mouseSetCalls.some((call) => call.includes('other-session'))).toBe(
       false
     )
+    expect(mouseSetCalls).toContainEqual([
+      'set-option',
+      '-t',
+      `${sessionName}-ws-vscode-123-abcdef123456`,
+      'mouse',
+      'on',
+    ])
+    expect(mouseSetCalls).toContainEqual([
+      'set-option',
+      '-t',
+      `${sessionName}-ws-vscode-456-fedcba987654`,
+      'mouse',
+      'off',
+    ])
+  })
+
+  test('periodic listings do not reapply base mouse mode to VS Code groups', () => {
+    const sessionName = 'agentboard-mouse-refresh'
+    const runner = createTmuxRunner(
+      [
+        { name: sessionName, windows: [] },
+        {
+          name: `${sessionName}-ws-vscode-123-abcdef123456`,
+          windows: [],
+          options: { '@agentboard_vscode_main_screen': 'on' },
+        },
+      ],
+      1
+    )
+    const manager = new SessionManager(sessionName, {
+      runTmux: runner.runTmux,
+      capturePaneContent: () => null,
+      mouseMode: true,
+    })
+
+    manager.listWindows()
+    manager.listWindows()
+
+    const baseMouseCalls = runner.calls.filter((call) =>
+      call[0] === 'set-option' &&
+      call[2] === sessionName &&
+      call[3] === 'mouse'
+    )
+    expect(baseMouseCalls).toEqual([[
+      'set-option', '-t', sessionName, 'mouse', 'on',
+    ]])
   })
 
   test('terminal color setting controls NO_COLOR for future pane processes', () => {

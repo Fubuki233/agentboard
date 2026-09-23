@@ -2,23 +2,6 @@ import { test, expect } from '@playwright/test'
 import { spawnSync } from 'node:child_process'
 
 test('dashboard loads and terminal attaches', async ({ page }) => {
-  const terminalKeys: string[] = []
-  page.on('websocket', (socket) => {
-    socket.on('framesent', ({ payload }) => {
-      if (typeof payload !== 'string') return
-      try {
-        const message = JSON.parse(payload) as {
-          type?: string
-          data?: string
-        }
-        if (message.type === 'terminal-input' && message.data) {
-          terminalKeys.push(message.data)
-        }
-      } catch {
-        // Ignore non-JSON protocol frames.
-      }
-    })
-  })
   await page.goto('/')
 
   await expect(page.getByRole('heading', { name: 'Agentboard' })).toBeVisible()
@@ -29,120 +12,22 @@ test('dashboard loads and terminal attaches', async ({ page }) => {
 
   await expect(page.getByTestId('terminal-panel')).toBeVisible()
   await expect(page.locator('.xterm')).toBeVisible()
-  const composer = page.getByRole('textbox', { name: 'Message to agent' })
-  await expect(composer).toBeVisible()
-  const composerBounds = await composer.boundingBox()
-  expect(composerBounds?.height).toBeGreaterThanOrEqual(55)
-  const composerWidth = await page.evaluate(() => {
-    const controls = document.querySelector<HTMLElement>('.terminal-controls')
-    const composerShell = document.querySelector<HTMLElement>('.terminal-composer')
-    return {
-      controls: controls?.getBoundingClientRect().width ?? 0,
-      composer: composerShell?.getBoundingClientRect().width ?? 0,
-    }
-  })
-  expect(composerWidth.composer).toBeGreaterThan(composerWidth.controls * 0.95)
-  const nativePromptCoverage = await page.evaluate(() => {
-    const panel = document.querySelector<HTMLElement>('[data-testid="terminal-panel"]')
-    const terminal = document.querySelector<HTMLElement>('.agentboard-terminal')
-    const controls = document.querySelector<HTMLElement>('.terminal-controls')
-    if (!panel || !terminal || !controls) return null
-    const panelBounds = panel.getBoundingClientRect()
-    const terminalBounds = terminal.getBoundingClientRect()
-    const controlsBounds = controls.getBoundingClientRect()
-    return {
-      position: getComputedStyle(controls).position,
-      backgroundColor: getComputedStyle(controls).backgroundColor,
-      panelBottom: Math.round(panelBounds.bottom),
-      terminalBottom: Math.round(terminalBounds.bottom),
-      controlsBottom: Math.round(controlsBounds.bottom),
-      overlap: Math.round(terminalBounds.bottom - controlsBounds.top),
-      controlsHeight: Math.round(controlsBounds.height),
-    }
-  })
-  expect(nativePromptCoverage).not.toBeNull()
-  expect(nativePromptCoverage?.position).toBe('absolute')
-  expect(nativePromptCoverage?.backgroundColor).not.toBe('rgba(0, 0, 0, 0)')
-  expect(nativePromptCoverage?.terminalBottom).toBe(nativePromptCoverage?.panelBottom)
-  expect(nativePromptCoverage?.controlsBottom).toBe(nativePromptCoverage?.panelBottom)
-  expect(nativePromptCoverage?.overlap).toBeGreaterThanOrEqual(
-    (nativePromptCoverage?.controlsHeight ?? 0) - 1
-  )
-  await composer.focus()
-  await page.keyboard.press('Escape')
-  await page.keyboard.press('Control+c')
-  await expect.poll(() => terminalKeys).toContain('\x1b')
-  await expect.poll(() => terminalKeys).toContain('\x03')
-  await expect(page.getByRole('button', { name: 'Upload file' })).toBeVisible()
-  await expect(page.getByTestId('terminal-model')).toBeVisible()
-  await composer.fill('/mo')
-  const commandSuggestions = page.getByTestId('terminal-command-suggestions')
-  await expect(commandSuggestions).toBeVisible()
-  await expect(commandSuggestions.getByText('/model', { exact: true })).toBeVisible()
-  expect(await commandSuggestions.evaluate((element) => {
-    const style = getComputedStyle(element)
-    return { backgroundColor: style.backgroundColor, opacity: style.opacity }
-  })).toEqual({ backgroundColor: 'rgb(17, 17, 17)', opacity: '1' })
-  await composer.press('Tab')
-  await expect(composer).toHaveValue('/model')
-  await expect(commandSuggestions).toBeHidden()
-  await composer.fill('')
-  await page.getByTestId('theme-toggle').click()
-  await composer.fill('/mo')
-  await expect(commandSuggestions).toBeVisible()
-  expect(await commandSuggestions.evaluate((element) =>
-    getComputedStyle(element).backgroundColor
-  )).toBe('rgb(255, 255, 255)')
-  await composer.fill('')
-  const nativeInputStyle = await page.locator(
-    '.agentboard-terminal .xterm-helper-textarea'
-  ).evaluate((element) => {
-    const style = getComputedStyle(element)
-    return { opacity: style.opacity, pointerEvents: style.pointerEvents }
-  })
-  expect(nativeInputStyle).toEqual({ opacity: '0', pointerEvents: 'none' })
+  await expect(page.getByRole('textbox', { name: 'Message to agent' })).toHaveCount(0)
+  await expect(page.locator('.terminal-controls')).toBeHidden()
+  await expect(page.locator('.agentboard-terminal .xterm-helper-textarea')).toHaveCount(1)
 })
 
-test('Codex App Server mode removes xterm and keeps Legacy TUI switchable', async ({ page }) => {
-  await page.setViewportSize({ width: 1440, height: 870 })
+test('new session offers a pure terminal window', async ({ page }) => {
   await page.goto('/')
 
-  await page.getByRole('button', { name: 'Settings' }).click()
-  const settings = page.getByTestId('settings-modal')
-  await expect(settings.getByText('Codex Session Mode', { exact: true })).toBeVisible()
-  await expect(settings.getByRole('button', { name: 'Retest' })).toBeVisible()
-  await page.screenshot({
-    path: '/tmp/agentboard-settings-current.png',
-    fullPage: false,
-  })
-  const legacyButton = settings.getByRole('button', { name: 'Legacy TUI' })
-  const appServerButton = settings.getByRole('button', { name: 'App Server' })
+  await page.getByRole('button', { name: 'New session' }).click()
+  const dialog = page.getByRole('dialog', { name: 'New session' })
+  await expect(dialog).toBeVisible()
+  await expect(dialog.getByRole('radio', { name: 'Terminal' })).toBeVisible()
+  await expect(dialog.locator('input').first()).toHaveValue('claude')
 
-  await legacyButton.click()
-  await settings.getByRole('button', { name: 'Save', exact: true }).click()
-  await page.getByRole('button', { name: 'Settings' }).click()
-  await expect(legacyButton).toHaveClass(/btn-primary/)
-  await appServerButton.click()
-  await settings.getByRole('button', { name: 'Save', exact: true }).click()
-
-  await page.getByRole('banner').getByRole('button', { name: 'New session' }).click()
-  const newSession = page.getByRole('dialog', { name: 'New Session' })
-  await newSession.getByRole('radio', { name: 'Codex' }).click()
-  await newSession.getByText('Display Name').locator('..').getByRole('textbox').fill(
-    `app-server-${Date.now()}`
-  )
-  await newSession.getByRole('button', { name: 'Create' }).click()
-
-  const panel = page.getByTestId('terminal-panel')
-  await expect(panel).toBeVisible()
-  await expect(panel.locator('.agentboard-terminal')).toHaveCount(0)
-  await expect(panel.locator('.xterm')).toHaveCount(0)
-  await expect(page.getByTestId('agent-conversation')).toBeVisible({ timeout: 10000 })
-  await expect(page.getByTestId('terminal-model')).toContainText(/GPT|gpt/i)
-  await expect(page.getByRole('textbox', { name: 'Message to agent' })).toBeVisible()
-  expect(await page.locator('.terminal-controls').evaluate((element) =>
-    getComputedStyle(element).position
-  )).toBe('relative')
+  await dialog.getByRole('radio', { name: 'Terminal' }).click()
+  await expect(dialog.locator('input').first()).toHaveValue('exec "${SHELL:-/bin/sh}" -i')
 })
 
 test('session menu opens the file manager as a modal without navigation', async ({ page }) => {
@@ -185,11 +70,7 @@ test('mobile shell stays within the viewport and uses phone-native scrolling', a
   await expect(page.getByTestId('terminal-panel')).toBeVisible()
   await page.getByRole('button', { name: 'Open session menu' }).click()
   await page.locator('[data-testid="session-card"]:visible').first().click()
-  await expect(page.getByRole('textbox', { name: 'Message to agent' })).toBeVisible()
-  await page.getByRole('button', { name: 'More input actions' }).click()
-  const mobileActions = page.getByTestId('terminal-mobile-actions')
-  await expect(mobileActions).toBeVisible()
-  await mobileActions.getByRole('button', { name: 'Terminal shortcuts' }).click()
+  await expect(page.getByRole('textbox', { name: 'Message to agent' })).toHaveCount(0)
   await expect(page.getByTestId('terminal-shortcuts')).toBeVisible()
   const shell = await page.evaluate(() => {
     const terminal = document.querySelector<HTMLElement>('[data-testid="terminal-panel"]')
@@ -220,6 +101,19 @@ test('mobile shell stays within the viewport and uses phone-native scrolling', a
 
 test('settings can send a native Windows test notification', async ({ page }) => {
   let testRequests = 0
+  await page.addInitScript(() => {
+    class FakeNotification {
+      static permission: NotificationPermission = 'denied'
+
+      static async requestPermission(): Promise<NotificationPermission> {
+        return 'denied'
+      }
+    }
+    Object.defineProperty(window, 'Notification', {
+      configurable: true,
+      value: FakeNotification,
+    })
+  })
   await page.route('**/api/notifications/windows/test', async (route) => {
     testRequests += 1
     await route.fulfill({
@@ -236,14 +130,18 @@ test('settings can send a native Windows test notification', async ({ page }) =>
   const notificationRow = notificationLabel.locator('..').locator('..')
   await notificationRow.getByRole('button', { name: 'Test', exact: true }).click()
 
-  await expect(page.getByText('Windows notification sent.', { exact: true })).toBeVisible()
+  await expect(page.getByText(
+    'Browser delivery was unavailable; the Windows native fallback sent the notification.',
+    { exact: true }
+  )).toBeVisible()
   expect(testRequests).toBe(1)
 })
 
-test('settings requests browser notification permission from an explicit action and falls back to it', async ({
+test('settings requests browser notification permission and sends from the frontend', async ({
   page,
 }) => {
   await page.setViewportSize({ width: 1440, height: 870 })
+  let nativeTestRequests = 0
   await page.addInitScript(() => {
     const browserWindow = window as typeof window & {
       __notificationPermissionRequests?: number
@@ -261,6 +159,7 @@ test('settings requests browser notification permission from an explicit action 
       static async requestPermission(): Promise<NotificationPermission> {
         browserWindow.__notificationPermissionRequests =
           (browserWindow.__notificationPermissionRequests ?? 0) + 1
+        if (permission === 'denied') return permission
         permission = 'granted'
         return permission
       }
@@ -276,13 +175,18 @@ test('settings requests browser notification permission from an explicit action 
     })
   })
   await page.route('**/api/notifications/windows/test', async (route) => {
+    nativeTestRequests += 1
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
-      body: JSON.stringify({ delivered: false, channel: 'unavailable' }),
+      body: JSON.stringify({
+        available: true,
+        delivered: false,
+        reason: 'process-failed',
+        channel: 'windows-native',
+      }),
     })
   })
-
   await page.goto('/')
   await page.getByRole('button', { name: 'Settings' }).click()
   const settings = page.getByTestId('settings-modal')
@@ -293,7 +197,9 @@ test('settings requests browser notification permission from an explicit action 
   ).__notificationPermissionRequests)).toBe(0)
 
   await allowButton.click()
-  await expect(settings.getByText('Browser notifications are allowed.', { exact: true })).toBeVisible()
+  await expect(settings.getByText('Windows system notifications are allowed through this browser.', {
+    exact: true,
+  })).toBeVisible()
   expect(await page.evaluate(() => (
     window as typeof window & { __notificationPermissionRequests?: number }
   ).__notificationPermissionRequests)).toBe(1)
@@ -302,19 +208,143 @@ test('settings requests browser notification permission from an explicit action 
   const notificationRow = notificationLabel.locator('..').locator('..')
   await notificationRow.getByRole('button', { name: 'Test', exact: true }).click()
   await expect(settings.getByText(
-    'Windows notification is unavailable; a browser notification was sent instead.',
+    'The browser sent a system notification to Windows.',
     { exact: true }
   )).toBeVisible()
+  expect(nativeTestRequests).toBe(0)
   await expect.poll(() => page.evaluate(() => (
     window as typeof window & {
       __shownNotifications?: Array<{ title: string; body?: string }>
     }
   ).__shownNotifications)).toEqual([{
     title: 'Agentboard notification test',
-    body: 'Browser fallback notifications are working.',
+    body: 'Browser system notifications are working.',
   }])
   await page.screenshot({
     path: '/tmp/agentboard-notification-permission.png',
+    fullPage: false,
+  })
+})
+
+test('settings refreshes an external permission change and sends through the browser', async ({
+  page,
+  context,
+  baseURL,
+}) => {
+  if (!baseURL) throw new Error('Playwright baseURL is not configured')
+  await page.setViewportSize({ width: 1440, height: 870 })
+  let nativeTestRequests = 0
+  page.on('request', (request) => {
+    if (new URL(request.url()).pathname === '/api/notifications/windows/test') {
+      nativeTestRequests += 1
+    }
+  })
+
+  await page.goto('/')
+  expect(await page.evaluate(() => ({
+    secure: window.isSecureContext,
+    permission: Notification.permission,
+  }))).toEqual({ secure: true, permission: 'default' })
+
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const settings = page.getByTestId('settings-modal')
+  await expect(settings.getByRole('button', {
+    name: 'Allow browser notifications',
+  })).toBeVisible()
+
+  // Simulate changing the site permission from the browser's address-bar
+  // controls while the Agentboard settings modal remains open.
+  await context.grantPermissions(['notifications'], { origin: new URL(baseURL).origin })
+  await page.bringToFront()
+  await expect(settings.getByText(
+    'Windows system notifications are allowed through this browser.',
+    { exact: true }
+  )).toBeVisible()
+
+  const notificationLabel = settings.getByText('Completion Notification', { exact: true })
+  await notificationLabel.locator('..').locator('..').getByRole('button', {
+    name: 'Test', exact: true,
+  }).click()
+  await expect(settings.getByText(
+    'The browser sent a system notification to Windows.',
+    { exact: true }
+  )).toBeVisible()
+  expect(nativeTestRequests).toBe(0)
+  await page.screenshot({
+    path: '/tmp/agentboard-notification-real-chrome.png',
+    fullPage: false,
+  })
+})
+
+test('settings can retry browser notification permission after it was blocked', async ({ page }) => {
+  await page.setViewportSize({ width: 1440, height: 870 })
+  await page.addInitScript(() => {
+    const browserWindow = window as typeof window & {
+      __notificationPermissionRequests?: number
+      __setNotificationPermission?: (permission: NotificationPermission) => void
+    }
+    let permission: NotificationPermission = 'denied'
+    browserWindow.__notificationPermissionRequests = 0
+    browserWindow.__setNotificationPermission = (nextPermission) => {
+      permission = nextPermission
+    }
+
+    class FakeNotification {
+      static get permission(): NotificationPermission {
+        return permission
+      }
+
+      static async requestPermission(): Promise<NotificationPermission> {
+        browserWindow.__notificationPermissionRequests =
+          (browserWindow.__notificationPermissionRequests ?? 0) + 1
+        if (permission === 'denied') return permission
+        permission = 'granted'
+        return permission
+      }
+    }
+
+    Object.defineProperty(window, 'Notification', {
+      configurable: true,
+      value: FakeNotification,
+    })
+  })
+
+  await page.goto('/')
+  await page.getByRole('button', { name: 'Settings' }).click()
+  const settings = page.getByTestId('settings-modal')
+  const retryButton = settings.getByRole('button', {
+    name: 'Request notification permission again',
+  })
+  await expect(settings.getByText('This browser is blocking Windows system notifications.', {
+    exact: false,
+  })).toBeVisible()
+  await expect(retryButton).toBeVisible()
+  await retryButton.scrollIntoViewIfNeeded()
+  await page.screenshot({
+    path: '/tmp/agentboard-notification-retry-denied.png',
+    fullPage: false,
+  })
+
+  await retryButton.click()
+  expect(await page.evaluate(() => (
+    window as typeof window & { __notificationPermissionRequests?: number }
+  ).__notificationPermissionRequests)).toBe(1)
+
+  await page.evaluate(() => (
+    window as typeof window & {
+      __setNotificationPermission?: (permission: NotificationPermission) => void
+    }
+  ).__setNotificationPermission?.('default'))
+  await retryButton.click()
+
+  await expect(settings.getByText('Windows system notifications are allowed through this browser.', {
+    exact: true,
+  })).toBeVisible()
+  expect(await page.evaluate(() => (
+    window as typeof window & { __notificationPermissionRequests?: number }
+  ).__notificationPermissionRequests)).toBe(2)
+  await page.screenshot({
+    path: '/tmp/agentboard-notification-retry.png',
     fullPage: false,
   })
 })

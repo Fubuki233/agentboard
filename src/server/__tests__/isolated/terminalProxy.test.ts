@@ -931,7 +931,7 @@ describe('TerminalProxy', () => {
     expect(harness.wasClosed()).toBe(true)
     expect(harness.wasKilled()).toBe(true)
     expect(harness.spawnSyncCalls).toContainEqual({
-      args: ['tmux', 'kill-session', '-t', 'agentboard-ws-abc'],
+      args: ['tmux', 'kill-session', '-t', '=agentboard-ws-abc'],
       options: expect.objectContaining({ timeout: 15000 }),
     })
   })
@@ -995,7 +995,7 @@ describe('TerminalProxy', () => {
       options: expect.objectContaining({ timeout: 15000 }),
     })
     expect(harness.spawnSyncCalls).toContainEqual({
-      args: ['tmux', 'kill-session', '-t', 'agentboard-ws-attach-fail'],
+      args: ['tmux', 'kill-session', '-t', '=agentboard-ws-attach-fail'],
       options: expect.objectContaining({ timeout: 15000 }),
     })
     expect(proxy.isReady()).toBe(false)

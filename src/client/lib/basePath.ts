@@ -16,9 +16,14 @@ export const appBasePath = resolveAppBasePath(
   globalThis.location?.href
 )
 
-export function appPath(path: string): string {
+export function resolveAppPath(basePath: string, path: string): string {
   if (!path.startsWith('/') || path.startsWith('//')) return path
-  return `${appBasePath}${path}`
+  if (!basePath || path === basePath || path.startsWith(`${basePath}/`)) return path
+  return `${basePath}${path}`
+}
+
+export function appPath(path: string): string {
+  return resolveAppPath(appBasePath, path)
 }
 
 export function installBasePathFetch(): void {

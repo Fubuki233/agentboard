@@ -55,6 +55,10 @@ mock.module(stylesPath, () => ({}))
 
 globalAny.localStorage = createStorage()
 globalAny.document = {
+  documentElement: {
+    lang: '',
+    classList: { add: () => {} },
+  },
   getElementById: (id: string) => (id === 'root' ? ({ id } as HTMLElement) : null),
 } as unknown as Document
 

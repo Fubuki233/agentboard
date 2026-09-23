@@ -228,11 +228,6 @@ abstract class TerminalProxyBase implements ITerminalProxy {
     }
   }
 
-  submit(data: string): void {
-    this.paste(data)
-    this.write('\r')
-  }
-
   protected logPasteFailure(
     target: string,
     stage: 'load-buffer' | 'paste-buffer',

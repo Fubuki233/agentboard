@@ -9,6 +9,7 @@ import { isIOSDevice, isIOSPWA } from './utils/device'
 import { registerSW } from 'virtual:pwa-register'
 import './i18n'
 import { installBasePathFetch } from './lib/basePath'
+import { reloadOnServiceWorkerUpdate } from './utils/serviceWorkerUpdate'
 
 installBasePathFetch()
 
@@ -21,6 +22,7 @@ if (isIOSPWA()) {
 }
 
 if (import.meta.env.PROD) {
+  reloadOnServiceWorkerUpdate()
   registerSW({
     immediate: true,
     onRegisteredSW(_swUrl, registration) {

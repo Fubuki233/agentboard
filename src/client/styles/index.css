@@ -329,61 +329,14 @@ body {
   color: var(--syntax-meta);
 }
 
-.markdown-content .hljs-addition,
-.agent-conversation .hljs-addition {
+.markdown-content .hljs-addition {
   color: var(--working);
   background: color-mix(in srgb, var(--working) 10%, transparent);
 }
 
-.markdown-content .hljs-deletion,
-.agent-conversation .hljs-deletion {
+.markdown-content .hljs-deletion {
   color: var(--danger);
   background: color-mix(in srgb, var(--danger) 10%, transparent);
-}
-
-.agent-conversation .hljs-comment,
-.agent-conversation .hljs-quote {
-  color: var(--syntax-comment);
-  font-style: italic;
-}
-
-.agent-conversation .hljs-keyword,
-.agent-conversation .hljs-selector-tag,
-.agent-conversation .hljs-literal,
-.agent-conversation .hljs-type {
-  color: var(--syntax-keyword);
-}
-
-.agent-conversation .hljs-string,
-.agent-conversation .hljs-regexp,
-.agent-conversation .hljs-attribute {
-  color: var(--syntax-string);
-}
-
-.agent-conversation .hljs-number,
-.agent-conversation .hljs-symbol,
-.agent-conversation .hljs-bullet {
-  color: var(--syntax-number);
-}
-
-.agent-conversation .hljs-title,
-.agent-conversation .hljs-section,
-.agent-conversation .hljs-name,
-.agent-conversation .hljs-selector-id,
-.agent-conversation .hljs-selector-class {
-  color: var(--syntax-title);
-}
-
-.agent-conversation .hljs-variable,
-.agent-conversation .hljs-template-variable,
-.agent-conversation .hljs-params,
-.agent-conversation .hljs-built_in {
-  color: var(--syntax-variable);
-}
-
-.agent-conversation .hljs-meta,
-.agent-conversation .hljs-doctag {
-  color: var(--syntax-meta);
 }
 
 .markdown-content .hljs-strong {
@@ -492,10 +445,10 @@ body {
   }
 }
 
-/* The custom AgentBoard composer owns text entry. Keep xterm's internal
-   textarea available for programmatic desktop shortcuts without exposing a
-   second tappable/native input surface in this terminal. */
-.agentboard-terminal .xterm-helper-textarea,
+/* Keep the iOS helper textarea from becoming a second tappable input surface.
+   Desktop must retain xterm's default positioning: on contextmenu, xterm moves
+   this textarea under the pointer and selects its value so the native browser
+   menu offers text Copy instead of treating the terminal canvas as an image. */
 .agentboard-terminal.ios-native-term-selection .xterm-helper-textarea {
   left: 0 !important;
   top: 0 !important;
@@ -668,24 +621,13 @@ body {
   }
 }
 
-/* AgentBoard owns the input surface. Overlay its opaque composer on the
-   terminal's bottom rows so fullscreen agents can keep their native prompt
-   protocol without rendering a second, competing input box. */
+/* Mobile terminal control strip. */
 .terminal-controls {
   flex-shrink: 0;
   min-width: 0;
   max-width: 100%;
-  position: absolute;
-  inset-inline: 0;
-  bottom: 0;
-  z-index: 40;
-}
-
-.terminal-controls.terminal-controls-flow {
   position: relative;
-  inset: auto;
-  bottom: auto;
-  z-index: 1;
+  z-index: 40;
 }
 
 .terminal-key {

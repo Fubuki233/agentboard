@@ -45,33 +45,19 @@ function findPasteButton(renderer: TestRenderer.ReactTestRenderer) {
   })
 }
 
-function openShortcuts(renderer: TestRenderer.ReactTestRenderer) {
-  const button = renderer.root.findByProps({ 'aria-label': 'Terminal shortcuts' })
-  act(() => {
-    button.props.onClick()
-  })
-}
-
 describe('TerminalControls', () => {
-  test('keeps control keys active while message submit is waiting for terminal readiness', () => {
+  test('renders native terminal controls without an AgentBoard message input', () => {
     const sent: string[] = []
     const renderer = TestRenderer.create(
       <TerminalControls
         onSendKey={(key) => sent.push(key)}
-        submitDisabled
-        sessionId="session-1"
-        projectPath="/workspace/project"
-        systemUser="tester"
         sessions={[{ id: 'session-1', name: 'alpha', status: 'working' }]}
         currentSessionId="session-1"
         onSelectSession={() => {}}
       />
     )
 
-    const textarea = renderer.root.findByProps({ 'aria-label': 'Message to agent' })
-    expect(textarea.props.disabled).toBe(false)
-
-    openShortcuts(renderer)
+    expect(renderer.root.findAllByType('textarea')).toHaveLength(0)
     const escapeButton = renderer.root.findAllByType('button').find(
       (button) => button.props.children === 'esc'
     )
@@ -90,8 +76,6 @@ describe('TerminalControls', () => {
         onSelectSession={() => {}}
       />
     )
-
-    openShortcuts(renderer)
 
     const keyDeck = renderer.root.findAllByType('div').find((element) =>
       String(element.props.className ?? '').includes('grid-flow-col')
@@ -122,8 +106,6 @@ describe('TerminalControls', () => {
         onSelectSession={() => {}}
       />
     )
-
-    openShortcuts(renderer)
 
     const ctrlButton = renderer.root.findAllByType('button').find(
       (button) => button.props.children === 'ctrl'
@@ -213,8 +195,6 @@ describe('TerminalControls', () => {
       />
     )
 
-    openShortcuts(renderer)
-
     const pasteButton = findPasteButton(renderer)
     if (!pasteButton) {
       throw new Error('Expected paste button')
@@ -251,8 +231,6 @@ describe('TerminalControls', () => {
       />
     )
 
-    openShortcuts(renderer)
-
     const pasteButton = findPasteButton(renderer)
     if (!pasteButton) {
       throw new Error('Expected paste button')
@@ -286,8 +264,6 @@ describe('TerminalControls', () => {
         onSelectSession={() => {}}
       />
     )
-
-    openShortcuts(renderer)
 
     const pasteButton = findPasteButton(renderer)
     if (!pasteButton) {
@@ -359,8 +335,6 @@ describe('TerminalControls', () => {
       />
     )
 
-    openShortcuts(renderer)
-
     const pasteButton = findPasteButton(renderer)
     if (!pasteButton) {
       throw new Error('Expected paste button')
@@ -400,8 +374,6 @@ describe('TerminalControls', () => {
       />
     )
 
-    openShortcuts(renderer)
-
     const pasteButton = findPasteButton(renderer)
     if (!pasteButton) {
       throw new Error('Expected paste button')
@@ -437,8 +409,6 @@ describe('TerminalControls', () => {
         onSelectSession={() => {}}
       />
     )
-
-    openShortcuts(renderer)
 
     const pasteButton = findPasteButton(renderer)
     if (!pasteButton) {
@@ -480,8 +450,6 @@ describe('TerminalControls', () => {
         onSelectSession={() => {}}
       />
     )
-
-    openShortcuts(renderer)
 
     const pasteButton = findPasteButton(renderer)
     if (!pasteButton) {

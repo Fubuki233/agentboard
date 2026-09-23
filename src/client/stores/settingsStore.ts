@@ -8,6 +8,11 @@ const DEFAULT_SYSTEM_USER_PROJECT_DIR = '~'
 const DEFAULT_SYSTEM_USER_KEY = '__default__'
 const DEFAULT_COMMAND = 'claude'
 const MAX_PRESETS = 50
+const TERMINAL_PRESET_COMMAND = 'exec "${SHELL:-/bin/sh}" -i'
+const LEGACY_TERMINAL_PRESET_COMMANDS = new Set([
+  'bash -l',
+  'exec "${SHELL:-/bin/sh}"',
+])
 
 // WebGL renderer produces blurry text on Safari Retina (texture atlas DPR bug)
 const isSafariDesktop = typeof navigator !== 'undefined'
@@ -47,7 +52,6 @@ export function getFontFamily(fontOption: FontOption, customFontFamily: string):
 export type SessionSortMode = 'status' | 'created' | 'manual'
 export type SessionSortDirection = 'asc' | 'desc'
 export type ShortcutModifier = 'ctrl-option' | 'ctrl-shift' | 'cmd-option' | 'cmd-shift'
-export type CodexSessionMode = 'app-server' | 'legacy-tui'
 
 export interface SystemUserPathPreferences {
   defaultProjectDir: string
@@ -140,6 +144,7 @@ export interface CommandPreset {
 }
 
 export const DEFAULT_PRESETS: CommandPreset[] = [
+  { id: 'terminal', label: 'Terminal', command: TERMINAL_PRESET_COMMAND, isBuiltIn: true },
   { id: 'claude', label: 'Claude', command: 'claude', isBuiltIn: true, agentType: 'claude' },
   { id: 'codex', label: 'Codex', command: 'codex', isBuiltIn: true, agentType: 'codex' },
   { id: 'pi', label: 'Pi', command: 'pi', isBuiltIn: true, agentType: 'pi' },
@@ -166,6 +171,39 @@ export function normalizePreset(p: CommandPreset): CommandPreset {
   }
 }
 
+export function reconcileCommandPresets(presets: CommandPreset[]): CommandPreset[] {
+  const defaultPresetById = new Map(DEFAULT_PRESETS.map((preset) => [preset.id, preset]))
+  const reconciled = presets.filter(isValidPreset).map((preset) => {
+    const defaultPreset = defaultPresetById.get(preset.id)
+    if (!defaultPreset) return normalizePreset(preset)
+
+    const command = preset.id === 'terminal' && LEGACY_TERMINAL_PRESET_COMMANDS.has(preset.command.trim())
+      ? TERMINAL_PRESET_COMMAND
+      : preset.command
+    return normalizePreset({
+      ...preset,
+      command,
+      isBuiltIn: true,
+      agentType: defaultPreset.agentType,
+    })
+  })
+  const existingIds = new Set(reconciled.map((preset) => preset.id))
+  const withMissingBuiltIns = [
+    ...reconciled,
+    ...DEFAULT_PRESETS.filter((preset) => !existingIds.has(preset.id)),
+  ]
+  if (withMissingBuiltIns.length <= MAX_PRESETS) return withMissingBuiltIns
+
+  const builtInIds = new Set(DEFAULT_PRESETS.map((preset) => preset.id))
+  let customSlots = Math.max(0, MAX_PRESETS - builtInIds.size)
+  return withMissingBuiltIns.filter((preset) => {
+    if (builtInIds.has(preset.id)) return true
+    if (customSlots === 0) return false
+    customSlots -= 1
+    return true
+  })
+}
+
 export function getFullCommand(preset: CommandPreset): string {
   return preset.command.trim()
 }
@@ -183,7 +221,8 @@ export function resolveDefaultPresetId(
   presets: CommandPreset[],
   currentId: string
 ): string {
-  return presets.some(p => p.id === currentId) ? currentId : presets[0]?.id || 'claude'
+  if (presets.some(p => p.id === currentId)) return currentId
+  return presets.find((preset) => preset.id === 'claude')?.id || presets[0]?.id || 'claude'
 }
 
 // Sidebar width constraints
@@ -198,8 +237,6 @@ interface SettingsState {
   setDefaultProjectDir: (dir: string) => void
   defaultCommand: string
   setDefaultCommand: (cmd: string) => void
-  codexSessionMode: CodexSessionMode
-  setCodexSessionMode: (mode: CodexSessionMode) => void
   lastProjectPath: string | null
   setLastProjectPath: (path: string) => void
   recentPaths: string[]
@@ -284,8 +321,6 @@ export const useSettingsStore = create<SettingsState>()(
       setDefaultProjectDir: (dir) => set({ defaultProjectDir: dir }),
       defaultCommand: DEFAULT_COMMAND,
       setDefaultCommand: (cmd) => set({ defaultCommand: cmd }),
-      codexSessionMode: 'app-server',
-      setCodexSessionMode: (mode) => set({ codexSessionMode: mode }),
       lastProjectPath: null,
       setLastProjectPath: (path) => set({ lastProjectPath: path }),
       recentPaths: [],
@@ -457,9 +492,10 @@ export const useSettingsStore = create<SettingsState>()(
     {
       name: 'agentboard-settings',
       storage: createJSONStorage(() => safeStorage),
-      version: 11,
+      version: 13,
       migrate: (persistedState: unknown, version: number) => {
         const state = persistedState as Record<string, unknown>
+        delete state.codexSessionMode
         if (version < 8) {
           const selectedSystemUser = typeof state.selectedSystemUser === 'string'
             ? state.selectedSystemUser.trim()
@@ -580,16 +616,7 @@ export const useSettingsStore = create<SettingsState>()(
           }
         }
 
-        // Trim to max if needed
-        const trimmedPresets = validPresets.length > MAX_PRESETS
-          ? [...validPresets.filter(p => p.isBuiltIn),
-             ...validPresets.filter(p => !p.isBuiltIn).slice(0, MAX_PRESETS - 2)]
-          : validPresets
-
-        // Ensure all built-in presets from DEFAULT_PRESETS are present
-        const existingIds = new Set(trimmedPresets.map(p => p.id))
-        const missingBuiltIns = DEFAULT_PRESETS.filter(p => p.isBuiltIn && !existingIds.has(p.id))
-        const finalPresets = [...trimmedPresets, ...missingBuiltIns]
+        const finalPresets = reconcileCommandPresets(validPresets)
 
         if (
           state.selectedSystemUser !== null &&
@@ -602,22 +629,15 @@ export const useSettingsStore = create<SettingsState>()(
           state.notifyOnCompletion = true
         }
 
-        if (
-          version < 11 ||
-          (state.codexSessionMode !== 'app-server' && state.codexSessionMode !== 'legacy-tui')
-        ) {
-          state.codexSessionMode = 'app-server'
-        }
-
-        if (version < 11) {
-          console.info(`[agentboard:settings] Migrated from v${version} to v11`)
+        if (version < 13) {
+          console.info(`[agentboard:settings] Migrated from v${version} to v13`)
         }
 
         return {
           ...state,
-          commandPresets: finalPresets.map(normalizePreset),
+          commandPresets: finalPresets,
           defaultPresetId: resolveDefaultPresetId(
-            trimmedPresets,
+            finalPresets,
             state.defaultPresetId as string
           ),
         }

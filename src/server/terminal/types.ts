@@ -59,7 +59,6 @@ interface ITerminalProxy {
   ensureEffectiveTarget(target: string): string
   write(data: string): void
   paste(data: string): void
-  submit(data: string): void
   resize(cols: number, rows: number): void
   dispose(): Promise<void>
   isReady(): boolean

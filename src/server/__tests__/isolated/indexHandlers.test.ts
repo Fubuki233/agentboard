@@ -274,7 +274,6 @@ class TerminalProxyMock {
   starts = 0
   writes: string[] = []
   pastes: string[] = []
-  submits: string[] = []
   resizes: Array<{ cols: number; rows: number }> = []
   disposed = false
   switchTargets: string[] = []
@@ -324,10 +323,6 @@ class TerminalProxyMock {
 
   paste(data: string) {
     this.pastes.push(data)
-  }
-
-  submit(data: string) {
-    this.submits.push(data)
   }
 
   resize(cols: number, rows: number) {
@@ -576,6 +571,7 @@ mock.module('../../SessionManager', () => ({
 mock.module('../../SessionRegistry', () => ({
   SessionRegistry: SessionRegistryMock,
 }))
+
 class TerminalProxyErrorMock extends Error {
   code: string
   retryable: boolean
@@ -2629,14 +2625,6 @@ describe('server message handlers', () => {
     websocket.message?.(
       ws as never,
       JSON.stringify({
-        type: 'terminal-submit',
-        sessionId: baseSession.id,
-        data: 'composer message',
-      })
-    )
-    websocket.message?.(
-      ws as never,
-      JSON.stringify({
         type: 'terminal-resize',
         sessionId: baseSession.id,
         cols: 120,
@@ -2648,7 +2636,6 @@ describe('server message handlers', () => {
     // tmux) and must not leak into the raw keystroke path.
     expect(attached?.writes).toEqual(['ls'])
     expect(attached?.pastes).toEqual(['pasted\nmultiline'])
-    expect(attached?.submits).toEqual(['composer message'])
     expect(attached?.resizes).toEqual([{ cols: 120, rows: 40 }])
 
     attached?.emitData('output')
@@ -6248,7 +6235,7 @@ describe('server startup side effects', () => {
       (command) => getTmuxArgs(command)[0] === 'kill-session'
     )
     expect(killCalls).toHaveLength(1)
-    expect(killCalls[0]).toEqual(['tmux', 'kill-session', '-t', 'agentboard-ws-1'])
+    expect(killCalls[0]).toEqual(['tmux', 'kill-session', '-t', '=agentboard-ws-1'])
     expect(calls.findIndex((command) => command[0] === 'ensure-session')).toBeLessThan(
       calls.findIndex((command) => getTmuxArgs(command)[0] === 'kill-session')
     )

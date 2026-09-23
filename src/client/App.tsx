@@ -978,19 +978,12 @@ export default function App({
     command?: string,
     host?: string
   ) => {
-    const codexSessionMode = useSettingsStore.getState().codexSessionMode
-    const isCodex = /(?:^|[/\\])codex(?:\s|$)/i.test(command?.trim() || '')
     sendMessage({
       type: 'session-create',
       projectPath,
       name,
       command,
       host,
-      transport: isCodex
-        ? codexSessionMode === 'app-server'
-          ? 'codex-app-server'
-          : 'legacy-tui'
-        : undefined,
     })
     if (!host) setSystemUserLastProjectPath(systemUser, projectPath)
   }
@@ -1019,8 +1012,7 @@ export default function App({
     sendMessage({
       type: 'session-create',
       projectPath: session.projectPath,
-      command: session.launchCommand || session.command || undefined,
-      transport: session.transport,
+      command: session.command || undefined,
       host: session.remote && session.host && !isRoutedSystemUserSession
         ? session.host
         : undefined,

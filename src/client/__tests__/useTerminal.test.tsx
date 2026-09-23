@@ -22,19 +22,24 @@ class TerminalMock {
   cols = 80
   rows = 24
   options: Record<string, unknown> = {}
-  private bufferLine = ''
+  private bufferLines: Array<{ text: string; isWrapped: boolean }> = [{ text: '', isWrapped: false }]
   buffer = {
     active: {
       viewportY: 0,
       baseY: 0,
-      getLine: () => ({
-        length: this.bufferLine.length,
-        translateToString: () => this.bufferLine,
-        getCell: (index: number) => ({
-          getWidth: () => 1,
-          getChars: () => this.bufferLine[index] ?? '',
-        }),
-      }),
+      getLine: (lineIndex: number) => {
+        const line = this.bufferLines[lineIndex]
+        if (!line) return undefined
+        return {
+          isWrapped: line.isWrapped,
+          length: line.text.length,
+          translateToString: () => line.text,
+          getCell: (index: number) => ({
+            getWidth: () => 1,
+            getChars: () => line.text[index] ?? '',
+          }),
+        }
+      },
     },
   }
   element: HTMLElement | null = null
@@ -141,9 +146,16 @@ class TerminalMock {
   }
 
   emitFilePath(pathLine: string) {
-    this.bufferLine = pathLine
+    this.bufferLines = [{ text: pathLine, isWrapped: false }]
     let links: Array<{ text: string; activate: (event: MouseEvent, text: string) => void }> = []
     this.linkProvider?.provideLinks(1, (provided) => { links = provided ?? [] })
+    links[0]?.activate({ preventDefault: () => {} } as MouseEvent, links[0].text)
+  }
+
+  emitWrappedFilePath(pathLines: string[]) {
+    this.bufferLines = pathLines.map((text, index) => ({ text, isWrapped: index > 0 }))
+    let links: Array<{ text: string; activate: (event: MouseEvent, text: string) => void }> = []
+    this.linkProvider?.provideLinks(pathLines.length, (provided) => { links = provided ?? [] })
     links[0]?.activate({ preventDefault: () => {} } as MouseEvent, links[0].text)
   }
 }
@@ -527,6 +539,40 @@ describe('useTerminal', () => {
       path: '/tmp/alpha/src/App.tsx',
       line: 18,
       column: 2,
+    }])
+
+    act(() => renderer.unmount())
+  })
+
+  test('opens a file path whose filename is split across soft-wrapped terminal rows', async () => {
+    const { container } = createContainerMock()
+    const openedPaths: Array<{ path: string; line?: number; column?: number }> = []
+    let renderer!: TestRenderer.ReactTestRenderer
+
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <TerminalHarness
+          sessionId="session-1"
+          tmuxTarget="agentboard:@1"
+          sendMessage={() => {}}
+          subscribe={() => () => {}}
+          theme={{ background: '#000' }}
+          fontSize={12}
+          onFilePathOpen={(path, line, column) => openedPaths.push({ path, line, column })}
+        />,
+        { createNodeMock: () => container },
+      )
+      await Promise.resolve()
+    })
+
+    TerminalMock.instances[0]?.emitWrappedFilePath([
+      'Updated /tmp/alpha/src/components/MonacoFilePre',
+      'view.tsx:27:4',
+    ])
+    expect(openedPaths).toEqual([{
+      path: '/tmp/alpha/src/components/MonacoFilePreview.tsx',
+      line: 27,
+      column: 4,
     }])
 
     act(() => renderer.unmount())
@@ -2200,6 +2246,64 @@ describe('useTerminal', () => {
     act(() => {
       renderer.unmount()
     })
+  })
+
+  test('syncs during continuous output without restarting the timer or stacking requests', async () => {
+    const timers = new Map<number, { callback: () => void; delay: number }>()
+    let timerId = 0
+    globalAny.window = {
+      ...globalAny.window,
+      setTimeout: ((callback: () => void, delay: number) => {
+        const id = ++timerId
+        timers.set(id, { callback, delay })
+        return id
+      }) as unknown as typeof setTimeout,
+      clearTimeout: ((id: number) => { timers.delete(id) }) as unknown as typeof clearTimeout,
+    } as Window & typeof globalThis
+    const sendCalls: Array<Record<string, unknown>> = []
+    const listeners: Array<(message: ServerMessage) => void> = []
+    const { container } = createContainerMock()
+    let renderer!: TestRenderer.ReactTestRenderer
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <TerminalHarness
+          sessionId="session-1" tmuxTarget="agentboard:@1"
+          sendMessage={(message) => sendCalls.push(message)}
+          subscribe={(listener) => { listeners.push(listener); return () => {} }}
+          theme={{ background: '#000' }} fontSize={12}
+        />, { createNodeMock: () => container },
+      )
+      await Promise.resolve()
+    })
+    const output = () => listeners[0]?.({ type: 'terminal-output', sessionId: 'session-1', data: 'new frame' })
+    const status = () => listeners[0]?.({ type: 'tmux-copy-mode-status', sessionId: 'session-1', inCopyMode: true })
+    const syncTimers = () => [...timers.entries()].filter(([, value]) => value.delay === 32)
+    const checks = () => sendCalls.filter((message) => message.type === 'tmux-check-copy-mode')
+    const flushSync = () => {
+      const [id, timer] = syncTimers()[0]!
+      timers.delete(id)
+      act(timer.callback)
+    }
+    try {
+      sendCalls.length = 0
+      act(output)
+      const firstTimer = syncTimers()[0]?.[0]
+      expect(firstTimer).toBeDefined()
+      for (let i = 0; i < 5; i++) act(output)
+      expect(syncTimers().map(([id]) => id)).toEqual([firstTimer!])
+      flushSync()
+      expect(checks()).toHaveLength(1)
+      for (let i = 0; i < 5; i++) act(output)
+      expect(syncTimers()).toHaveLength(0)
+      expect(checks()).toHaveLength(1)
+      act(status)
+      expect(syncTimers()).toHaveLength(1)
+      flushSync()
+      expect(checks()).toHaveLength(2)
+    } finally {
+      act(() => renderer.unmount())
+    }
+    expect(syncTimers()).toHaveLength(0)
   })
 
   test('polls copy-mode status for the currently attached session', async () => {

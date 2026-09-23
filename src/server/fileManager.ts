@@ -1,5 +1,6 @@
 import path from 'node:path'
 import fs from 'node:fs/promises'
+import os from 'node:os'
 import type { Context, Hono } from 'hono'
 import type { ManagedFileEntry, ManagedFileListing, Session } from '../shared/types'
 import { describeFilePreview } from '../shared/filePreview'
@@ -65,15 +66,15 @@ def inside(candidate):
     except ValueError:
         return False
 
-def existing(value, follow=True):
+def existing(value, follow=True, allow_outside=False):
     expanded = os.path.expanduser(value)
     absolute = os.path.abspath(expanded if os.path.isabs(expanded) else os.path.join(root, expanded))
-    if not inside(absolute):
+    if not allow_outside and not inside(absolute):
         fail("forbidden", "Path must stay within the session directory", 3)
     if not os.path.lexists(absolute):
         fail("not_found", "Path does not exist", 4)
     checked = os.path.realpath(absolute if follow else os.path.dirname(absolute))
-    if not inside(checked):
+    if not allow_outside and not inside(checked):
         fail("forbidden", "Path must stay within the session directory", 3)
     return checked if follow else absolute
 
@@ -82,7 +83,11 @@ def valid_name(value):
 
 try:
     root = existing(root)
-    target = existing(requested_path, action not in ("rename", "delete"))
+    target = existing(
+        requested_path,
+        action not in ("rename", "delete"),
+        action in ("resolve", "stat", "read", "preview"),
+    )
 
     if action == "list":
         if not os.path.isdir(target):
@@ -145,6 +150,10 @@ try:
         with open(destination, "xb") as output:
             output.write(data)
         print(json.dumps({"ok": True}))
+    elif action == "resolve":
+        if not os.path.isfile(target):
+            fail("not_found", "Path is not a file", 4)
+        print(json.dumps({"path": target, "name": os.path.basename(target)}))
     elif action == "stat":
         if not os.path.isfile(target):
             fail("not_found", "Path is not a file", 4)
@@ -208,17 +217,23 @@ function isInside(root: string, candidate: string): boolean {
 async function localExisting(
   rootValue: string,
   requestedValue: string,
-  followFinal = true
+  followFinal = true,
+  allowOutsideRoot = false
 ): Promise<{ root: string; path: string }> {
   try {
     const root = await fs.realpath(rootValue)
-    const absolute = path.resolve(root, requestedValue)
-    if (!isInside(root, absolute)) {
+    const expanded = requestedValue === '~'
+      ? os.homedir()
+      : requestedValue.startsWith(`~${path.sep}`)
+        ? path.join(os.homedir(), requestedValue.slice(2))
+        : requestedValue
+    const absolute = path.resolve(root, expanded)
+    if (!allowOutsideRoot && !isInside(root, absolute)) {
       throw new FileManagerError('forbidden', 'Path must stay within the session directory', 403)
     }
     await fs.lstat(absolute)
     const checked = await fs.realpath(followFinal ? absolute : path.dirname(absolute))
-    if (!isInside(root, checked)) {
+    if (!allowOutsideRoot && !isInside(root, checked)) {
       throw new FileManagerError('forbidden', 'Path must stay within the session directory', 403)
     }
     return { root, path: followFinal ? checked : absolute }
@@ -515,12 +530,12 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
 
       if (target.remote) {
         const info = parseRemoteJson<{ path: string; name: string }>(
-          await runRemote(target.remote, 'stat', target.root, requestedPath)
+          await runRemote(target.remote, 'resolve', target.root, requestedPath)
         )
         return c.json({ path: info.path, name: info.name })
       }
 
-      const resolved = await localExisting(target.root, requestedPath)
+      const resolved = await localExisting(target.root, requestedPath, true, true)
       const stats = await fs.stat(resolved.path)
       if (!stats.isFile()) throw new FileManagerError('not_found', 'Path is not a file', 404)
       return c.json({ path: resolved.path, name: path.basename(resolved.path) })
@@ -546,7 +561,7 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
           },
         })
       }
-      const resolved = await localExisting(target.root, requestedPath)
+      const resolved = await localExisting(target.root, requestedPath, true, true)
       const stats = await fs.stat(resolved.path)
       if (!stats.isFile()) throw new FileManagerError('not_found', 'Path is not a file', 404)
       if (stats.size > MAX_FILE_BYTES) throw new FileManagerError('too_large', 'File is too large to download', 413)
@@ -604,7 +619,7 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
         })
       }
 
-      const resolved = await localExisting(target.root, requestedPath)
+      const resolved = await localExisting(target.root, requestedPath, true, true)
       const stats = await fs.stat(resolved.path)
       if (!stats.isFile()) throw new FileManagerError('not_found', 'Path is not a file', 404)
       if (descriptor.kind !== 'text' && stats.size > previewLimit) {

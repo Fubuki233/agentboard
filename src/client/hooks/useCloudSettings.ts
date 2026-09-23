@@ -6,6 +6,7 @@ import i18n, {
 import {
   getSystemUserPathKey,
   isValidPreset,
+  reconcileCommandPresets,
   resolveDefaultPresetId,
   resolveSystemUserPathPreferences,
   useSettingsStore,
@@ -102,7 +103,9 @@ export async function applyCloudSettingsSnapshot(
 
   if (Array.isArray(next.commandPresets)) {
     const validPresets = next.commandPresets.filter(isValidPreset)
-    next.commandPresets = validPresets.length > 0 ? validPresets : current.commandPresets
+    next.commandPresets = validPresets.length > 0
+      ? reconcileCommandPresets(validPresets)
+      : current.commandPresets
     next.defaultPresetId = resolveDefaultPresetId(
       next.commandPresets as typeof current.commandPresets,
       typeof next.defaultPresetId === 'string' ? next.defaultPresetId : current.defaultPresetId

@@ -8,16 +8,13 @@
 
 Agentboard is a web workspace for `tmux`, optimized for Claude Code, Codex, Pi, and other agent TUIs. Run it on your workstation or server, then manage every agent from a desktop browser, phone, PWA, or the native Android app.
 
-<p align="center">
-  <img src="assets/agentboard-workspace.png" alt="Agentboard Codex App Server workspace with structured streaming output" width="100%" />
-</p>
-
 ## Highlights
 
 - **Live agent workspace** — discover local and SSH-hosted tmux windows, stream the terminal, and see working, waiting, and permission states.
-- **Native Codex App Server mode** — use structured conversations by default, with true per-delta streaming, semantic TUI-style colors, Markdown/code highlighting, and collapsible reasoning, command, tool, and file-change output. Legacy TUI remains selectable.
-- **Useful session titles** — follow App Server thread-title updates immediately, while still reusing Codex CLI generated titles and explicit `/rename` names for legacy sessions.
-- **Reliable live updates** — verify healthy sockets before reconnecting, repair missed revisions after a suspended phone or tab, and show queued messages immediately with a clear **Queued** marker until the server accepts or answers them.
+- **Native agent TUI** — render the original terminal through xterm with its colors, highlighting, streaming output, keyboard handling, and input prompt intact. Agentboard does not add a second message composer.
+- **Pure command-line windows** — choose the built-in Terminal session when you need your default shell without Agent-specific status parsing.
+- **Useful session titles** — reuse Codex CLI generated titles and explicit `/rename` names.
+- **Reliable live updates** — verify healthy sockets before reconnecting and repair missed revisions after a suspended phone or tab.
 - **Shared login, isolated Unix users** — one Agentboard web account can serve several people while each browser selects its own non-root server user. Home directories, tmux servers, sessions, directory browsing, and new-session paths stay isolated.
 - **Persistent organization** — pin active sessions or move running work into a collapsible Hidden section. The choice survives refresh and sign-in and is stored per selected Unix user in that browser.
 - **Completion notifications** — send a native Windows taskbar notification from WSL with browser/PWA fallbacks, plus an Android foreground listener that remains active while the WebView is backgrounded; browser permission is requested only from the explicit Settings action so the prompt is not silently blocked.
@@ -28,13 +25,9 @@ Agentboard is a web workspace for `tmux`, optimized for Claude Code, Codex, Pi, 
 
 ## Screenshots
 
-| Clean login and automatic backend selection | App Server and browser-local settings |
+| Clean login and automatic backend selection | Explicit notification permission and fallback |
 | --- | --- |
-| <img src="assets/agentboard-login.png" alt="Clean Agentboard login with language and server user selectors" /> | <img src="assets/agentboard-settings.png" alt="Agentboard settings with Codex App Server mode and server user preferences" /> |
-
-| Explicit notification permission and fallback | Mobile App Server conversation and upload |
-| --- | --- |
-| <img src="assets/agentboard-notifications.png" alt="Agentboard browser notification permission and fallback status" /> | <img src="assets/agentboard-mobile.png" alt="Agentboard mobile App Server conversation with file upload" width="300" /> |
+| <img src="assets/agentboard-login.png" alt="Clean Agentboard login with language and server user selectors" /> | <img src="assets/agentboard-notifications.png" alt="Agentboard browser notification permission and fallback status" /> |
 
 ## Install
 
@@ -103,18 +96,6 @@ The Agentboard service account needs passwordless localhost SSH access to each l
 
 Open an active session, select the three-dot menu in the terminal header, then choose **File manager**. The manager opens as a dialog over the terminal and starts in that session's project directory. It supports drag-and-drop uploads up to 200 MB per file, downloads, folders, rename, and delete. File access follows the selected Unix user and cannot leave the session directory.
 
-## Codex App Server mode
-
-App Server is the default for new local Codex sessions. It replaces the terminal canvas with the structured workspace shown above: a conversation timeline, continuously streamed assistant text, highlighted Markdown/code/diffs, collapsible activity blocks, and a compact composer with attachments. Legacy TUI keeps the original Codex terminal for terminal-only extensions and workflows.
-
-| App Server | Legacy TUI |
-| --- | --- |
-| Structured desktop/mobile conversation; each text delta is painted immediately | Native Codex terminal rendered through xterm |
-| Reasoning, plans, commands, tools, and file changes are separate collapsible blocks | Output and interaction follow the native TUI |
-| Active-turn follow-ups appear immediately as **Queued** and reconcile to one message | Terminal-native input behavior |
-
-To choose a mode, open **Settings → Codex Session Mode**, save, then create a **New session** with the **Codex** preset. The setting affects only newly created local Codex sessions. See the [App Server and new interface guide](docs/codex-app-server.md) for the desktop/mobile walkthrough, file uploads, titles, streaming, queue states, and reconnection behavior.
-
 ## Android APK
 
 The native Kotlin client in `apps/mobile` hosts the existing Agentboard UI in a WebView. Its foreground notification listener receives authenticated completion events even after the WebView is backgrounded or the screen is locked. Address 1 and Address 2 are fixed at build time: startup shows only a progress indicator while probing them, Login automatically uses the fastest reachable backend, and their measured latency appears in Settings. There is no native address bar or free-form address input. Optional saved-login credentials and the background-listener session state are encrypted with Android Keystore; uploads use Android's file picker and downloads use the system Download Manager.
@@ -155,7 +136,6 @@ See [.env.example](.env.example) for a ready-to-copy configuration and the sourc
 ## Guides
 
 - [Completion notifications](docs/notifications.md)
-- [Codex App Server mode](docs/codex-app-server.md)
 - [Android build and signing](docs/android-build.md)
 - [PWA installation](docs/pwa-install.md)
 - [Linux systemd service](systemd/README.md) · [macOS launchd service](launchd/README.md)

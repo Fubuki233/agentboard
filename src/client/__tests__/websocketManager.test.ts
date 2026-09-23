@@ -1010,7 +1010,7 @@ describe('heartbeat ping/pong', () => {
     expect(timers.find((t) => t.id === pongTimeout!.id)).toBeDefined()
   })
 
-  test('pong without seq does not clear timeout', () => {
+  test('pong without seq clears timeout for an older backend', () => {
     const manager = new WebSocketManager()
     manager.connect()
     const ws = FakeWebSocket.instances[0]!
@@ -1025,7 +1025,8 @@ describe('heartbeat ping/pong', () => {
 
     ws.triggerMessage(JSON.stringify({ type: 'pong' }))
 
-    expect(timers.find((t) => t.id === pongTimeout!.id)).toBeDefined()
+    expect(timers.find((t) => t.id === pongTimeout!.id)).toBeUndefined()
+    expect(FakeWebSocket.instances).toHaveLength(1)
   })
 
   test('ping seq increments', () => {

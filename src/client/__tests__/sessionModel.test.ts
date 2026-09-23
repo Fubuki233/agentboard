@@ -1,5 +1,9 @@
 import { describe, expect, test } from 'bun:test'
-import { getAgentLabel, getCommandModel } from '../utils/sessionModel'
+import {
+  getAgentLabel,
+  getCommandModel,
+  getCommandReasoningEffort,
+} from '../utils/sessionModel'
 
 describe('session model label', () => {
   test('extracts long and short model flags', () => {
@@ -13,5 +17,18 @@ describe('session model label', () => {
     expect(getCommandModel('claude')).toBeNull()
     expect(getAgentLabel('claude-rp')).toBe('Claude RP')
     expect(getAgentLabel(undefined)).toBe('Agent')
+  })
+
+  test('extracts Codex reasoning effort from config and direct flags', () => {
+    expect(getCommandReasoningEffort(
+      'codex -c model_reasoning_effort="xhigh"'
+    )).toBe('xhigh')
+    expect(getCommandReasoningEffort(
+      "codex --config='model_reasoning_effort=high'"
+    )).toBe('high')
+    expect(getCommandReasoningEffort(
+      'codex --reasoning-effort=medium'
+    )).toBe('medium')
+    expect(getCommandReasoningEffort('codex')).toBeNull()
   })
 })

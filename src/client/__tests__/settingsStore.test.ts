@@ -51,7 +51,6 @@ beforeEach(() => {
   useSettingsStore.setState({
     defaultProjectDir: DEFAULT_PROJECT_DIR,
     defaultCommand: DEFAULT_COMMAND,
-    codexSessionMode: 'app-server',
     lastProjectPath: null,
     recentPaths: [],
     systemUserPaths: {},
@@ -76,19 +75,11 @@ describe('useSettingsStore', () => {
     const state = useSettingsStore.getState()
     expect(state.defaultProjectDir).toBe(DEFAULT_PROJECT_DIR)
     expect(state.defaultCommand).toBe(DEFAULT_COMMAND)
-    expect(state.codexSessionMode).toBe('app-server')
     expect(state.lastProjectPath).toBeNull()
     expect(state.recentPaths).toEqual([])
     expect(state.projectFilters).toEqual([])
     expect(state.hostFilters).toEqual([])
     expect(state.selectedSystemUser).toBeNull()
-  })
-
-  test('switches between structured and legacy Codex sessions', () => {
-    useSettingsStore.getState().setCodexSessionMode('legacy-tui')
-    expect(useSettingsStore.getState().codexSessionMode).toBe('legacy-tui')
-    useSettingsStore.getState().setCodexSessionMode('app-server')
-    expect(useSettingsStore.getState().codexSessionMode).toBe('app-server')
   })
 
   test('stores the selected system user in browser settings', () => {
@@ -454,9 +445,26 @@ describe('preset migration', () => {
 })
 
 describe('settings persistence migration', () => {
+  test('upgrades the built-in terminal preset to an interactive shell', async () => {
+    const options = useSettingsStore.persist.getOptions()
+    if (!options.migrate) throw new Error('Expected settings migration to be configured')
+
+    const migrated = await Promise.resolve(options.migrate({
+      commandPresets: [
+        { id: 'terminal', label: 'Terminal', command: 'bash -l', isBuiltIn: true },
+        ...DEFAULT_PRESETS.filter((preset) => preset.id !== 'terminal').map((preset) => ({ ...preset })),
+      ],
+      defaultPresetId: 'claude',
+    }, 12)) as Record<string, unknown>
+    const presets = migrated.commandPresets as Array<{ id: string; command: string }>
+
+    expect(presets.find((preset) => preset.id === 'terminal')?.command)
+      .toBe('exec "${SHELL:-/bin/sh}" -i')
+  })
+
   test('runs the hibernating/history expansion rename for v5 persisted state', async () => {
     const options = useSettingsStore.persist.getOptions()
-    expect(options.version).toBe(11)
+    expect(options.version).toBe(13)
     if (!options.migrate) {
       throw new Error('Expected settings migration to be configured')
     }

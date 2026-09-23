@@ -2,6 +2,7 @@
 // Used by both SessionManager and sessionRefreshWorker
 
 import type { SessionStatus } from '../shared/types'
+import { paneOutput } from './terminal/paneOutput'
 import {
   stripAnsi,
   TMUX_DECORATIVE_LINE_PATTERN,
@@ -49,7 +50,7 @@ export function detectsPermissionPrompt(content: string): boolean {
 
 // Normalize content for comparison - strips noise from terminal output
 export function normalizeContent(content: string): string {
-  const lines = stripAnsi(content).split('\n')
+  const lines = paneOutput(content).split('\n')
   return lines
     .slice(-20)
     .map((line) => line.trim())
@@ -174,7 +175,7 @@ export function inferSessionStatus(args: InferSessionStatusArgs): InferSessionSt
       const resizeStats = isMeaningfulResizeChange(oldNormalized, newNormalized)
       contentChanged = resizeStats.changed
     } else {
-      contentChanged = prev.content !== content
+      contentChanged = paneOutput(prev.content) !== paneOutput(content)
     }
   }
 
@@ -190,7 +191,7 @@ export function inferSessionStatus(args: InferSessionStatusArgs): InferSessionSt
     hasEverChanged,
   }
 
-  const hasPermissionPrompt = detectsPermissionPrompt(content)
+  const hasPermissionPrompt = detectsPermissionPrompt(paneOutput(content))
 
   // If no previous content, assume waiting (just started monitoring)
   if (prev === undefined && !hasPermissionPrompt) {

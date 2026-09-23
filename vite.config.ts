@@ -69,7 +69,10 @@ export default defineConfig(({ mode }) => {
           ],
         },
         workbox: {
-          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2}'],
+          // Agentboard requires a live server and does not promise offline
+          // operation. Keep installation/update small so a stale PWA does not
+          // wait for multi-megabyte JS chunks before adopting the latest UI.
+          globPatterns: ['**/*.{html,ico,png,svg,woff2}'],
           navigateFallback: basePath ? `${base}index.html` : 'index.html',
           navigateFallbackDenylist: [
             /\/api(?:\/|$)/,

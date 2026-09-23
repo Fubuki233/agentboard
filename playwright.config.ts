@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 
 const port = Number(process.env.E2E_PORT) || 4173
+const chromeExecutable = process.env.E2E_CHROME_EXECUTABLE?.trim()
 const tmuxSession =
   process.env.E2E_TMUX_SESSION || `agentboard-e2e-${Date.now()}`
 
@@ -58,6 +59,7 @@ export default defineConfig({
   use: {
     baseURL: `http://localhost:${port}`,
     headless: true,
+    launchOptions: chromeExecutable ? { executablePath: chromeExecutable } : undefined,
   },
   webServer: {
     // AGENTBOARD_STATIC_DIR is pinned to the repo build: when e2e runs from a

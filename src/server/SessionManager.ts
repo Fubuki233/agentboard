@@ -1,6 +1,11 @@
 import fs from 'node:fs'
 import path from 'node:path'
-import { inferAgentType, normalizePaneStartCommand } from './agentDetection'
+import {
+  inferAgentType,
+  keepShellAfterSessionCommand,
+  normalizePaneStartCommand,
+  normalizeSessionCreateCommand,
+} from './agentDetection'
 import { config } from './config'
 import { resolveExternalDisplayName } from './displayName'
 import { normalizeProjectPath } from './logDiscovery'
@@ -24,6 +29,7 @@ import {
   type PaneCacheState,
 } from './statusInference'
 import { summarizeCompletionOutput } from '../shared/completionSummary'
+import { parseCodexTuiMetadata } from './codexTuiMetadata'
 import {
   isValidSessionName,
   normalizeSessionName,
@@ -38,9 +44,6 @@ interface WindowInfo {
   activity: number
   creation: number
   command: string
-  transport: string
-  agentThreadId: string
-  appServerSocket: string
 }
 
 type TmuxRunner = (args: string[]) => string
@@ -49,6 +52,7 @@ type RecoverTmuxSocket = () => boolean
 type RememberTmuxServerPid = (pid: number) => void
 const TMUX_RECOVERY_SETTLE_MS = 200
 const TMUX_RECOVERY_SIGNAL_INTERVAL_MS = 30_000
+const VSCODE_MAIN_SCREEN_OPTION = '@agentboard_vscode_main_screen'
 let lastTmuxRecoverySignal: { pid: number; sentAt: number } | null = null
 type GroupLookupResult =
   | { reliable: true; sessionName: string | null }
@@ -75,9 +79,6 @@ const WINDOW_LIST_FORMAT = buildTmuxFormat([
   '#{window_activity}',
   '#{window_creation_time}',
   '#{pane_start_command}',
-  '#{@agentboard_transport}',
-  '#{@agentboard_thread_id}',
-  '#{@agentboard_app_server_socket}',
 ])
 const WINDOW_LIST_FORMAT_FALLBACK = buildTmuxFormat([
   '#{window_id}',
@@ -86,11 +87,11 @@ const WINDOW_LIST_FORMAT_FALLBACK = buildTmuxFormat([
   '#{window_activity}',
   '#{window_activity}',
   '#{pane_current_command}',
-  '#{@agentboard_transport}',
-  '#{@agentboard_thread_id}',
-  '#{@agentboard_app_server_socket}',
 ])
 const WINDOW_INFO_FORMAT = buildTmuxFormat([
+  '#{session_name}',
+  '#{window_id}',
+  '#{window_index}',
   '#{window_name}',
   '#{pane_current_path}',
 ])
@@ -118,6 +119,7 @@ export class SessionManager {
   private now: NowFn
   private displayNameExists: (name: string, excludeSessionId?: string) => boolean
   private mouseMode: boolean
+  private mouseModeConfigured = false
   private terminalColorsEnabled: boolean
   private recoverTmuxSocket: RecoverTmuxSocket
   private rememberTmuxServerPid: RememberTmuxServerPid
@@ -213,6 +215,8 @@ export class SessionManager {
           }
         }
       }
+
+      this.mouseModeConfigured = false
 
       const groupLookup = this.findSessionInGroup()
       if (groupLookup.sessionName) {
@@ -344,11 +348,16 @@ export class SessionManager {
   }
 
   private configureSession(): void {
-    // Set mouse mode for scroll wheel support (SGR mouse sequences).
-    // Scoped to this session only (-t) rather than global (-g).
-    // Note: PtyTerminalProxy copies this setting onto grouped client sessions.
-    const mouseValue = this.mouseMode ? 'on' : 'off'
-    this.applyMouseMode(this.sessionName, mouseValue)
+    if (!this.mouseModeConfigured) {
+      // Setting an option on the base session can propagate it to newer
+      // members of the tmux session group. Restore each VS Code client mode
+      // afterwards: modern clients use a no-outer-alternate-screen terminfo
+      // and need native VS Code mouse handling; legacy clients keep tmux mouse.
+      const mouseValue = this.mouseMode ? 'on' : 'off'
+      this.applyMouseMode(this.sessionName, mouseValue)
+      this.applyVsCodeMouseMode()
+      this.mouseModeConfigured = true
+    }
     this.applyTerminalColors(this.sessionName, this.terminalColorsEnabled)
   }
 
@@ -374,13 +383,15 @@ export class SessionManager {
         // Session doesn't exist yet, will be applied on next ensureSession.
       }
 
-      // Keep existing grouped websocket client sessions in sync with the
-      // base session mouse mode toggle.
+      // Keep browser websocket groups in sync with the base session toggle.
+      // VS Code terminals are restored afterwards according to their client
+      // capability marker, rather than inheriting the base session value.
       const wsPrefix = `${this.sessionName}-ws-`
+      const vscodePrefix = `${this.sessionName}-ws-vscode-`
       let groupedSessions: string[] = []
       try {
         groupedSessions = this.listSessions().filter((name) =>
-          name.startsWith(wsPrefix)
+          name.startsWith(wsPrefix) && !name.startsWith(vscodePrefix)
         )
       } catch (error) {
         if (isTmuxSessionAbsentError(error)) {
@@ -412,15 +423,52 @@ export class SessionManager {
         }
       }
 
+      this.applyVsCodeMouseMode()
+
       this.mouseMode = enabled
+      this.mouseModeConfigured = baseSessionUpdated
     } catch (error) {
       this.rollbackMouseMode(previousMouseValue, groupedSessionsUpdated, baseSessionUpdated)
+      try {
+        this.applyVsCodeMouseMode()
+      } catch (restoreError) {
+        logger.warn('tmux_mouse_mode_vscode_restore_failed', {
+          message: restoreError instanceof Error ? restoreError.message : String(restoreError),
+          timedOut: restoreError instanceof TmuxTimeoutError,
+        })
+      }
       throw error
     }
   }
 
   private applyMouseMode(target: string, mouseValue: string): void {
     this.runTmux(['set-option', '-t', target, 'mouse', mouseValue])
+  }
+
+  private applyVsCodeMouseMode(): void {
+    const vscodePrefix = `${this.sessionName}-ws-vscode-`
+    let sessions: string[]
+    try {
+      sessions = this.listSessions().filter((name) => name.startsWith(vscodePrefix))
+    } catch (error) {
+      if (isTmuxSessionAbsentError(error)) return
+      throw error
+    }
+
+    for (const sessionName of sessions) {
+      try {
+        const modernClient = this.runTmux([
+          'show-option', '-qv', '-t', sessionName, VSCODE_MAIN_SCREEN_OPTION,
+        ]).trim() === 'on'
+        // Old extension terminals still use the standard xterm alternate
+        // screen, where VS Code maps a mouse-off wheel to cursor Up/Down.
+        // Keep those clients usable until their tab is reopened.
+        this.applyMouseMode(sessionName, modernClient ? 'off' : 'on')
+      } catch (error) {
+        if (isTmuxSessionAbsentError(error)) continue
+        throw error
+      }
+    }
   }
 
   setTerminalColors(enabled: boolean): void {
@@ -556,7 +604,8 @@ export class SessionManager {
     }
     this.assertNotReservedWindowName(baseName)
 
-    const finalCommand = command?.trim() || 'claude'
+    const finalCommand = normalizeSessionCreateCommand(command)
+    const paneCommand = keepShellAfterSessionCommand(finalCommand)
     const finalName = this.findAvailableName(baseName, existingWindowNames, nameExists)
 
     // Start the agent with Claude Code fullscreen ("no-flicker") rendering so its
@@ -579,24 +628,26 @@ export class SessionManager {
         '-s', this.sessionName,
         '-n', finalName,
         '-c', resolvedPath,
-        finalCommand,
+        paneCommand,
       ])
       this.configureSession()
     } else {
-      const nextIndex = this.findNextAvailableWindowIndex()
       this.runTmux([
         'new-window',
         ...noFlickerEnv,
         ...terminalColorEnv,
-        '-t', `${this.sessionName}:${nextIndex}`,
+        // The trailing colon is tmux's atomic "next unused index" target.
+        // A bare session name resolves to its current window and can fail with
+        // "index N in use" when that window already occupies the target slot.
+        '-t', `${this.sessionName}:`,
         '-n', finalName,
         '-c', resolvedPath,
-        finalCommand,
+        paneCommand,
       ])
     }
 
     // Retry finding the created window - tmux may have slight delay making it visible
-    const maxRetries = 5
+    const maxRetries = 20
     const retryDelayMs = 50
     for (let attempt = 1; attempt <= maxRetries; attempt++) {
       const sessions = this.listWindowsForSession(this.sessionName, 'managed')
@@ -647,23 +698,34 @@ export class SessionManager {
   }
 
   killWindow(tmuxWindow: string): void {
-    // Log window info before killing
-    try {
-      const info = this.runParsedTmux([
-        'display-message',
-        '-t',
-        tmuxWindow,
-        '-p',
-        WINDOW_INFO_FORMAT,
-      ])
-      const parts = splitTmuxFields(info.trim(), 2)
-      const name = parts?.[0]
-      const path = parts?.[1]
-      logger.info('window_killed', { tmuxWindow, name, path })
-    } catch {
-      // Window may already be gone, log what we know
-      logger.info('window_killed', { tmuxWindow })
+    const separator = tmuxWindow.lastIndexOf(':')
+    if (separator <= 0 || separator === tmuxWindow.length - 1) {
+      throw new Error(`Invalid tmux window target: ${tmuxWindow}`)
     }
+    const expectedSession = tmuxWindow.slice(0, separator)
+    const expectedWindow = tmuxWindow.slice(separator + 1)
+    const info = this.runParsedTmux([
+      'display-message',
+      '-t',
+      tmuxWindow,
+      '-p',
+      WINDOW_INFO_FORMAT,
+    ])
+    const parts = splitTmuxFields(info.trim(), 5)
+    if (!parts) {
+      throw new Error(`Unable to resolve tmux window target: ${tmuxWindow}`)
+    }
+    const [actualSession, actualWindowId, actualWindowIndex, name, projectPath] = parts
+    const windowMatches = expectedWindow.startsWith('@')
+      ? actualWindowId === expectedWindow
+      : actualWindowIndex === expectedWindow
+    if (actualSession !== expectedSession || !windowMatches) {
+      throw new Error(
+        `Refusing to kill ${tmuxWindow}; tmux resolved it as ${actualSession}:${actualWindowId}`
+      )
+    }
+
+    logger.info('window_killed', { tmuxWindow, name, path: projectPath })
     this.runTmux(['kill-window', '-t', tmuxWindow])
     paneContentCache.delete(tmuxWindow)
   }
@@ -746,7 +808,7 @@ export class SessionManager {
         const creationTimestamp = window.creation
           ? window.creation * 1000
           : this.now()
-        const { status, lastChanged, activitySummary } = inferStatus(
+        const { status, lastChanged, activitySummary, content } = inferStatus(
           tmuxWindow,
           this.capturePaneContent,
           this.now
@@ -757,6 +819,10 @@ export class SessionManager {
           ? resolveExternalDisplayName(sessionName, window.name, config.preferWindowName)
           : window.name
         const normalizedPath = normalizeProjectPath(window.path)
+        const agentType = inferAgentType(window.command)
+        const tuiMetadata = agentType === 'codex'
+          ? parseCodexTuiMetadata(content)
+          : null
         return {
           id: `${sessionName}:${window.id}`,
           name: displayName,
@@ -765,18 +831,12 @@ export class SessionManager {
           status,
           lastActivity: new Date(lastChanged).toISOString(),
           createdAt: new Date(creationTimestamp).toISOString(),
-          agentType:
-            window.transport === 'codex-app-server'
-              ? 'codex'
-              : inferAgentType(window.command),
-          transport:
-            window.transport === 'codex-app-server'
-              ? 'codex-app-server'
-              : 'legacy-tui',
-          agentThreadId: window.agentThreadId || undefined,
-          appServerSocket: window.appServerSocket || undefined,
+          agentType,
           source,
           command: window.command || undefined,
+          model: tuiMetadata?.model,
+          reasoningEffort: tuiMetadata?.reasoningEffort,
+          serviceTier: tuiMetadata?.serviceTier,
           activitySummary,
         }
       })
@@ -832,51 +892,6 @@ export class SessionManager {
     )
   }
 
-  private findNextAvailableWindowIndex(): number {
-    const baseIndex = this.getTmuxBaseIndex()
-    const usedIndices = this.getWindowIndices()
-
-    if (usedIndices.length === 0) {
-      return baseIndex
-    }
-
-    // Find the first gap, or use max + 1
-    const maxIndex = Math.max(...usedIndices)
-    for (let i = baseIndex; i <= maxIndex; i++) {
-      if (!usedIndices.includes(i)) {
-        return i
-      }
-    }
-
-    return maxIndex + 1
-  }
-
-  private getTmuxBaseIndex(): number {
-    try {
-      const output = this.runParsedTmux(['show-options', '-gv', 'base-index'])
-      return Number.parseInt(output.trim(), 10) || 0
-    } catch {
-      return 0
-    }
-  }
-
-  private getWindowIndices(): number[] {
-    try {
-      const output = this.runParsedTmux([
-        'list-windows',
-        '-t',
-        this.sessionName,
-        '-F',
-        '#{window_index}',
-      ])
-      return splitTmuxLines(output)
-        .map((line) => Number.parseInt(line, 10))
-        .filter((n) => !Number.isNaN(n))
-    } catch {
-      return []
-    }
-  }
-
   private resolveSessionName(tmuxWindow: string): string {
     const colonIndex = tmuxWindow.indexOf(':')
     if (colonIndex > 0) {
@@ -911,22 +926,12 @@ export class SessionManager {
 }
 
 function parseWindow(line: string): WindowInfo | null {
-  const parts = splitTmuxFields(line, 9) ?? splitTmuxFields(line, 6)
+  const parts = splitTmuxFields(line, 6)
   if (!parts) {
     return null
   }
 
-  const [
-    id,
-    name,
-    panePath,
-    activityRaw,
-    creationRaw,
-    command,
-    transport = '',
-    agentThreadId = '',
-    appServerSocket = '',
-  ] = parts
+  const [id, name, panePath, activityRaw, creationRaw, command] = parts
   const activity = Number.parseInt(activityRaw || '0', 10)
   const creation = Number.parseInt(creationRaw || '0', 10)
 
@@ -937,9 +942,6 @@ function parseWindow(line: string): WindowInfo | null {
     activity: Number.isNaN(activity) ? 0 : activity,
     creation: Number.isNaN(creation) ? 0 : creation,
     command: normalizePaneStartCommand(command || ''),
-    transport: transport || '',
-    agentThreadId: agentThreadId || '',
-    appServerSocket: appServerSocket || '',
   }
 }
 
@@ -1092,6 +1094,7 @@ interface StatusResult {
   status: SessionStatus
   lastChanged: number
   activitySummary?: string
+  content?: string
 }
 
 function inferStatus(
@@ -1116,6 +1119,7 @@ function inferStatus(
       status: fallback.status,
       lastChanged: fallback.lastChanged,
       activitySummary: summarizeCompletionOutput(fallback.nextCache.content),
+      content: fallback.nextCache.content,
     }
   }
 
@@ -1132,6 +1136,7 @@ function inferStatus(
     status: result.status,
     lastChanged: result.lastChanged,
     activitySummary: summarizeCompletionOutput(pane.content),
+    content: pane.content,
   }
 }
 

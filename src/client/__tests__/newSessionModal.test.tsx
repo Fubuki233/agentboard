@@ -41,6 +41,42 @@ function setupDom() {
 }
 
 describe('NewSessionModal component', () => {
+  test('offers a pure terminal session preset', () => {
+    setupDom()
+
+    const created: Array<{ command?: string }> = []
+    let renderer!: TestRenderer.ReactTestRenderer
+
+    act(() => {
+      renderer = TestRenderer.create(
+        <NewSessionModal
+          isOpen
+          onClose={() => {}}
+          onCreate={(_path, _name, command) => {
+            created.push({ command })
+          }}
+          defaultProjectDir="/base"
+          commandPresets={DEFAULT_PRESETS}
+          defaultPresetId="claude"
+        />
+      )
+    })
+
+    const terminalButton = renderer.root.findAllByType('button').find((button) => {
+      const children = Array.isArray(button.props.children)
+        ? button.props.children
+        : [button.props.children]
+      return children.includes('Terminal')
+    })
+    if (!terminalButton) throw new Error('Expected terminal preset button')
+
+    act(() => terminalButton.props.onClick())
+    act(() => renderer.root.findByType('form').props.onSubmit({ preventDefault: () => {} }))
+
+    expect(created).toEqual([{ command: 'exec "${SHELL:-/bin/sh}" -i' }])
+    act(() => renderer.unmount())
+  })
+
   test('submits resolved values and closes', () => {
     setupDom()
 
