@@ -1050,7 +1050,10 @@ export function useTerminal({
               try { text = await navigator.clipboard.readText() } catch { text = '' }
             }
 
-            if (payload?.hasImage && getIsMac() && !isiOS) {
+            // A readable image blob can be uploaded on any desktop platform
+            // (Windows/Linux browsers included); without one, only macOS has a
+            // server-side pasteboard fallback to resolve the image from.
+            if (payload?.hasImage && !isiOS && (payload.imageBlob || getIsMac())) {
               // Upload the clipboard image and deliver its path as a bracketed
               // paste so Claude attaches it natively (works in both renderers).
               const data = await resolveImagePasteData(agentTypeRef.current, { blob: payload.imageBlob })
