@@ -25,9 +25,11 @@ After=network.target
 [Service]
 Type=simple
 WorkingDirectory=$REPO_DIR
-ExecStart=$BUN_PATH run start
+ExecStart=$BUN_PATH src/server/index.ts
+KillMode=process
 Restart=on-failure
 RestartSec=5
+TimeoutStopSec=15
 Environment=NODE_ENV=production
 Environment=PATH=$BUN_DIR:$HOME/.local/bin:$HOME/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
 
@@ -38,6 +40,7 @@ EOF
 echo "Generated $SERVICE_NAME with:"
 echo "  WorkingDirectory: $REPO_DIR"
 echo "  Bun: $BUN_PATH"
+echo "  Restart policy: preserve tmux child processes"
 
 mkdir -p "$USER_SYSTEMD_DIR"
 

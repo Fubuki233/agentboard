@@ -21,7 +21,8 @@ loginctl enable-linger $USER
 The install script will:
 1. Detect your bun installation path
 2. Generate `agentboard.service` with correct paths for your system
-3. Install and start the service
+3. Configure service restarts to preserve the tmux server and its sessions
+4. Install and start the service
 
 ## Commands
 
