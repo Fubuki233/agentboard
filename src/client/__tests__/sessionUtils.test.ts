@@ -65,7 +65,7 @@ describe('getUniqueProjects', () => {
 })
 
 describe('getAgentHistory', () => {
-  test('includes every agent bucket and sorts by latest output time', () => {
+  test('includes dormant buckets, excludes running sessions, and sorts by latest output time', () => {
     const active = makeHistory({
       sessionId: 'active',
       isActive: true,
@@ -85,10 +85,10 @@ describe('getAgentHistory', () => {
       getAgentHistory([active], [hibernating], [history]).map(
         (session) => session.sessionId
       )
-    ).toEqual(['active', 'history', 'hibernating'])
+    ).toEqual(['history', 'hibernating'])
   })
 
-  test('deduplicates transient bucket overlap and prefers active state', () => {
+  test('drops stale history records for sessions that are running again', () => {
     const dormantCopy = makeHistory({
       sessionId: 'shared',
       displayName: 'stale',
@@ -102,9 +102,7 @@ describe('getAgentHistory', () => {
       lastActivityAt: '2024-01-01T02:00:00.000Z',
     })
 
-    expect(getAgentHistory([activeCopy], [], [dormantCopy])).toEqual([
-      activeCopy,
-    ])
+    expect(getAgentHistory([activeCopy], [dormantCopy], [dormantCopy])).toEqual([])
   })
 
   test('uses a deterministic session id order when output times match', () => {

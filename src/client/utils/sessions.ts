@@ -77,11 +77,13 @@ function parseAgentActivity(value: string): number {
 }
 
 /**
- * Build the complete agent transcript timeline shown in History.
+ * Build the agent transcript timeline shown in History: every record that is
+ * not currently running.
  *
  * A session can briefly be present in more than one bucket while snapshots are
- * crossing the WebSocket. Later buckets win so the active record carries the
- * freshest state, while the final list is always ordered by latest log output.
+ * crossing the WebSocket. Hibernating records win over plain history, and any
+ * record that is running again is dropped. The list is ordered by latest log
+ * output.
  */
 export function getAgentHistory(
   activeSessions: AgentSession[],
@@ -97,7 +99,7 @@ export function getAgentHistory(
     byIdentity.set(getAgentSessionIdentity(session), session)
   }
   for (const session of activeSessions) {
-    byIdentity.set(getAgentSessionIdentity(session), session)
+    byIdentity.delete(getAgentSessionIdentity(session))
   }
 
   return Array.from(byIdentity.values()).toSorted((a, b) => {
