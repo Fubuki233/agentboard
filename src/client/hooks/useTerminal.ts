@@ -462,7 +462,7 @@ export function useTerminal({
   const wheelAccumRef = useRef<number>(0)
   const inTmuxCopyModeRef = useRef<boolean>(false)
   const [isTmuxCopyMode, setIsTmuxCopyMode] = useState(false)
-  const [scrollback, setScrollback] = useState({ sessionId: '', historySize: 0, scrollPosition: 0, paneHeight: 24 })
+  const [scrollback, setScrollback] = useState({ sessionId: '', historySize: 0, scrollPosition: 0, paneHeight: 24, appMouse: false, inCopyMode: false })
   const appMouseRef = useRef<boolean>(false)
   const altScreenRef = useRef<boolean>(false)
   const copyModeCheckTimer = useRef<number | null>(null)
@@ -1847,6 +1847,9 @@ export function useTerminal({
             historySize: message.historySize,
             scrollPosition: message.inCopyMode ? (message.scrollPosition ?? 0) : 0,
             paneHeight: Math.max(1, message.paneHeight),
+            // The scrollbar follows the pane's app even while tmux copy-mode is on top.
+            appMouse: message.appMouse === true,
+            inCopyMode: message.inCopyMode,
           })
         }
         const nextAppMouse = message.appMouse === true && !message.inCopyMode
@@ -2012,7 +2015,7 @@ export function useTerminal({
     progressAddonRef,
     inTmuxCopyModeRef,
     isTmuxCopyMode,
-    scrollback: scrollback.sessionId === sessionId ? scrollback : { historySize: 0, scrollPosition: 0, paneHeight: 24 },
+    scrollback: scrollback.sessionId === sessionId ? scrollback : { historySize: 0, scrollPosition: 0, paneHeight: 24, appMouse: false, inCopyMode: false },
     appMouseRef,
     setTmuxCopyMode,
     isSwitching,
