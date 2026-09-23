@@ -1620,7 +1620,7 @@ describe('App', () => {
     expect(sessions[0]?.status).toBe('permission')
   })
 
-  test('sends a completion notification with the session title and output summary', () => {
+  test('sends a notification only for server agent-notification events', () => {
     const nativeMessages: string[] = []
     ;(globalAny.window as Window & { ReactNativeWebView?: { postMessage: (message: string) => void } }).ReactNativeWebView = {
       postMessage: (message) => nativeMessages.push(message),
@@ -1638,15 +1638,23 @@ describe('App', () => {
     })
     activeRenderer = renderer
 
+    // A pane going quiet (typing, scrolling, pauses) is not a completion.
     act(() => {
       subscribeListener?.({
         type: 'session-update',
-        session: {
-          ...baseSession,
-          status: 'waiting',
-          agentSessionName: 'Localized mobile notifications',
-          activitySummary: 'Added language selection and Android APK packaging.',
-        },
+        session: { ...baseSession, status: 'waiting' },
+      })
+    })
+    expect(nativeMessages).toHaveLength(0)
+
+    act(() => {
+      subscribeListener?.({
+        type: 'agent-notification',
+        kind: 'completion',
+        sessionId: baseSession.id,
+        systemUser: '',
+        title: 'Localized mobile notifications',
+        body: 'Added language selection and Android APK packaging.',
       })
     })
 

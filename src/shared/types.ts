@@ -4,6 +4,9 @@ export const HISTORY_MAX_AGE_MAX_HOURS = 168 // 7 days
 
 export type SessionStatus = 'working' | 'waiting' | 'permission' | 'unknown'
 
+/** Why a notification fires: a finished turn, or the agent asking for input. */
+export type AgentNotificationKind = 'completion' | 'permission'
+
 export type SessionSource = 'managed' | 'external'
 export type AgentType = 'claude' | 'claude-rp' | 'codex' | 'pi'
 export type ClipboardOfferSource = 'tmux-buffer' | 'osc52'
@@ -161,6 +164,14 @@ export type ServerMessage =
     }
   | { type: 'server-config'; remoteAllowControl: boolean; remoteAllowAttach: boolean; hostLabel: string; preferWindowName: boolean; clientLogLevel?: string; systemUsers?: string[]; systemUser?: string }
   | { type: 'pong'; seq?: number }
+  | {
+      type: 'agent-notification'
+      kind: AgentNotificationKind
+      sessionId: string
+      systemUser: string
+      title: string
+      body: string
+    }
   | { type: 'error'; message: string }
   | { type: 'kill-failed'; sessionId: string; message: string }
 

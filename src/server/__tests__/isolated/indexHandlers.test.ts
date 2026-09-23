@@ -4842,6 +4842,7 @@ describe('server fetch handlers', () => {
       cursor: 1,
       events: [{
         id: 1,
+        kind: 'completion',
         sessionId: baseSession.id,
         systemUser: 'test-user',
         title: 'Background Android delivery',

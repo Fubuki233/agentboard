@@ -173,14 +173,18 @@ export default function App({
     }
   }, [notifyOnCompletion, settingsHydrated, systemUser])
 
-  const notifyCompletion = useCallback((session: Session) => {
-    const title = session.agentSessionName?.trim() || session.name.trim() || 'Agentboard'
-    const body = session.activitySummary?.trim() || t('settings.completionFallback')
+  // The server decides when to notify (finished turn from the agent log, or a
+  // new input request); pane status changes alone are too noisy.
+  const notifyAgentEvent = useCallback((event: Extract<ServerMessage, { type: 'agent-notification' }>) => {
+    const fallback = event.kind === 'permission'
+      ? t('settings.permissionFallback')
+      : t('settings.completionFallback')
+    const session = useSessionStore.getState().sessions.find((s) => s.id === event.sessionId)
     void sendCompletionNotification({
-      sessionId: session.id,
-      systemUser: session.systemUser || systemUser || '',
-      title,
-      body,
+      sessionId: event.sessionId,
+      systemUser: session?.systemUser || event.systemUser || systemUser || '',
+      title: event.title,
+      body: session?.activitySummary?.trim() || event.body || fallback,
     })
   }, [systemUser, t])
 
@@ -264,9 +268,9 @@ export default function App({
       if (message.type === 'sessions') {
         // Detect status transitions for sound notifications before updating
         const currentSessions = useSessionStore.getState().sessions
-        const { soundOnPermission, soundOnIdle, notifyOnCompletion } = useSettingsStore.getState()
+        const { soundOnPermission, soundOnIdle } = useSettingsStore.getState()
 
-        if (soundOnPermission || soundOnIdle || notifyOnCompletion) {
+        if (soundOnPermission || soundOnIdle) {
           for (const nextSession of message.sessions) {
             const prevSession = currentSessions.find((s) => s.id === nextSession.id)
             if (prevSession && prevSession.status !== nextSession.status) {
@@ -275,9 +279,6 @@ export default function App({
               }
               if (prevSession.status === 'working' && nextSession.status === 'waiting' && soundOnIdle) {
                 void playIdleSound()
-              }
-              if (prevSession.status === 'working' && nextSession.status === 'waiting' && notifyOnCompletion) {
-                notifyCompletion(nextSession)
               }
             }
           }
@@ -384,7 +385,7 @@ export default function App({
 
         // Only play sounds for known sessions (skip new/unknown sessions)
         if (prevStatus) {
-          const { soundOnPermission, soundOnIdle, notifyOnCompletion } = useSettingsStore.getState()
+          const { soundOnPermission, soundOnIdle } = useSettingsStore.getState()
 
           if (prevStatus !== 'permission' && nextStatus === 'permission' && soundOnPermission) {
             void playPermissionSound()
@@ -392,10 +393,11 @@ export default function App({
           if (prevStatus === 'working' && nextStatus === 'waiting' && soundOnIdle) {
             void playIdleSound()
           }
-          if (prevStatus === 'working' && nextStatus === 'waiting' && notifyOnCompletion) {
-            notifyCompletion(message.session)
-          }
         }
+      }
+      if (message.type === 'agent-notification') {
+        if (useSettingsStore.getState().notifyOnCompletion) notifyAgentEvent(message)
+        return
       }
       if (message.type === 'session-created') {
         // Add session to list immediately (don't wait for async refresh)
@@ -585,7 +587,7 @@ export default function App({
     setRemoteAllowAttach,
     setHostLabel,
     setPreferWindowName,
-    notifyCompletion,
+    notifyAgentEvent,
     subscribe,
     systemUser,
     updateSession,

@@ -97,6 +97,7 @@ import {
 import { registerFileManagerRoutes } from './fileManager'
 import { WindowsNotificationService } from './windowsNotification'
 import { CompletionEventBroker } from './completionEventBroker'
+import { TurnCompletionTracker } from './turnCompletionTracker'
 import { parseScrollback, scrollbackCommands } from './terminal/scrollback'
 import { extractSessionModel } from './sessionModel'
 
@@ -647,7 +648,43 @@ function ensureBaseSessionForRefresh(context: string): boolean {
   }
 }
 const registry = new SessionRegistry()
-const completionEvents = new CompletionEventBroker()
+const turnCompletions = new TurnCompletionTracker()
+const TURN_LOG_POLL_MS = 2000
+
+/** Local agent log whose turn markers drive completion notifications. */
+function turnLogPath(session: Session): string | null {
+  if (session.remote || !session.logFilePath) return null
+  return session.agentType === 'claude' || session.agentType === 'codex'
+    ? session.logFilePath
+    : null
+}
+
+const completionEvents = new CompletionEventBroker({
+  logProgress: (session) => {
+    const logPath = turnLogPath(session)
+    if (!logPath) return null
+    // Priming an unseen log only records its end; it never consumes markers.
+    if (turnCompletions.offset(logPath) === null) turnCompletions.poll(logPath)
+    const offset = turnCompletions.offset(logPath)
+    return offset === null ? null : `${logPath}:${offset}`
+  },
+})
+
+function pollTurnLogs(): void {
+  const liveLogs = new Set<string>()
+  for (const session of registry.getAll()) {
+    const logPath = turnLogPath(session)
+    if (!logPath) continue
+    liveLogs.add(logPath)
+    if (turnCompletions.poll(logPath) > 0) {
+      completionEvents.recordCompletion(
+        session,
+        getSessionSystemUser(session, config.localSystemUser)
+      )
+    }
+  }
+  turnCompletions.retain(liveLogs)
+}
 
 interface WSData {
   terminal: ITerminalProxy | null
@@ -1524,6 +1561,7 @@ logger.info('startup_state', {
 
 refreshSessionsSync() // hydrate from persisted associations without verification
 setInterval(refreshSessions, config.refreshIntervalMs) // Async for periodic
+setInterval(pollTurnLogs, TURN_LOG_POLL_MS)
 
 // Event loop lag monitor — detects when spawnSync or other blocking work
 // starves the event loop, causing typing lag and slow WebSocket delivery.
@@ -1610,6 +1648,10 @@ completionEvents.observeSessions(
   registry.getAll(),
   (session) => getSessionSystemUser(session, config.localSystemUser)
 )
+
+completionEvents.onEvent(({ kind, sessionId, systemUser, title, body }) => {
+  broadcast({ type: 'agent-notification', kind, sessionId, systemUser, title, body })
+})
 
 app.get('/api/auth/status', (c) => {
   const identity = auth.authenticate(c.req.raw)
@@ -3010,6 +3052,9 @@ function broadcast(message: ServerMessage) {
         break
       case 'session-removed':
         if (sessionOwnerById.get(message.sessionId) !== socket.data.systemUser) scoped = null
+        break
+      case 'agent-notification':
+        if (message.systemUser !== socket.data.systemUser) scoped = null
         break
       case 'host-status':
         scoped = {

@@ -1,7 +1,13 @@
-import type { Session } from '../shared/types'
+// completionEventBroker.ts - Per-user feed of agent notifications.
+//
+// Events are "completion" (a turn finished) and "permission" (the agent is
+// asking for input). Completions come from agent logs via recordCompletion();
+// pane-status transitions only stand in for sessions without a turn log.
+import type { AgentNotificationKind, Session } from '../shared/types'
 
 export interface CompletionEvent {
   id: number
+  kind: AgentNotificationKind
   sessionId: string
   systemUser: string
   title: string
@@ -24,30 +30,78 @@ interface CompletionWaiter {
 
 type SessionOwnerResolver = (session: Session) => string
 
+export interface CompletionEventBrokerOptions {
+  maxEvents?: number
+  /**
+   * Log progress marker for a session, or null when it has no turn log. With
+   * a marker, completions only come from recordCompletion(), and a repeated
+   * permission prompt is announced only after the log has moved on.
+   */
+  logProgress?: (session: Session) => string | null
+}
+
+const DEFAULT_BODY: Record<AgentNotificationKind, string> = {
+  completion: 'The agent finished its current work cycle.',
+  permission: 'The agent is waiting for your input.',
+}
+
 export class CompletionEventBroker {
   private readonly statuses = new Map<string, Session['status']>()
+  private readonly permissionProgress = new Map<string, string>()
   private readonly events: CompletionEvent[] = []
   private readonly waiters = new Set<CompletionWaiter>()
+  private readonly listeners = new Set<(event: CompletionEvent) => void>()
+  private readonly maxEvents: number
+  private readonly logProgress: (session: Session) => string | null
   private nextId = 1
 
-  constructor(private readonly maxEvents = 512) {}
+  constructor(options: CompletionEventBrokerOptions = {}) {
+    this.maxEvents = options.maxEvents ?? 512
+    this.logProgress = options.logProgress ?? (() => null)
+  }
 
   observeSession(session: Session, systemUser: string): void {
     const sessionKey = this.sessionKey(session.id, systemUser)
     const previous = this.statuses.get(sessionKey)
     this.statuses.set(sessionKey, session.status)
-    if (previous !== 'working' || session.status !== 'waiting') return
+    if (previous === undefined || previous === session.status) return
 
-    this.events.push({
+    const progress = this.logProgress(session)
+    if (session.status === 'permission') {
+      // Scrolling or redraws can flip a visible prompt to working and back;
+      // only a prompt reached after new log output is a new request.
+      if (progress !== null && this.permissionProgress.get(sessionKey) === progress) return
+      if (progress !== null) this.permissionProgress.set(sessionKey, progress)
+      this.record('permission', session, systemUser)
+    } else if (previous === 'working' && session.status === 'waiting' && progress === null) {
+      this.record('completion', session, systemUser)
+    }
+  }
+
+  /** A turn finished according to the session's agent log. */
+  recordCompletion(session: Session, systemUser: string): void {
+    this.record('completion', session, systemUser)
+  }
+
+  onEvent(listener: (event: CompletionEvent) => void): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+
+  private record(kind: AgentNotificationKind, session: Session, systemUser: string): void {
+    const event: CompletionEvent = {
       id: this.nextId++,
+      kind,
       sessionId: session.id,
       systemUser,
       title: session.agentSessionName?.trim() || session.name.trim() || 'Agentboard',
-      body: session.activitySummary?.trim() || 'The agent finished its current work cycle.',
-    })
+      body: session.activitySummary?.trim() || DEFAULT_BODY[kind],
+    }
+    this.events.push(event)
     if (this.events.length > this.maxEvents) {
       this.events.splice(0, this.events.length - this.maxEvents)
     }
+    for (const listener of this.listeners) listener(event)
     this.flushWaiters()
   }
 
@@ -59,7 +113,10 @@ export class CompletionEventBroker {
       this.observeSession(session, systemUser)
     }
     for (const sessionKey of this.statuses.keys()) {
-      if (!activeKeys.has(sessionKey)) this.statuses.delete(sessionKey)
+      if (!activeKeys.has(sessionKey)) {
+        this.statuses.delete(sessionKey)
+        this.permissionProgress.delete(sessionKey)
+      }
     }
   }
 
