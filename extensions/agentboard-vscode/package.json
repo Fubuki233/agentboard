@@ -1,0 +1,203 @@
+{
+  "name": "agentboard-vscode",
+  "displayName": "Agentboard",
+  "description": "Inspect and open remote tmux agent sessions from the VS Code sidebar and workbench.",
+  "version": "0.1.21",
+  "publisher": "agentboard",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/gbasin/agentboard.git"
+  },
+  "type": "commonjs",
+  "engines": {
+    "vscode": "^1.95.0"
+  },
+  "categories": [
+    "Other"
+  ],
+  "main": "./dist/extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "contributes": {
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "agentboard",
+          "title": "Agentboard",
+          "icon": "resources/agentboard.svg"
+        }
+      ]
+    },
+    "views": {
+      "agentboard": [
+        {
+          "id": "agentboard.sessions",
+          "name": "Sessions"
+        }
+      ]
+    },
+    "commands": [
+      {
+        "command": "agentboard.openDashboard",
+        "title": "Agentboard: Open Dashboard",
+        "icon": "$(layout)"
+      },
+      {
+        "command": "agentboard.refreshSessions",
+        "title": "Agentboard: Refresh Sessions",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "agentboard.createSession",
+        "title": "Agentboard: Create Session",
+        "icon": "$(add)"
+      },
+      {
+        "command": "agentboard.openSession",
+        "title": "Agentboard: Open Session Terminal",
+        "icon": "$(terminal)"
+      },
+      {
+        "command": "agentboard.hibernateSession",
+        "title": "Agentboard: Hibernate Session",
+        "icon": "$(debug-pause)"
+      },
+      {
+        "command": "agentboard.closeSession",
+        "title": "Agentboard: Close Session",
+        "icon": "$(close)"
+      },
+      {
+        "command": "agentboard.wakeSession",
+        "title": "Agentboard: Wake Session",
+        "icon": "$(debug-start)"
+      },
+      {
+        "command": "agentboard.moveSessionToHistory",
+        "title": "Agentboard: Move Session to History",
+        "icon": "$(history)"
+      },
+      {
+        "command": "agentboard.addProjectToWorkspace",
+        "title": "Agentboard: Add Project to Workspace",
+        "icon": "$(folder-opened)"
+      },
+      {
+        "command": "agentboard.openFile",
+        "title": "Agentboard: Open File"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "agentboard.createSession",
+          "when": "view == agentboard.sessions",
+          "group": "navigation@1"
+        },
+        {
+          "command": "agentboard.openDashboard",
+          "when": "view == agentboard.sessions",
+          "group": "navigation@2"
+        },
+        {
+          "command": "agentboard.refreshSessions",
+          "when": "view == agentboard.sessions",
+          "group": "navigation@3"
+        }
+      ],
+      "view/item/context": [
+        {
+          "command": "agentboard.openSession",
+          "when": "view == agentboard.sessions && viewItem == agentboard.session.active",
+          "group": "inline@1"
+        },
+        {
+          "command": "agentboard.addProjectToWorkspace",
+          "when": "view == agentboard.sessions && viewItem == agentboard.session.active",
+          "group": "inline@2"
+        },
+        {
+          "command": "agentboard.hibernateSession",
+          "when": "view == agentboard.sessions && viewItem == agentboard.session.active",
+          "group": "agentboard@1"
+        },
+        {
+          "command": "agentboard.closeSession",
+          "when": "view == agentboard.sessions && viewItem == agentboard.session.active",
+          "group": "agentboard@2"
+        },
+        {
+          "command": "agentboard.wakeSession",
+          "when": "view == agentboard.sessions && (viewItem == agentboard.session.sleeping || viewItem == agentboard.session.history)",
+          "group": "inline@1"
+        },
+        {
+          "command": "agentboard.moveSessionToHistory",
+          "when": "view == agentboard.sessions && viewItem == agentboard.session.sleeping",
+          "group": "inline@2"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Agentboard",
+      "properties": {
+        "agentboard.tmuxSession": {
+          "type": "string",
+          "default": "agentboard",
+          "description": "tmux session inspected in the remote VS Code extension host."
+        },
+        "agentboard.databasePath": {
+          "type": "string",
+          "default": "",
+          "description": "Agentboard SQLite database on the remote host. Empty uses ~/.agentboard/agentboard.db."
+        },
+        "agentboard.refreshInterval": {
+          "type": "number",
+          "default": 3,
+          "minimum": 1,
+          "maximum": 60,
+          "description": "Session refresh interval in seconds."
+        },
+        "agentboard.workingGracePeriod": {
+          "type": "number",
+          "default": 4,
+          "minimum": 0,
+          "maximum": 30,
+          "description": "Seconds a session remains working after its visible pane output changes."
+        },
+        "agentboard.historyMaxAgeHours": {
+          "type": "number",
+          "default": 168,
+          "minimum": 1,
+          "maximum": 8760,
+          "description": "Maximum age of History sessions displayed by the extension."
+        },
+        "agentboard.notifyOnCompletion": {
+          "type": "boolean",
+          "default": true,
+          "description": "Show a VS Code notification when a session changes from working to waiting."
+        },
+        "agentboard.defaultCommand": {
+          "type": "string",
+          "default": "codex",
+          "description": "Command prefilled when creating a session from the Agentboard sidebar."
+        }
+      }
+    },
+    "configurationDefaults": {
+      "terminal.integrated.rightClickBehavior": "paste",
+      "terminal.integrated.copyOnSelection": true,
+      "terminal.integrated.altClickMovesCursor": false,
+      "terminal.integrated.scrollback": 100000
+    }
+  },
+  "scripts": {
+    "build": "bun build src/extension.ts --target=node --format=cjs --external vscode --outdir=dist",
+    "vscode:prepublish": "bun run build",
+    "package": "vsce package --no-dependencies --out dist/agentboard-vscode.vsix",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "bun test src"
+  }
+}

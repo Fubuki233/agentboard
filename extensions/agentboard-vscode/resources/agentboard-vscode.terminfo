@@ -1,0 +1,8 @@
+# VS Code's terminal has xterm capabilities, but tmux's outer alternate screen
+# makes VS Code translate wheel input to cursor Up/Down.  Keep every xterm
+# capability except the outer alternate-screen pair so normal wheel scrolling
+# and native text selection can coexist in an attached tmux client.
+agentboard-vscode|VS Code terminal without outer alternate screen,
+	use=xterm-256color,
+	smcup@,
+	rmcup@,

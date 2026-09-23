@@ -1,0 +1,6 @@
+.gitignore
+src/**
+tsconfig.json
+**/*.test.ts
+dist/*.vsix
+!dist/extension.js
