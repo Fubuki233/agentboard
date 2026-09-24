@@ -33,6 +33,7 @@ const TMUX_LIST_FORMAT = buildTmuxFormat([
   '#{window_activity}',
   '#{window_creation_time}',
   '#{pane_start_command}',
+  '#{@agentboard_slot}',
 ])
 const PANE_DIMENSIONS_FORMAT = buildTmuxFormat([
   '#{pane_width}',
@@ -436,7 +437,7 @@ function parseTmuxWindows(
   const wsPrefix = `${tmuxSessionPrefix}-ws-`
 
   for (const line of lines) {
-    const parts = splitTmuxFields(line, 8)
+    const parts = splitTmuxFields(line, 9)
     if (!parts) {
       continue
     }
@@ -449,6 +450,7 @@ function parseTmuxWindows(
       activityRaw,
       createdRaw,
       command,
+      slot,
     ] = parts
 
     if (!sessionName || !windowIndex) {
@@ -492,6 +494,7 @@ function parseTmuxWindows(
       host,
       remote: true,
       command: normalizedCommand || undefined,
+      slot: slot || undefined,
     })
   }
 

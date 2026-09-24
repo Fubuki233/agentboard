@@ -40,6 +40,7 @@ const BATCH_WINDOW_FORMAT = buildTmuxFormat([
   '#{pane_start_command}',
   '#{pane_width}',
   '#{pane_height}',
+  '#{@agentboard_slot}',
 ])
 const BATCH_WINDOW_FORMAT_FALLBACK = buildTmuxFormat([
   '#{session_name}',
@@ -51,6 +52,7 @@ const BATCH_WINDOW_FORMAT_FALLBACK = buildTmuxFormat([
   '#{pane_current_command}',
   '#{pane_width}',
   '#{pane_height}',
+  '#{@agentboard_slot}',
 ])
 
 const LAST_USER_MESSAGE_SCROLLBACK_LINES = 200
@@ -65,6 +67,7 @@ interface WindowData {
   command: string
   width: number
   height: number
+  slot: string
 }
 
 // Cache persists across worker invocations.
@@ -221,7 +224,7 @@ function listAllWindowData(): WindowData[] {
 
   return splitTmuxLines(output)
     .flatMap((line) => {
-      const parts = splitTmuxFields(line, 9)
+      const parts = splitTmuxFields(line, 10)
       if (!parts) {
         return []
       }
@@ -235,6 +238,7 @@ function listAllWindowData(): WindowData[] {
         command: normalizePaneStartCommand(parts[6] ?? ''),
         width: Number.parseInt(parts[7] ?? '80', 10) || 80,
         height: Number.parseInt(parts[8] ?? '24', 10) || 24,
+        slot: parts[9] ?? '',
       }
     })
 }
@@ -375,6 +379,7 @@ function listAllWindows(
       agentType,
       source,
       command: window.command || undefined,
+      slot: window.slot || undefined,
       model: tuiMetadata?.model,
       reasoningEffort: tuiMetadata?.reasoningEffort,
       serviceTier: tuiMetadata?.serviceTier,

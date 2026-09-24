@@ -36,6 +36,8 @@ import {
   SESSION_NAME_ERROR,
 } from './validators'
 import type { Session, SessionStatus } from '../shared/types'
+import { DEFAULT_SLOT_ID } from '../shared/slots'
+import { SLOT_WINDOW_OPTION } from './workspaceSlots'
 
 interface WindowInfo {
   id: string
@@ -44,6 +46,7 @@ interface WindowInfo {
   activity: number
   creation: number
   command: string
+  slot: string
 }
 
 type TmuxRunner = (args: string[]) => string
@@ -79,6 +82,7 @@ const WINDOW_LIST_FORMAT = buildTmuxFormat([
   '#{window_activity}',
   '#{window_creation_time}',
   '#{pane_start_command}',
+  '#{@agentboard_slot}',
 ])
 const WINDOW_LIST_FORMAT_FALLBACK = buildTmuxFormat([
   '#{window_id}',
@@ -87,6 +91,7 @@ const WINDOW_LIST_FORMAT_FALLBACK = buildTmuxFormat([
   '#{window_activity}',
   '#{window_activity}',
   '#{pane_current_command}',
+  '#{@agentboard_slot}',
 ])
 const WINDOW_INFO_FORMAT = buildTmuxFormat([
   '#{session_name}',
@@ -565,7 +570,7 @@ export class SessionManager {
     projectPath: string,
     name?: string,
     command?: string,
-    options?: { excludeSessionId?: string }
+    options?: { excludeSessionId?: string; slot?: string }
   ): Session {
     const sessionExisted = this.sessionExists()
 
@@ -681,7 +686,7 @@ export class SessionManager {
       }
 
       if (created) {
-        return created
+        return this.tagWindowSlot(created, options?.slot)
       }
 
       // Window not visible yet - wait and retry (except on last attempt)
@@ -691,6 +696,13 @@ export class SessionManager {
     }
 
     throw new Error('Failed to create tmux window')
+  }
+
+  /** Record the creating workspace slot on the window so every listing reports it. */
+  private tagWindowSlot(session: Session, slot: string | undefined): Session {
+    if (!slot || slot === DEFAULT_SLOT_ID) return session
+    this.setWindowOption(session.tmuxWindow, SLOT_WINDOW_OPTION, slot)
+    return { ...session, slot }
   }
 
   setWindowOption(tmuxWindow: string, option: string, value: string): void {
@@ -834,6 +846,7 @@ export class SessionManager {
           agentType,
           source,
           command: window.command || undefined,
+          slot: window.slot || undefined,
           model: tuiMetadata?.model,
           reasoningEffort: tuiMetadata?.reasoningEffort,
           serviceTier: tuiMetadata?.serviceTier,
@@ -926,12 +939,12 @@ export class SessionManager {
 }
 
 function parseWindow(line: string): WindowInfo | null {
-  const parts = splitTmuxFields(line, 6)
+  const parts = splitTmuxFields(line, 7)
   if (!parts) {
     return null
   }
 
-  const [id, name, panePath, activityRaw, creationRaw, command] = parts
+  const [id, name, panePath, activityRaw, creationRaw, command, slot] = parts
   const activity = Number.parseInt(activityRaw || '0', 10)
   const creation = Number.parseInt(creationRaw || '0', 10)
 
@@ -942,6 +955,7 @@ function parseWindow(line: string): WindowInfo | null {
     activity: Number.isNaN(activity) ? 0 : activity,
     creation: Number.isNaN(creation) ? 0 : creation,
     command: normalizePaneStartCommand(command || ''),
+    slot: slot || '',
   }
 }
 

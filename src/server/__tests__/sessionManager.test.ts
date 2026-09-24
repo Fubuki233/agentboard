@@ -25,6 +25,7 @@ interface WindowState {
   activity: number
   creation?: number
   command: string
+  slot?: string
 }
 
 interface SessionState {
@@ -202,6 +203,7 @@ function createTmuxRunner(sessions: SessionState[], baseIndex = 0) {
             window.activity,
             window.creation ?? window.activity,
             window.command,
+            window.slot ?? '',
           ])
         )
         .join('\n')
@@ -892,6 +894,7 @@ describe('SessionManager', () => {
             '1700000000',
             '1700000000',
             'tail',
+            '',
           ]),
           buildTmuxRow([
             '1',
@@ -900,6 +903,7 @@ describe('SessionManager', () => {
             '1700000000',
             '1700000000',
             'claude',
+            '',
           ]),
         ].join('\n')
       }

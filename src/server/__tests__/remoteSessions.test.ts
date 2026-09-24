@@ -26,8 +26,8 @@ describe('parseTmuxWindows', () => {
 
   test('parses valid tmux output with multiple windows', () => {
     const output = [
-      joinTmuxFields(['main', '0', '@1', 'window-name', '/home/user/project', '1706745600', '1706745000', 'claude']),
-      joinTmuxFields(['main', '1', '@2', 'editor', '/home/user/code', '1706745700', '1706745100', 'vim']),
+      joinTmuxFields(['main', '0', '@1', 'window-name', '/home/user/project', '1706745600', '1706745000', 'claude', '']),
+      joinTmuxFields(['main', '1', '@2', 'editor', '/home/user/code', '1706745700', '1706745100', 'vim', '']),
     ].join('\n')
 
     const sessions = parseTmuxWindows('remote-host', output, defaultPrefix, noPrefixes)
@@ -50,9 +50,9 @@ describe('parseTmuxWindows', () => {
 
   test('unwraps bash -lc/-lic wrappers from pane_start_command', () => {
     const output = [
-      joinTmuxFields(['main', '0', '@1', 'window-name', '/home/user/project', '1706745600', '1706745000', 'bash -lic claude']),
-      joinTmuxFields(['main', '1', '@2', 'editor', '/home/user/code', '1706745700', '1706745100', "bash -lc 'claude --model opus'"]),
-      joinTmuxFields(['main', '2', '@3', 'shell', '/home/user', '1706745800', '1706745200', 'bash -lic bash']),
+      joinTmuxFields(['main', '0', '@1', 'window-name', '/home/user/project', '1706745600', '1706745000', 'bash -lic claude', '']),
+      joinTmuxFields(['main', '1', '@2', 'editor', '/home/user/code', '1706745700', '1706745100', "bash -lc 'claude --model opus'", '']),
+      joinTmuxFields(['main', '2', '@3', 'shell', '/home/user', '1706745800', '1706745200', 'bash -lic bash', '']),
     ].join('\n')
 
     const sessions = parseTmuxWindows('remote-host', output, defaultPrefix, noPrefixes)
@@ -71,9 +71,9 @@ describe('parseTmuxWindows', () => {
   test('unwraps double-quoted pane_start_command from tmux', () => {
     // Some tmux versions wrap #{pane_start_command} in double quotes
     const output = [
-      joinTmuxFields(['main', '0', '@1', 'window-name', '/home/user/project', '1706745600', '1706745000', '"bash -lic claude"']),
-      joinTmuxFields(['main', '1', '@2', 'editor', '/home/user/code', '1706745700', '1706745100', '"bash -lic \'claude --model opus\'"']),
-      joinTmuxFields(['main', '2', '@3', 'shell', '/home/user', '1706745800', '1706745200', '"claude"']),
+      joinTmuxFields(['main', '0', '@1', 'window-name', '/home/user/project', '1706745600', '1706745000', '"bash -lic claude"', '']),
+      joinTmuxFields(['main', '1', '@2', 'editor', '/home/user/code', '1706745700', '1706745100', '"bash -lic \'claude --model opus\'"', '']),
+      joinTmuxFields(['main', '2', '@3', 'shell', '/home/user', '1706745800', '1706745200', '"claude"', '']),
     ].join('\n')
 
     const sessions = parseTmuxWindows('remote-host', output, defaultPrefix, noPrefixes)
@@ -93,7 +93,7 @@ describe('parseTmuxWindows', () => {
   test('skips malformed lines with fewer than 8 fields', () => {
     const output = [
       'incomplete\tline\tonly',
-      joinTmuxFields(['main', '0', '@1', 'window', '/path', '1706745600', '1706745000', 'claude']),
+      joinTmuxFields(['main', '0', '@1', 'window', '/path', '1706745600', '1706745000', 'claude', '']),
       'also\tincomplete',
     ].join('\n')
 
@@ -115,7 +115,7 @@ describe('parseTmuxWindows', () => {
 
   test('handles lines with empty optional fields', () => {
     // Empty window name and command
-    const output = joinTmuxFields(['session', '0', '@1', '', '/path', '1706745600', '1706745000', ''])
+    const output = joinTmuxFields(['session', '0', '@1', '', '/path', '1706745600', '1706745000', '', ''])
 
     const sessions = parseTmuxWindows('host', output, defaultPrefix, noPrefixes)
 
@@ -125,7 +125,7 @@ describe('parseTmuxWindows', () => {
   })
 
   test('uses fallback timestamp for invalid activity/created values', () => {
-    const output = joinTmuxFields(['session', '0', '@1', 'window', '/path', 'invalid', 'badtime', 'claude'])
+    const output = joinTmuxFields(['session', '0', '@1', 'window', '/path', 'invalid', 'badtime', 'claude', ''])
 
     const before = Date.now()
     const sessions = parseTmuxWindows('host', output, defaultPrefix, noPrefixes)
@@ -144,11 +144,11 @@ describe('parseTmuxWindows', () => {
   test('filters proxy sessions using tmuxSessionPrefix, not broad includes', () => {
     const output = [
       // This IS a proxy session for prefix "agentboard"
-      joinTmuxFields(['agentboard-ws-abc123', '0', '@1', 'proxy', '/tmp', '1706745600', '1706745000', 'ssh']),
+      joinTmuxFields(['agentboard-ws-abc123', '0', '@1', 'proxy', '/tmp', '1706745600', '1706745000', 'ssh', '']),
       // This is NOT a proxy session — legitimate session name containing "-ws-"
-      joinTmuxFields(['my-ws-project', '0', '@2', 'work', '/home/user', '1706745600', '1706745000', 'claude']),
+      joinTmuxFields(['my-ws-project', '0', '@2', 'work', '/home/user', '1706745600', '1706745000', 'claude', '']),
       // Normal session
-      joinTmuxFields(['dev', '0', '@3', 'dev-win', '/home/user/dev', '1706745600', '1706745000', 'claude']),
+      joinTmuxFields(['dev', '0', '@3', 'dev-win', '/home/user/dev', '1706745600', '1706745000', 'claude', '']),
     ].join('\n')
 
     const sessions = parseTmuxWindows('host', output, 'agentboard', noPrefixes)
@@ -160,9 +160,9 @@ describe('parseTmuxWindows', () => {
 
   test('filters proxy sessions with custom tmuxSessionPrefix', () => {
     const output = [
-      joinTmuxFields(['myboard-ws-conn1', '0', '@1', 'proxy', '/tmp', '1706745600', '1706745000', 'ssh']),
-      joinTmuxFields(['agentboard-ws-conn2', '0', '@2', 'proxy2', '/tmp', '1706745600', '1706745000', 'ssh']),
-      joinTmuxFields(['main', '0', '@3', 'work', '/home/user', '1706745600', '1706745000', 'claude']),
+      joinTmuxFields(['myboard-ws-conn1', '0', '@1', 'proxy', '/tmp', '1706745600', '1706745000', 'ssh', '']),
+      joinTmuxFields(['agentboard-ws-conn2', '0', '@2', 'proxy2', '/tmp', '1706745600', '1706745000', 'ssh', '']),
+      joinTmuxFields(['main', '0', '@3', 'work', '/home/user', '1706745600', '1706745000', 'claude', '']),
     ].join('\n')
 
     // With prefix "myboard", only myboard-ws-* is filtered
@@ -175,9 +175,9 @@ describe('parseTmuxWindows', () => {
 
   test('includes all sessions when discoverPrefixes is empty', () => {
     const output = [
-      joinTmuxFields(['agentboard', '0', '@1', 'main-win', '/home', '1706745600', '1706745000', 'claude']),
-      joinTmuxFields(['dev-project', '0', '@2', 'dev-win', '/home', '1706745600', '1706745000', 'claude']),
-      joinTmuxFields(['random', '0', '@3', 'rand-win', '/home', '1706745600', '1706745000', 'vim']),
+      joinTmuxFields(['agentboard', '0', '@1', 'main-win', '/home', '1706745600', '1706745000', 'claude', '']),
+      joinTmuxFields(['dev-project', '0', '@2', 'dev-win', '/home', '1706745600', '1706745000', 'claude', '']),
+      joinTmuxFields(['random', '0', '@3', 'rand-win', '/home', '1706745600', '1706745000', 'vim', '']),
     ].join('\n')
 
     const sessions = parseTmuxWindows('host', output, 'agentboard', [])
@@ -187,10 +187,10 @@ describe('parseTmuxWindows', () => {
 
   test('filters by discoverPrefixes, always includes tmuxSessionPrefix session', () => {
     const output = [
-      joinTmuxFields(['agentboard', '0', '@1', 'main-win', '/home', '1706745600', '1706745000', 'claude']),
-      joinTmuxFields(['dev-project', '0', '@2', 'dev-win', '/home', '1706745600', '1706745000', 'claude']),
-      joinTmuxFields(['billy-work', '0', '@3', 'billy-win', '/home', '1706745600', '1706745000', 'claude']),
-      joinTmuxFields(['random', '0', '@4', 'rand-win', '/home', '1706745600', '1706745000', 'vim']),
+      joinTmuxFields(['agentboard', '0', '@1', 'main-win', '/home', '1706745600', '1706745000', 'claude', '']),
+      joinTmuxFields(['dev-project', '0', '@2', 'dev-win', '/home', '1706745600', '1706745000', 'claude', '']),
+      joinTmuxFields(['billy-work', '0', '@3', 'billy-win', '/home', '1706745600', '1706745000', 'claude', '']),
+      joinTmuxFields(['random', '0', '@4', 'rand-win', '/home', '1706745600', '1706745000', 'vim', '']),
     ].join('\n')
 
     const sessions = parseTmuxWindows('host', output, 'agentboard', ['dev-', 'billy-'])
@@ -201,10 +201,10 @@ describe('parseTmuxWindows', () => {
 
   test('excludes proxy sessions and non-matching sessions together', () => {
     const output = [
-      joinTmuxFields(['agentboard', '0', '@1', 'main-win', '/home', '1706745600', '1706745000', 'claude']),
-      joinTmuxFields(['agentboard-ws-abc', '0', '@2', 'proxy', '/tmp', '1706745600', '1706745000', 'ssh']),
-      joinTmuxFields(['dev-project', '0', '@3', 'dev-win', '/home', '1706745600', '1706745000', 'claude']),
-      joinTmuxFields(['unrelated', '0', '@4', 'other', '/home', '1706745600', '1706745000', 'vim']),
+      joinTmuxFields(['agentboard', '0', '@1', 'main-win', '/home', '1706745600', '1706745000', 'claude', '']),
+      joinTmuxFields(['agentboard-ws-abc', '0', '@2', 'proxy', '/tmp', '1706745600', '1706745000', 'ssh', '']),
+      joinTmuxFields(['dev-project', '0', '@3', 'dev-win', '/home', '1706745600', '1706745000', 'claude', '']),
+      joinTmuxFields(['unrelated', '0', '@4', 'other', '/home', '1706745600', '1706745000', 'vim', '']),
     ].join('\n')
 
     const sessions = parseTmuxWindows('host', output, 'agentboard', ['dev-'])
@@ -223,6 +223,7 @@ describe('parseTmuxWindows', () => {
       '1706745600',
       '1706745000',
       'codex ||| --search',
+      '',
     ])
 
     const sessions = parseTmuxWindows('host', output, 'agentboard', noPrefixes)

@@ -38,6 +38,8 @@ export interface Session {
   remote?: boolean
   /** Unix account that owns the tmux server backing this session. */
   systemUser?: string
+  /** Workspace slot that created the window; absent means the default slot. */
+  slot?: string
   command?: string
   /** Concrete model parsed from the native agent TUI. */
   model?: string
@@ -67,6 +69,8 @@ export interface AgentSession {
   lastUserMessage?: string
   isPinned?: boolean
   lastResumeError?: string
+  /** Workspace slot of the window this log ran in; absent means the default slot. */
+  slot?: string
 }
 
 export interface HostStatus {
@@ -162,13 +166,14 @@ export type ServerMessage =
       scrollPosition?: number
       paneHeight?: number
     }
-  | { type: 'server-config'; remoteAllowControl: boolean; remoteAllowAttach: boolean; hostLabel: string; preferWindowName: boolean; clientLogLevel?: string; systemUsers?: string[]; systemUser?: string }
+  | { type: 'server-config'; remoteAllowControl: boolean; remoteAllowAttach: boolean; hostLabel: string; preferWindowName: boolean; clientLogLevel?: string; systemUsers?: string[]; systemUser?: string; slot?: string }
   | { type: 'pong'; seq?: number }
   | {
       type: 'agent-notification'
       kind: AgentNotificationKind
       sessionId: string
       systemUser: string
+      slot?: string
       title: string
       body: string
     }
