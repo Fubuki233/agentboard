@@ -12,6 +12,14 @@ import { disconnectWebSocket } from '../hooks/useWebSocket'
 import { useSettingsStore } from '../stores/settingsStore'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import LanguageSelect from './LanguageSelect'
+import SlotPicker, { slotDisplayName } from './SlotPicker'
+import type { WorkspaceSlot } from '@shared/slots'
+import {
+  clearSelectedSlot,
+  fetchSlots,
+  getSelectedSlot,
+  setSelectedSlot,
+} from '../lib/workspaceSlot'
 import ConnectionSettingsModal from './ConnectionSettingsModal'
 import {
   isCurrentBackend,
@@ -26,6 +34,16 @@ import {
 } from '../lib/savedLogin'
 
 type GateState = 'loading' | 'authenticated' | 'unauthenticated' | 'error'
+// 'checking' validates the tab's stored slot; 'picking' shows the slot picker.
+type SlotState =
+  | { kind: 'checking' }
+  | { kind: 'picking' }
+  | { kind: 'selected'; slot: WorkspaceSlot }
+
+function reloadApp() {
+  disconnectWebSocket()
+  window.location.reload()
+}
 
 export default function AuthGate() {
   const { t } = useAppTranslation()
@@ -44,8 +62,10 @@ export default function AuthGate() {
   const autoLoginAttemptedRef = useRef(false)
   const autoLoginBlockedRef = useRef(false)
   const loginInFlightRef = useRef(false)
+  const [slotState, setSlotState] = useState<SlotState>({ kind: 'checking' })
   const selectedSystemUser = useSettingsStore((state) => state.selectedSystemUser)
   const setSelectedSystemUser = useSettingsStore((state) => state.setSelectedSystemUser)
+  const activeSystemUser = selectedSystemUser ?? status?.defaultSystemUser ?? ''
 
   const applyAvailableSystemUser = useCallback((nextStatus: AuthStatusResponse) => {
     const current = useSettingsStore.getState().selectedSystemUser
@@ -92,6 +112,34 @@ export default function AuthGate() {
   }, [refresh])
 
   useEffect(() => {
+    if (gateState !== 'authenticated' || slotState.kind !== 'checking') return
+    const storedSlot = getSelectedSlot()
+    if (!storedSlot) {
+      setSlotState({ kind: 'picking' })
+      return
+    }
+    let cancelled = false
+    // Confirm the tab's slot still exists before connecting with it.
+    fetchSlots(activeSystemUser)
+      .then((slots) => {
+        if (cancelled) return
+        const slot = slots.find((item) => item.id === storedSlot)
+        if (slot) {
+          setSlotState({ kind: 'selected', slot })
+        } else {
+          clearSelectedSlot()
+          setSlotState({ kind: 'picking' })
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setSlotState({ kind: 'picking' })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [activeSystemUser, gateState, slotState.kind])
+
+  useEffect(() => {
     const handleAuthRequired = () => {
       disconnectWebSocket()
       autoLoginAttemptedRef.current = false
@@ -133,6 +181,9 @@ export default function AuthGate() {
       applyAvailableSystemUser(nextStatus)
       setStatus(nextStatus)
       setPassword('')
+      // Every sign-in starts at the slot picker, like choosing a profile.
+      clearSelectedSlot()
+      setSlotState({ kind: 'picking' })
       setGateState('authenticated')
     } catch (cause) {
       if (automatic) {
@@ -175,6 +226,8 @@ export default function AuthGate() {
     setError(null)
     try {
       await logout()
+      clearSelectedSlot()
+      setSlotState({ kind: 'checking' })
       autoLoginAttemptedRef.current = true
       autoLoginBlockedRef.current = true
       await disableAutomaticLogin()
@@ -193,17 +246,45 @@ export default function AuthGate() {
     }
   }, [t])
 
-  if (gateState === 'authenticated') {
+  if (gateState === 'authenticated' && slotState.kind !== 'selected') {
+    if (slotState.kind === 'checking') {
+      return (
+        <main className="flex min-h-[100dvh] w-full items-center justify-center bg-base" role="status" aria-label={t('slots.loading')}>
+          <div className="h-px w-48 overflow-hidden bg-border">
+            <div className="h-full w-1/3 bg-accent motion-safe:animate-pulse" />
+          </div>
+        </main>
+      )
+    }
+    return (
+      <SlotPicker
+        systemUser={activeSystemUser}
+        onSelect={(slot) => {
+          setSelectedSlot(slot.id)
+          setSlotState({ kind: 'selected', slot })
+        }}
+        onSignOut={status?.required ? handleSignOut : undefined}
+      />
+    )
+  }
+
+  if (gateState === 'authenticated' && slotState.kind === 'selected') {
     return (
       <>
         <App
           authUsername={status?.required ? status.username : undefined}
           onSignOut={status?.required ? handleSignOut : undefined}
           systemUsers={status?.systemUsers ?? []}
-          systemUser={selectedSystemUser ?? status?.defaultSystemUser}
+          systemUser={activeSystemUser || undefined}
           onSystemUserChange={() => {
-            disconnectWebSocket()
-            window.location.reload()
+            // Slots belong to a server user, so a new user starts at the picker.
+            clearSelectedSlot()
+            reloadApp()
+          }}
+          slotName={slotDisplayName(slotState.slot, t('slots.defaultName'))}
+          onSwitchSlot={() => {
+            clearSelectedSlot()
+            reloadApp()
           }}
         />
         {error && (

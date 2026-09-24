@@ -57,6 +57,9 @@ interface AppProps {
   systemUsers?: string[]
   systemUser?: string
   onSystemUserChange?: (username: string) => void
+  /** Display name of the workspace slot this tab works in. */
+  slotName?: string
+  onSwitchSlot?: () => void
 }
 
 export default function App({
@@ -65,6 +68,8 @@ export default function App({
   systemUsers = [],
   systemUser,
   onSystemUserChange,
+  slotName,
+  onSwitchSlot,
 }: AppProps = {}) {
   const { t } = useAppTranslation()
   const [isModalOpen, setIsModalOpen] = useState(false)
@@ -1057,6 +1062,8 @@ export default function App({
           tailscaleIp={serverInfo?.tailscaleIp ?? null}
           authUsername={authUsername}
           systemUser={systemUser}
+          slotName={slotName}
+          onSwitchSlot={onSwitchSlot}
           onSignOut={onSignOut}
         />
         <SessionList
@@ -1145,6 +1152,8 @@ export default function App({
         systemUsers={systemUsers}
         systemUser={systemUser}
         onSystemUserChange={onSystemUserChange}
+        slotName={slotName}
+        onSwitchSlot={onSwitchSlot}
       />
 
       <ToastViewport />

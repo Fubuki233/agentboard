@@ -14,6 +14,8 @@ interface HeaderProps {
   tailscaleIp: string | null
   authUsername?: string
   systemUser?: string
+  slotName?: string
+  onSwitchSlot?: () => void
   onSignOut?: () => void
 }
 
@@ -31,6 +33,8 @@ export default function Header({
   tailscaleIp,
   authUsername,
   systemUser,
+  slotName,
+  onSwitchSlot,
   onSignOut,
 }: HeaderProps) {
   const { t } = useAppTranslation()
@@ -58,6 +62,18 @@ export default function Header({
             <span className="font-mono text-[10px] text-secondary" title={t('header.serverUser')}>
               {systemUser}
             </span>
+          )}
+          {slotName && (
+            <button
+              type="button"
+              onClick={onSwitchSlot}
+              disabled={!onSwitchSlot}
+              className="max-w-[8rem] truncate rounded border border-border px-1.5 py-0.5 text-[10px] text-secondary transition-colors hover:bg-hover hover:text-primary disabled:cursor-default"
+              title={t('header.switchSlot', { name: slotName })}
+              aria-label={t('header.switchSlot', { name: slotName })}
+            >
+              {slotName}
+            </button>
           )}
           {tailscaleIp && (
             <button

@@ -46,6 +46,8 @@ interface SettingsModalProps {
   systemUsers?: string[]
   systemUser?: string
   onSystemUserChange?: (username: string) => void
+  slotName?: string
+  onSwitchSlot?: () => void
 }
 
 export default function SettingsModal({
@@ -56,6 +58,8 @@ export default function SettingsModal({
   systemUsers = EMPTY_SYSTEM_USERS,
   systemUser,
   onSystemUserChange,
+  slotName,
+  onSwitchSlot,
 }: SettingsModalProps) {
   const { t, i18n } = useAppTranslation()
   const selectedSystemUser = useSettingsStore((state) => state.selectedSystemUser)
@@ -599,6 +603,17 @@ export default function SettingsModal({
               <p className="mt-1.5 text-[10px] leading-4 text-muted">
                 {t('settings.serverUserHelp')}
               </p>
+            </div>
+          )}
+          {slotName && onSwitchSlot && (
+            <div className="flex items-center justify-between gap-3 border-b border-border pb-4">
+              <div className="min-w-0">
+                <span className="block text-xs text-secondary">{t('settings.workspaceSlot')}</span>
+                <span className="block truncate text-sm text-primary">{slotName}</span>
+              </div>
+              <button type="button" className="btn h-8 shrink-0 px-3 text-xs" onClick={onSwitchSlot}>
+                {t('settings.switchSlot')}
+              </button>
             </div>
           )}
           <div>

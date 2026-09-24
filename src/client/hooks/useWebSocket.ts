@@ -37,6 +37,7 @@ import { clientLog } from '../utils/clientLog'
 import { notifyAuthRequired } from '../lib/auth'
 import { useSettingsStore } from '../stores/settingsStore'
 import { appPath } from '../lib/basePath'
+import { getSelectedSlot } from '../lib/workspaceSlot'
 
 type MessageListener = (message: ServerMessage) => void
 
@@ -178,10 +179,12 @@ export class WebSocketManager {
 
     const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
     const selectedSystemUser = useSettingsStore.getState().selectedSystemUser
-    const systemUserQuery = selectedSystemUser
-      ? `?systemUser=${encodeURIComponent(selectedSystemUser)}`
-      : ''
-    const wsUrl = `${scheme}://${window.location.host}${appPath('/ws')}${systemUserQuery}`
+    const selectedSlot = getSelectedSlot()
+    const params = new URLSearchParams()
+    if (selectedSystemUser) params.set('systemUser', selectedSystemUser)
+    if (selectedSlot) params.set('slot', selectedSlot)
+    const query = params.toString()
+    const wsUrl = `${scheme}://${window.location.host}${appPath('/ws')}${query ? `?${query}` : ''}`
     clientLog('ws_connect', { url: wsUrl, resume: this.isResumeAttempt, ...this.wsSnap() }, 'info')
 
     const ws = new WebSocket(wsUrl)
