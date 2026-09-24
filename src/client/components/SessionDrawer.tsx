@@ -8,6 +8,7 @@ import { useEffect, useRef } from 'react'
 import { useReducedMotion } from 'motion/react'
 import type { AgentSession, Session } from '@shared/types'
 import SessionList from './SessionList'
+import SwitchHorizontal01Icon from '@untitledui-icons/react/line/esm/SwitchHorizontal01Icon'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 
 interface SessionDrawerProps {
@@ -26,6 +27,8 @@ interface SessionDrawerProps {
   onHibernate?: (sessionId: string) => void
   onMoveToHistory?: (sessionId: string) => void
   onNewSession: () => boolean | void
+  slotName?: string
+  onSwitchSlot?: () => void
   loading: boolean
   error: string | null
 }
@@ -46,6 +49,8 @@ export default function SessionDrawer({
   onHibernate,
   onMoveToHistory,
   onNewSession,
+  slotName,
+  onSwitchSlot,
   loading,
   error,
 }: SessionDrawerProps) {
@@ -184,6 +189,19 @@ export default function SessionDrawer({
           className="shrink-0 border-t border-border px-2 pt-2"
           style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom, 0.5rem))' }}
         >
+          {onSwitchSlot && (
+            <button
+              type="button"
+              onClick={onSwitchSlot}
+              className="btn mb-2 flex w-full items-center justify-between gap-2 py-2 text-sm"
+            >
+              <span className="flex min-w-0 items-center gap-2">
+                <SwitchHorizontal01Icon width={14} height={14} className="shrink-0" />
+                <span className="truncate">{t('settings.switchSlot')}</span>
+              </span>
+              {slotName && <span className="max-w-[45%] truncate text-xs text-muted">{slotName}</span>}
+            </button>
+          )}
           <button
             onClick={() => {
               if (onNewSession() !== false) onClose()

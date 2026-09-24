@@ -30,6 +30,7 @@ import Copy01Icon from '@untitledui-icons/react/line/esm/Copy01Icon'
 import Edit05Icon from '@untitledui-icons/react/line/esm/Edit05Icon'
 import Moon01Icon from '@untitledui-icons/react/line/esm/Moon01Icon'
 import Settings01Icon from '@untitledui-icons/react/line/esm/Settings01Icon'
+import SwitchHorizontal01Icon from '@untitledui-icons/react/line/esm/SwitchHorizontal01Icon'
 import SunIcon from '@untitledui-icons/react/line/esm/SunIcon'
 import { FolderIcon } from './LocalIcons'
 import { useAppTranslation } from '../i18n/useAppTranslation'
@@ -67,6 +68,9 @@ interface TerminalProps {
   authUsername?: string
   systemUser?: string
   onSignOut?: () => void
+  /** Current workspace slot; onSwitchSlot returns to the slot picker. */
+  slotName?: string
+  onSwitchSlot?: () => void
   loading?: boolean
   error?: string | null
 }
@@ -110,6 +114,8 @@ export default function Terminal({
   authUsername,
   systemUser,
   onSignOut,
+  slotName,
+  onSwitchSlot,
   loading = false,
   error = null,
 }: TerminalProps) {
@@ -1347,7 +1353,7 @@ export default function Terminal({
           </button>
 
           {/* Session actions menu */}
-          {(session || onSignOut) && (
+          {(session || onSignOut || onSwitchSlot) && (
             <div className="relative" ref={moreMenuRef}>
               <button
                 onClick={() => setShowMoreMenu(!showMoreMenu)}
@@ -1411,6 +1417,22 @@ export default function Terminal({
                     >
                       <XCloseIcon width={14} height={14} />
                       {t('terminal.killConfirmTitle')}
+                    </button>
+                  )}
+                  {onSwitchSlot && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreMenu(false)
+                        onSwitchSlot()
+                      }}
+                      className="flex min-h-[44px] w-full items-center justify-between gap-2 border-t border-border px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary"
+                    >
+                      <span className="flex items-center gap-2 whitespace-nowrap">
+                        <SwitchHorizontal01Icon width={14} height={14} />
+                        {t('settings.switchSlot')}
+                      </span>
+                      {slotName && <span className="max-w-[80px] truncate text-[10px] text-muted">{slotName}</span>}
                     </button>
                   )}
                   {onSignOut && (
@@ -1649,6 +1671,8 @@ export default function Terminal({
           onHibernate={onHibernateSession}
           onMoveToHistory={onMoveToHistory}
           onNewSession={onNewSession}
+          slotName={slotName}
+          onSwitchSlot={onSwitchSlot}
           loading={loading}
           error={error}
         />

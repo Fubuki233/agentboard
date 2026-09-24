@@ -4,6 +4,7 @@ import { useSettingsStore } from '../stores/settingsStore'
 import { PlusIcon } from '@untitledui-icons/react/line'
 import Copy01Icon from '@untitledui-icons/react/line/esm/Copy01Icon'
 import Settings02Icon from '@untitledui-icons/react/line/esm/Settings02Icon'
+import SwitchHorizontal01Icon from '@untitledui-icons/react/line/esm/SwitchHorizontal01Icon'
 import { getEffectiveModifier, getModifierDisplay } from '../utils/device'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 
@@ -68,11 +69,12 @@ export default function Header({
               type="button"
               onClick={onSwitchSlot}
               disabled={!onSwitchSlot}
-              className="max-w-[8rem] truncate rounded border border-border px-1.5 py-0.5 text-[10px] text-secondary transition-colors hover:bg-hover hover:text-primary disabled:cursor-default"
+              className="flex max-w-[8rem] items-center gap-1 rounded border border-border px-1.5 py-0.5 text-[10px] text-secondary transition-colors hover:bg-hover hover:text-primary disabled:cursor-default"
               title={t('header.switchSlot', { name: slotName })}
               aria-label={t('header.switchSlot', { name: slotName })}
             >
-              {slotName}
+              <span className="truncate">{slotName}</span>
+              {onSwitchSlot && <SwitchHorizontal01Icon width={10} height={10} className="shrink-0" />}
             </button>
           )}
           {tailscaleIp && (

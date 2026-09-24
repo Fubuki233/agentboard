@@ -1114,6 +1114,8 @@ export default function App({
         authUsername={authUsername}
         systemUser={systemUser}
         onSignOut={onSignOut}
+        slotName={slotName}
+        onSwitchSlot={onSwitchSlot}
         onResumeSession={handleResumeSession}
         onHibernateSession={handleHibernateSession}
         onMoveToHistory={handleMoveToHistory}
