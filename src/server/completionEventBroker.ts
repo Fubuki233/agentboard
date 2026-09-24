@@ -4,12 +4,15 @@
 // asking for input). Completions come from agent logs via recordCompletion();
 // pane-status transitions only stand in for sessions without a turn log.
 import type { AgentNotificationKind, Session } from '../shared/types'
+import { getSessionSlotId } from '../shared/slots'
 
 export interface CompletionEvent {
   id: number
   kind: AgentNotificationKind
   sessionId: string
   systemUser: string
+  /** Workspace slot of the session; feeds can be narrowed to one slot. */
+  slot: string
   title: string
   body: string
 }
@@ -21,6 +24,7 @@ export interface CompletionEventFeed {
 
 interface CompletionWaiter {
   systemUser: string
+  slot?: string
   after: number
   resolve: (feed: CompletionEventFeed) => void
   timeout: ReturnType<typeof setTimeout>
@@ -94,6 +98,7 @@ export class CompletionEventBroker {
       kind,
       sessionId: session.id,
       systemUser,
+      slot: getSessionSlotId(session),
       title: session.agentSessionName?.trim() || session.name.trim() || 'Agentboard',
       body: session.activitySummary?.trim() || DEFAULT_BODY[kind],
     }
@@ -120,13 +125,17 @@ export class CompletionEventBroker {
     }
   }
 
-  read(systemUser: string, after?: number): CompletionEventFeed {
+  /** Events for one system user, optionally narrowed to a workspace slot. */
+  read(systemUser: string, after?: number, slot?: string): CompletionEventFeed {
     const cursor = this.nextId - 1
     if (after === undefined) return { cursor, events: [] }
     return {
       cursor,
       events: this.events.filter(
-        (event) => event.systemUser === systemUser && event.id > after
+        (event) =>
+          event.systemUser === systemUser &&
+          (slot === undefined || event.slot === slot) &&
+          event.id > after
       ),
     }
   }
@@ -135,9 +144,10 @@ export class CompletionEventBroker {
     systemUser: string,
     after: number,
     signal?: AbortSignal,
-    timeoutMs = 25_000
+    timeoutMs = 25_000,
+    slot?: string
   ): Promise<CompletionEventFeed> {
-    const immediate = this.read(systemUser, after)
+    const immediate = this.read(systemUser, after, slot)
     if (immediate.events.length > 0 || after > immediate.cursor || signal?.aborted) {
       return Promise.resolve(immediate)
     }
@@ -145,6 +155,7 @@ export class CompletionEventBroker {
     return new Promise((resolve) => {
       const waiter: CompletionWaiter = {
         systemUser,
+        slot,
         after,
         resolve,
         timeout: setTimeout(() => this.finishWaiter(waiter), timeoutMs),
@@ -160,7 +171,7 @@ export class CompletionEventBroker {
 
   private flushWaiters(): void {
     for (const waiter of Array.from(this.waiters)) {
-      if (this.read(waiter.systemUser, waiter.after).events.length > 0) {
+      if (this.read(waiter.systemUser, waiter.after, waiter.slot).events.length > 0) {
         this.finishWaiter(waiter)
       }
     }
@@ -172,7 +183,7 @@ export class CompletionEventBroker {
     if (waiter.signal && waiter.onAbort) {
       waiter.signal.removeEventListener('abort', waiter.onAbort)
     }
-    waiter.resolve(this.read(waiter.systemUser, waiter.after))
+    waiter.resolve(this.read(waiter.systemUser, waiter.after, waiter.slot))
   }
 
   private sessionKey(sessionId: string, systemUser: string): string {

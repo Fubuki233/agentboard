@@ -2,6 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, test, mock } from 'b
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
+import { Database } from 'bun:sqlite'
 import type { Session, ServerMessage } from '@shared/types'
 import type { AgentSessionRecord, ClaimCurrentWindowPatch } from '../../db'
 import { TmuxTimeoutError } from '../../tmuxTimeout'
@@ -141,6 +142,7 @@ function makeRecord(overrides: Partial<AgentSessionRecord> = {}): AgentSessionRe
     lastKnownLogSize: null,
     isCodexExec: false,
     launchCommand: null,
+    slot: null,
     ...overrides,
   }
 }
@@ -372,6 +374,8 @@ mock.module('../../logger', () => ({
 }))
 mock.module('../../db', () => ({
   initDatabase: () => ({
+    db: new Database(':memory:'),
+    clearSlot: () => {},
     getSessionById: (sessionId: string) => dbState.records.get(sessionId) ?? null,
     getSessionByLogPath: (logFilePath: string) =>
       Array.from(dbState.records.values()).find(
@@ -639,6 +643,7 @@ function createWs() {
       clipboardWatchGen: 0,
       authSessionId: null as string | null,
       systemUser: 'test-user',
+      slot: 'default',
     },
     send: (payload: string) => {
       sent.push(JSON.parse(payload) as ServerMessage)
@@ -4845,6 +4850,7 @@ describe('server fetch handlers', () => {
         kind: 'completion',
         sessionId: baseSession.id,
         systemUser: 'test-user',
+        slot: 'default',
         title: 'Background Android delivery',
         body: 'Delivered without the WebView.',
       }],

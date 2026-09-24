@@ -33,6 +33,7 @@ describe('CompletionEventBroker', () => {
         kind: 'completion',
         sessionId: session.id,
         systemUser: 'alice',
+        slot: 'default',
         title: 'Background delivery',
         body: 'The Android listener stayed connected.',
       }],

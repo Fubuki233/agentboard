@@ -25,6 +25,7 @@ const baseRecord: AgentSessionRecord = {
   lastKnownLogSize: null,
   isCodexExec: false,
   launchCommand: null,
+  slot: null,
 }
 
 describe('agentSessions', () => {

@@ -95,6 +95,9 @@ import {
   REMOTE_SYSTEM_USER_PATH_RESOLVE_SCRIPT,
 } from './systemUserPaths'
 import { registerFileManagerRoutes } from './fileManager'
+import { registerSlotRoutes } from './slotRoutes'
+import { createWorkspaceSlotStore, SLOT_WINDOW_OPTION } from './workspaceSlots'
+import { DEFAULT_SLOT_ID, getSessionSlotId, resolveSlotId } from '../shared/slots'
 import { WindowsNotificationService } from './windowsNotification'
 import { CompletionEventBroker } from './completionEventBroker'
 import { TurnCompletionTracker } from './turnCompletionTracker'
@@ -569,6 +572,7 @@ app.use('/api/*', async (c, next) => {
   if (auth.required) c.header('Cache-Control', 'no-store')
 })
 const db = initDatabase()
+const slotStore = createWorkspaceSlotStore(db.db)
 const windowsNotifications = new WindowsNotificationService()
 
 // Read mouse mode setting from DB (default: true)
@@ -711,9 +715,13 @@ interface WSData {
   clipboardWatchGen: number
   authSessionId: string | null
   systemUser: string
+  /** Workspace slot this socket works in; it only sees that slot's sessions. */
+  slot: string
 }
 
 const sockets = new Set<ServerWebSocket<WSData>>()
+// Owner scope (system user + slot) of every broadcast session, so removals
+// reach only the sockets that could see the session.
 const sessionOwnerById = new Map<string, string>()
 const localHostLabel = config.hostLabel
 const CLIPBOARD_BUFFER_POLL_MS = 750
@@ -773,16 +781,45 @@ function canControlSession(session: Session): boolean {
 }
 
 function canSocketAccessSession(ws: ServerWebSocket<WSData>, session: Session): boolean {
-  return sessionBelongsToSystemUser(
-    session,
-    ws.data.systemUser,
-    config.localSystemUser
+  return (
+    sessionBelongsToSystemUser(session, ws.data.systemUser, config.localSystemUser) &&
+    getSessionSlotId(session) === ws.data.slot
   )
 }
 
-function sessionsForSystemUser(username: string): Session[] {
+function sessionsForSystemUser(username: string, slot?: string): Session[] {
   return registry.getAll().filter((session) =>
-    sessionBelongsToSystemUser(session, username, config.localSystemUser)
+    sessionBelongsToSystemUser(session, username, config.localSystemUser) &&
+    (slot === undefined || getSessionSlotId(session) === slot)
+  )
+}
+
+function sessionScopeKey(systemUser: string, slot: string): string {
+  return `${systemUser}\u0000${slot}`
+}
+
+function sessionOwnerScope(session: Session): string {
+  return sessionScopeKey(
+    getSessionSystemUser(session, config.localSystemUser),
+    getSessionSlotId(session)
+  )
+}
+
+/** Slot of an agent log: its live window's tag wins over the stored value. */
+function agentSessionSlot(record: AgentSessionRecord): string {
+  const live = record.currentWindow ? registry.get(record.currentWindow) : undefined
+  return live ? getSessionSlotId(live) : resolveSlotId(record.slot)
+}
+
+function toSlottedAgentSession(record: AgentSessionRecord): AgentSession {
+  const slot = agentSessionSlot(record)
+  return { ...toAgentSession(record), slot: slot === DEFAULT_SLOT_ID ? undefined : slot }
+}
+
+function socketSeesAgentSession(ws: ServerWebSocket<WSData>, session: AgentSession): boolean {
+  return (
+    ws.data.systemUser === config.localSystemUser &&
+    getSessionSlotId(session) === ws.data.slot
   )
 }
 
@@ -1009,7 +1046,7 @@ const logPoller = new LogPoller(db, registry, {
     updateDormantAgentSessions()
     const session = db.getSessionById(sessionId)
     if (session) {
-      broadcast({ type: 'session-orphaned', session: toAgentSession(session), supersededBy })
+      broadcast({ type: 'session-orphaned', session: toSlottedAgentSession(session), supersededBy })
     }
   },
   onSessionActivated: (sessionId, window) => {
@@ -1018,7 +1055,7 @@ const logPoller = new LogPoller(db, registry, {
     if (session) {
       broadcast({
         type: 'session-activated',
-        session: toAgentSession(session),
+        session: toSlottedAgentSession(session),
         window,
       })
     }
@@ -1055,7 +1092,7 @@ function filterExcludedAgentSessions(sessions: AgentSession[]): AgentSession[] {
 
 function updateActiveAgentSessions() {
   const active = hasConfirmedLocalSessionSnapshot
-    ? db.getActiveSessions().map(toAgentSession)
+    ? db.getActiveSessions().map(toSlottedAgentSession)
     : []
   const current = registry.getAgentSessions()
   registry.setAgentSessions(
@@ -1067,15 +1104,15 @@ function updateActiveAgentSessions() {
 
 function updateDormantAgentSessions() {
   const hibernating = filterExcludedAgentSessions(
-    db.getHibernatingSessions().map(toAgentSession)
+    db.getHibernatingSessions().map(toSlottedAgentSession)
   )
   const history = filterExcludedAgentSessions(
     db.getHistorySessions({ maxAgeHours: runtimeHistoryMaxAgeHours }).map(
-      toAgentSession
+      toSlottedAgentSession
     )
   )
   const active = hasConfirmedLocalSessionSnapshot
-    ? db.getActiveSessions().map(toAgentSession)
+    ? db.getActiveSessions().map(toSlottedAgentSession)
     : []
   registry.setAgentSessions(active, hibernating, history)
 }
@@ -1210,7 +1247,7 @@ export function hydrateSessionsWithAgentSessions(
       // recovered sessions while reconciling old database rows.
       const orphanedSession = db.orphanSession(agentSession.sessionId)
       if (orphanedSession) {
-        orphaned.push(toAgentSession(orphanedSession))
+        orphaned.push(toSlottedAgentSession(orphanedSession))
       }
       continue
     }
@@ -1271,7 +1308,7 @@ export function hydrateSessionsWithAgentSessions(
           hibernate: false,
         })
         if (orphanedSession) {
-          orphaned.push(toAgentSession(orphanedSession))
+          orphaned.push(toSlottedAgentSession(orphanedSession))
         }
         continue
       }
@@ -1297,6 +1334,12 @@ export function hydrateSessionsWithAgentSessions(
     if (agentSession.displayName !== session.name) {
       db.updateSession(agentSession.sessionId, { displayName: session.name })
       agentSession.displayName = session.name
+    }
+    // Remember the window's slot so the log stays in that slot's history.
+    const windowSlot = session.slot ?? null
+    if (agentSession.slot !== windowSlot) {
+      db.updateSession(agentSession.sessionId, { slot: windowSlot })
+      agentSession.slot = windowSlot
     }
     const agentType = session.agentType ?? agentSession.agentType
     return {
@@ -1649,8 +1692,8 @@ completionEvents.observeSessions(
   (session) => getSessionSystemUser(session, config.localSystemUser)
 )
 
-completionEvents.onEvent(({ kind, sessionId, systemUser, title, body }) => {
-  broadcast({ type: 'agent-notification', kind, sessionId, systemUser, title, body })
+completionEvents.onEvent(({ kind, sessionId, systemUser, slot, title, body }) => {
+  broadcast({ type: 'agent-notification', kind, sessionId, systemUser, slot, title, body })
 })
 
 app.get('/api/auth/status', (c) => {
@@ -1871,8 +1914,10 @@ app.get('/api/notifications/completion/events', async (c) => {
 
   c.header('Cache-Control', 'no-store')
   const afterValue = c.req.query('after')
+  const slotQuery = c.req.query('slot')
+  const slot = slotQuery === undefined ? undefined : resolveSlotId(slotQuery)
   if (afterValue === undefined) {
-    return c.json(completionEvents.read(systemUser))
+    return c.json(completionEvents.read(systemUser, undefined, slot))
   }
   if (!/^\d+$/.test(afterValue)) {
     return c.json({ error: 'Invalid completion cursor.' }, 400)
@@ -1883,7 +1928,7 @@ app.get('/api/notifications/completion/events', async (c) => {
   }
 
   return c.json(
-    await completionEvents.wait(systemUser, after, c.req.raw.signal)
+    await completionEvents.wait(systemUser, after, c.req.raw.signal, undefined, slot)
   )
 })
 
@@ -1934,10 +1979,23 @@ app.post('/api/notifications/windows/test', async (c) => {
   })
 })
 
+registerSlotRoutes(app, {
+  store: slotStore,
+  resolveSystemUser: resolveAllowedSystemUser,
+  sessionsForSystemUser: (systemUser) => sessionsForSystemUser(systemUser),
+  onSlotRemoved: (systemUser, slotId) => {
+    // History only exists for the local user; hand it to the default slot so
+    // it stays reachable instead of disappearing with the slot.
+    if (systemUser !== config.localSystemUser) return
+    db.clearSlot(slotId)
+    updateDormantAgentSessions()
+  },
+})
+
 app.get('/api/sessions', (c) => {
   const systemUser = resolveAllowedSystemUser(c.req.query('systemUser'))
   if (!systemUser) return c.json({ error: 'System user is not allowed' }, 403)
-  return c.json(sessionsForSystemUser(systemUser))
+  return c.json(sessionsForSystemUser(systemUser, resolveSlotId(c.req.query('slot'))))
 })
 
 app.get('/api/session-preview/:sessionId', async (c) => {
@@ -2588,6 +2646,10 @@ function serverFetch(req: Request, server: Server<WSData>) {
     if (!systemUser) {
       return securityError('System user is not allowed', 403)
     }
+    const slot = resolveSlotId(url.searchParams.get('slot'))
+    if (!slotStore.has(systemUser, slot)) {
+      return securityError('Workspace slot is not available', 403)
+    }
     if (
       server.upgrade(req, {
         data: {
@@ -2609,6 +2671,7 @@ function serverFetch(req: Request, server: Server<WSData>) {
           clipboardWatchGen: 0,
           authSessionId: identity.sessionId,
           systemUser,
+          slot,
         },
       })
     ) {
@@ -2626,7 +2689,10 @@ const websocketHandlers = {
   perMessageDeflate: true,
   open(ws: ServerWebSocket<WSData>) {
     sockets.add(ws)
-    send(ws, { type: 'sessions', sessions: sessionsForSystemUser(ws.data.systemUser) })
+    send(ws, {
+      type: 'sessions',
+      sessions: sessionsForSystemUser(ws.data.systemUser, ws.data.slot),
+    })
     send(ws, { type: 'host-status', hosts: hostStatusesForSystemUser(ws.data.systemUser) })
     const routedSystemUser = ws.data.systemUser !== config.localSystemUser
     send(ws, {
@@ -2638,13 +2704,16 @@ const websocketHandlers = {
       clientLogLevel: logLevel,
       systemUsers: config.systemUsers,
       systemUser: ws.data.systemUser,
+      slot: ws.data.slot,
     })
     const agentSessions = registry.getAgentSessions()
+    const visible = (list: AgentSession[]) =>
+      list.filter((session) => socketSeesAgentSession(ws, session))
     send(ws, {
       type: 'agent-sessions',
-      active: routedSystemUser ? [] : agentSessions.active,
-      hibernating: routedSystemUser ? [] : agentSessions.hibernating,
-      history: routedSystemUser ? [] : agentSessions.history,
+      active: visible(agentSessions.active),
+      hibernating: visible(agentSessions.hibernating),
+      history: visible(agentSessions.history),
     })
     if (!routedSystemUser) initializePersistentTerminal(ws)
   },
@@ -3025,16 +3094,10 @@ function cleanupTerminals(ws: ServerWebSocket<WSData>) {
 function broadcast(message: ServerMessage) {
   if (message.type === 'sessions') {
     for (const session of message.sessions) {
-      sessionOwnerById.set(
-        session.id,
-        getSessionSystemUser(session, config.localSystemUser)
-      )
+      sessionOwnerById.set(session.id, sessionOwnerScope(session))
     }
   } else if (message.type === 'session-update' || message.type === 'session-created') {
-    sessionOwnerById.set(
-      message.session.id,
-      getSessionSystemUser(message.session, config.localSystemUser)
-    )
+    sessionOwnerById.set(message.session.id, sessionOwnerScope(message.session))
   }
 
   for (const socket of sockets) {
@@ -3051,10 +3114,20 @@ function broadcast(message: ServerMessage) {
         if (!canSocketAccessSession(socket, message.session)) scoped = null
         break
       case 'session-removed':
-        if (sessionOwnerById.get(message.sessionId) !== socket.data.systemUser) scoped = null
+        if (
+          sessionOwnerById.get(message.sessionId) !==
+          sessionScopeKey(socket.data.systemUser, socket.data.slot)
+        ) {
+          scoped = null
+        }
         break
       case 'agent-notification':
-        if (message.systemUser !== socket.data.systemUser) scoped = null
+        if (
+          message.systemUser !== socket.data.systemUser ||
+          resolveSlotId(message.slot) !== socket.data.slot
+        ) {
+          scoped = null
+        }
         break
       case 'host-status':
         scoped = {
@@ -3063,10 +3136,22 @@ function broadcast(message: ServerMessage) {
         }
         break
       case 'agent-sessions':
+        scoped = {
+          type: 'agent-sessions',
+          active: message.active.filter((session) => socketSeesAgentSession(socket, session)),
+          hibernating: message.hibernating.filter((session) => socketSeesAgentSession(socket, session)),
+          history: message.history.filter((session) => socketSeesAgentSession(socket, session)),
+        }
+        break
       case 'agent-sessions-active':
+        scoped = {
+          type: 'agent-sessions-active',
+          active: message.active.filter((session) => socketSeesAgentSession(socket, session)),
+        }
+        break
       case 'session-orphaned':
       case 'session-activated':
-        if (socket.data.systemUser !== config.localSystemUser) scoped = null
+        if (!socketSeesAgentSession(socket, message.session)) scoped = null
         break
       case 'server-config': {
         const routedSystemUser = socket.data.systemUser !== config.localSystemUser
@@ -3076,6 +3161,7 @@ function broadcast(message: ServerMessage) {
           remoteAllowAttach: routedSystemUser || message.remoteAllowAttach,
           systemUsers: config.systemUsers,
           systemUser: socket.data.systemUser,
+          slot: socket.data.slot,
         }
         break
       }
@@ -3136,6 +3222,18 @@ function handleMessage(
     return
   }
 
+  if (
+    message.type === 'session-wake' ||
+    message.type === 'session-hibernate' ||
+    message.type === 'session-move-to-history'
+  ) {
+    const record = db.getSessionById(message.sessionId)
+    if (record && agentSessionSlot(record) !== ws.data.slot) {
+      send(ws, { type: 'error', message: 'Session belongs to another workspace slot' })
+      return
+    }
+  }
+
   switch (message.type) {
     case 'ping':
       send(ws, message.seq != null ? { type: 'pong', seq: message.seq } : { type: 'pong' })
@@ -3168,7 +3266,8 @@ function handleMessage(
           const created = stampLocalSession(sessionManager.createWindow(
             message.projectPath,
             message.name,
-            message.command
+            message.command,
+            { slot: ws.data.slot }
           ))
           // Add session to registry immediately so terminal can attach
           refreshGeneration++
@@ -3425,6 +3524,18 @@ async function handleRemoteCreate(
       })
       return
     }
+    const slot = ws.data.slot
+    if (slot !== DEFAULT_SLOT_ID) {
+      const tagResult = await runRemoteTmux(host, [
+        'set-option', '-w', '-t', `${tmuxSession}:${stableTarget}`, SLOT_WINDOW_OPTION, slot,
+      ], systemUser)
+      if (tagResult.exitCode !== 0) {
+        // An untagged window would leak into the default slot; remove it.
+        await runRemoteTmux(host, ['kill-window', '-t', `${tmuxSession}:${stableTarget}`], systemUser)
+        send(ws, { type: 'error', message: 'Failed to assign the remote window to this workspace slot' })
+        return
+      }
+    }
     const id = buildRemoteSessionId(host, tmuxSession, windowIndex, windowId)
     const createdSession: Session = {
       id,
@@ -3439,6 +3550,7 @@ async function handleRemoteCreate(
       remote: true,
       systemUser: systemUser ?? config.localSystemUser,
       command: windowCommand,
+      slot: slot === DEFAULT_SLOT_ID ? undefined : slot,
     }
 
     protectedRemoteSessionIds.set(createdSession.id, now)
@@ -3779,7 +3891,7 @@ async function handleKill(
         isPinned: false,
       })
       if (orphanedSession) {
-        orphaned.set(agentSessionId, toAgentSession(orphanedSession))
+        orphaned.set(agentSessionId, toSlottedAgentSession(orphanedSession))
       }
     } catch (error) {
       logger.error('session_kill_orphan_update_failed', {
@@ -3933,7 +4045,7 @@ function handleMoveToHistory(
     type: 'session-move-to-history-result',
     sessionId,
     ok: true,
-    session: toAgentSession(updated),
+    session: toSlottedAgentSession(updated),
   })
 
   // Update all active sessions that match (in case of edge cases with multiple windows).
@@ -3975,7 +4087,7 @@ function handleSessionHibernate(
       type: 'session-hibernate-result',
       sessionId,
       ok: true,
-      session: toAgentSession(record),
+      session: toSlottedAgentSession(record),
     })
     return
   }
@@ -4140,7 +4252,7 @@ function handleSessionHibernate(
     type: 'session-hibernate-result',
     sessionId,
     ok: true,
-    session: toAgentSession(updated),
+    session: toSlottedAgentSession(updated),
   })
 
   const remaining = registry.getAll().filter((session) => session.id !== liveSession.id)
@@ -4465,7 +4577,7 @@ function handleSessionWake(
       send(ws, { type: 'session-wake-result', sessionId, ok: true, session: rematched.session })
       broadcast({
         type: 'session-activated',
-        session: toAgentSession(rematched.record),
+        session: toSlottedAgentSession(rematched.record),
         window: rematched.session.tmuxWindow,
       })
       return
@@ -4506,7 +4618,7 @@ function handleSessionWake(
       projectPath,
       latest.displayName,
       command,
-      { excludeSessionId: sessionId }
+      { excludeSessionId: sessionId, slot: resolveSlotId(latest.slot) }
     ))
     createdWindowToCleanup = created.tmuxWindow
     // Atomic claim: only persist the new window if no other writer (LogPoller
@@ -4543,7 +4655,7 @@ function handleSessionWake(
         send(ws, { type: 'session-wake-result', sessionId, ok: true, session: hydrated })
         broadcast({
           type: 'session-activated',
-          session: toAgentSession(resolvedRecord),
+          session: toSlottedAgentSession(resolvedRecord),
           window: hydrated.tmuxWindow,
         })
         logger.info('session_wake_success', {
@@ -4637,7 +4749,7 @@ function handleSessionWake(
     send(ws, { type: 'session-wake-result', sessionId, ok: true, session: hydrated })
     broadcast({
       type: 'session-activated',
-      session: toAgentSession(updatedRecord),
+      session: toSlottedAgentSession(updatedRecord),
       window: hydrated.tmuxWindow,
     })
     logger.info('session_wake_success', {

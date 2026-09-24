@@ -64,6 +64,7 @@ export function toAgentSession(record: AgentSessionRecord): AgentSession {
       : undefined,
     isPinned: record.isPinned,
     lastResumeError: record.lastResumeError ?? undefined,
+    slot: record.slot ?? undefined,
   }
 }
 

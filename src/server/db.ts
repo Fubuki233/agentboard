@@ -22,12 +22,14 @@ export interface AgentSessionRecord {
   lastKnownLogSize: number | null
   isCodexExec: boolean
   launchCommand: string | null
+  /** Workspace slot of the window this log ran in; null means the default slot. */
+  slot: string | null
 }
 
 export type NewAgentSessionRecord = Omit<
   AgentSessionRecord,
-  'id' | 'wakeStartedAt'
-> & { wakeStartedAt?: string | null }
+  'id' | 'wakeStartedAt' | 'slot'
+> & { wakeStartedAt?: string | null; slot?: string | null }
 
 /** Identity fields for every tracked log, cheap enough to load in full. */
 export interface KnownSessionKey {
@@ -63,7 +65,7 @@ function clampLastUserMessage(value: string | null): string | null {
 export type ClaimCurrentWindowPatch = Partial<
   Pick<
     AgentSessionRecord,
-    'displayName' | 'lastResumeError' | 'wakeStartedAt' | 'launchCommand'
+    'displayName' | 'lastResumeError' | 'wakeStartedAt' | 'launchCommand' | 'slot'
   >
 >
 
@@ -100,6 +102,8 @@ export interface SessionDatabase {
   ) => AgentSessionRecord | null
   displayNameExists: (displayName: string, excludeSessionId?: string) => boolean
   setPinned: (sessionId: string, isPinned: boolean) => AgentSessionRecord | null
+  /** Move every log recorded in a workspace slot to the default slot. */
+  clearSlot: (slotId: string) => void
   getActiveSessionBySlugAndProject: (
     slug: string,
     projectPath: string
@@ -147,7 +151,8 @@ const AGENT_SESSIONS_COLUMNS_SQL = `
   last_known_log_size INTEGER,
   is_codex_exec INTEGER NOT NULL DEFAULT 0,
   slug TEXT,
-  launch_command TEXT
+  launch_command TEXT,
+  slot TEXT
 `
 
 const CREATE_TABLE_SQL = `
@@ -209,13 +214,14 @@ export function initDatabase(options: { path?: string } = {}): SessionDatabase {
   migrateAgentTypeConstraint(db)
   migrateLaunchCommandColumn(db)
   migrateWakeStartedAtColumn(db)
+  migrateSlotColumn(db)
   migrateDeduplicateCurrentWindows(db)
   db.exec(CREATE_INDEXES_SQL)
 
   const insertStmt = db.prepare(
     `INSERT INTO agent_sessions
-      (session_id, log_file_path, project_path, slug, agent_type, display_name, created_at, last_activity_at, last_user_message, current_window, is_pinned, last_resume_error, wake_started_at, last_known_log_size, is_codex_exec, launch_command)
-     VALUES ($sessionId, $logFilePath, $projectPath, $slug, $agentType, $displayName, $createdAt, $lastActivityAt, $lastUserMessage, $currentWindow, $isPinned, $lastResumeError, $wakeStartedAt, $lastKnownLogSize, $isCodexExec, $launchCommand)`
+      (session_id, log_file_path, project_path, slug, agent_type, display_name, created_at, last_activity_at, last_user_message, current_window, is_pinned, last_resume_error, wake_started_at, last_known_log_size, is_codex_exec, launch_command, slot)
+     VALUES ($sessionId, $logFilePath, $projectPath, $slug, $agentType, $displayName, $createdAt, $lastActivityAt, $lastUserMessage, $currentWindow, $isPinned, $lastResumeError, $wakeStartedAt, $lastKnownLogSize, $isCodexExec, $launchCommand, $slot)`
   )
 
   const selectBySessionId = db.prepare(
@@ -316,6 +322,7 @@ export function initDatabase(options: { path?: string } = {}): SessionDatabase {
         $lastKnownLogSize: session.lastKnownLogSize,
         $isCodexExec: session.isCodexExec ? 1 : 0,
         $launchCommand: session.launchCommand ?? null,
+        $slot: session.slot ?? null,
       })
       const row = selectBySessionId.get({ $sessionId: session.sessionId }) as
         | Record<string, unknown>
@@ -351,6 +358,7 @@ export function initDatabase(options: { path?: string } = {}): SessionDatabase {
         lastKnownLogSize: 'last_known_log_size',
         isCodexExec: 'is_codex_exec',
         launchCommand: 'launch_command',
+        slot: 'slot',
       }
 
       const fields: string[] = []
@@ -387,6 +395,7 @@ export function initDatabase(options: { path?: string } = {}): SessionDatabase {
         lastResumeError: 'last_resume_error',
         wakeStartedAt: 'wake_started_at',
         launchCommand: 'launch_command',
+        slot: 'slot',
       }
       const fields = ['current_window']
       const params: Record<string, string | number | null> = {
@@ -478,6 +487,9 @@ export function initDatabase(options: { path?: string } = {}): SessionDatabase {
           })
         : selectByDisplayName.get({ $displayName: displayName })
       return row != null
+    },
+    clearSlot: (slotId) => {
+      db.run('UPDATE agent_sessions SET slot = NULL WHERE slot = ?', [slotId])
     },
     setPinned: (sessionId, isPinned) => {
       updateStmt(['is_pinned']).run({
@@ -612,6 +624,7 @@ function mapRow(row: Record<string, unknown>): AgentSessionRecord {
       row.launch_command === null || row.launch_command === undefined
         ? null
         : String(row.launch_command),
+    slot: row.slot === null || row.slot === undefined ? null : String(row.slot),
   }
 }
 
@@ -740,6 +753,14 @@ function migrateLaunchCommandColumn(db: SQLiteDatabase) {
     return
   }
   db.exec('ALTER TABLE agent_sessions ADD COLUMN launch_command TEXT')
+}
+
+function migrateSlotColumn(db: SQLiteDatabase) {
+  const columns = getColumnNames(db, 'agent_sessions')
+  if (columns.length === 0 || columns.includes('slot')) {
+    return
+  }
+  db.exec('ALTER TABLE agent_sessions ADD COLUMN slot TEXT')
 }
 
 function migrateWakeStartedAtColumn(db: SQLiteDatabase) {
