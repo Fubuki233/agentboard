@@ -2,14 +2,17 @@ import path from 'node:path'
 import type { AgentSession } from '../shared/types'
 import { config } from './config'
 import { CodexThreadTitleStore, type CodexThreadTitle } from './codexThreadTitles'
+import { ClaudeSessionTitleStore, type ClaudeSessionTitle } from './claudeSessionTitles'
 import type { AgentSessionRecord } from './db'
 import { isGeneratedSessionName } from './nameGenerator'
 
 const MAX_CODEX_TITLE_LENGTH = 250
 const CODEX_NUMBERED_NAME = /^codex-\d{8}-\d{6}-\d+$/
 const codexThreadTitles = new CodexThreadTitleStore(config.codexHomeDir)
+const claudeSessionTitles = new ClaudeSessionTitleStore()
 
 type CodexTitleResolver = (sessionId: string) => CodexThreadTitle | null
+type ClaudeTitleResolver = (logPath: string) => ClaudeSessionTitle | null
 
 function normalizeCodexTitle(value: string | null | undefined): string | null {
   const normalized = value?.replace(/\s+/g, ' ').trim()
@@ -30,15 +33,26 @@ export function isAutomaticCodexDisplayName(record: AgentSessionRecord): boolean
   )
 }
 
+/**
+ * Sidebar name for an agent log. A name the user chose wins; an automatic
+ * name (generated, numeric, project leaf) gives way to the agent's own title:
+ * Codex's thread index, or Claude's `/rename` name and then its AI title.
+ */
 export function resolveAgentSessionDisplayName(
   record: AgentSessionRecord,
   resolveCodexTitle: CodexTitleResolver = (sessionId) =>
-    codexThreadTitles.get(sessionId)
+    codexThreadTitles.get(sessionId),
+  resolveClaudeTitle: ClaudeTitleResolver = (logPath) =>
+    claudeSessionTitles.get(logPath)
 ): string {
   const fallback = record.displayName.trim()
-  if (record.agentType !== 'codex' || !isAutomaticCodexDisplayName(record)) {
-    return fallback
+  if (!isAutomaticCodexDisplayName(record)) return fallback
+
+  if (record.agentType === 'claude' || record.agentType === 'claude-rp') {
+    const claudeTitle = record.logFilePath ? resolveClaudeTitle(record.logFilePath) : null
+    return claudeTitle?.agentName ?? claudeTitle?.aiTitle ?? fallback
   }
+  if (record.agentType !== 'codex') return fallback
 
   const codexTitle = resolveCodexTitle(record.sessionId)
   return (
