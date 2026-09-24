@@ -8,7 +8,7 @@ const SELECTED_SLOT_KEY = 'agentboard-workspace-slot'
 
 export function getSelectedSlot(): string | null {
   try {
-    const stored = window.sessionStorage.getItem(SELECTED_SLOT_KEY)
+    const stored = globalThis.sessionStorage.getItem(SELECTED_SLOT_KEY)
     return isValidSlotId(stored) ? stored : null
   } catch {
     return null
@@ -17,7 +17,7 @@ export function getSelectedSlot(): string | null {
 
 export function setSelectedSlot(slotId: string): void {
   try {
-    window.sessionStorage.setItem(SELECTED_SLOT_KEY, slotId)
+    globalThis.sessionStorage.setItem(SELECTED_SLOT_KEY, slotId)
   } catch {
     // Storage can be unavailable (private mode); the choice then lasts until reload.
   }
@@ -25,7 +25,7 @@ export function setSelectedSlot(slotId: string): void {
 
 export function clearSelectedSlot(): void {
   try {
-    window.sessionStorage.removeItem(SELECTED_SLOT_KEY)
+    globalThis.sessionStorage.removeItem(SELECTED_SLOT_KEY)
   } catch {
     // Nothing to clear when storage is unavailable.
   }
