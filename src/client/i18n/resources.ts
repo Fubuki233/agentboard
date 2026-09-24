@@ -60,6 +60,8 @@ export const resources = {
         loadFailed: 'Unable to load workspace slots.',
         retry: 'Retry',
         signOut: 'Sign out',
+        moveTitle: 'Move session to slot',
+        noOtherSlots: 'There are no other slots. Create one from the slot picker.',
         errors: {
           invalid_name: 'Use 1-40 visible characters.',
           duplicate_name: 'Another slot already uses this name.',
@@ -92,6 +94,7 @@ export const resources = {
         duplicate: 'Duplicate',
         hibernate: 'Hibernate',
         copyLogPath: 'Copy Log Path',
+        moveToSlot: 'Move to…',
         moveHistory: 'Move to History',
         showMore: 'Show more ({{count}} remaining)',
       },
@@ -417,6 +420,8 @@ export const resources = {
         loadFailed: '无法加载工作席位。',
         retry: '重试',
         signOut: '退出登录',
+        moveTitle: '将会话移动到席位',
+        noOtherSlots: '没有其他席位，可在席位选择页创建。',
         errors: {
           invalid_name: '请使用 1-40 个可见字符。',
           duplicate_name: '已有其他席位使用此名称。',
@@ -449,6 +454,7 @@ export const resources = {
         duplicate: '创建副本',
         hibernate: '休眠',
         copyLogPath: '复制日志路径',
+        moveToSlot: '移动到…',
         moveHistory: '移入历史',
         showMore: '再显示一些（剩余 {{count}} 个）',
       },

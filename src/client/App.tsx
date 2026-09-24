@@ -5,6 +5,9 @@ import SessionList from './components/SessionList'
 import Terminal from './components/Terminal'
 import NewSessionModal from './components/NewSessionModal'
 import SettingsModal from './components/SettingsModal'
+import MoveToSlotModal from './components/MoveToSlotModal'
+import { getSelectedSlot } from './lib/workspaceSlot'
+import { DEFAULT_SLOT_ID } from '@shared/slots'
 import { ToastViewport } from './components/Toast'
 import { useSessionStore } from './stores/sessionStore'
 import {
@@ -77,6 +80,7 @@ export default function App({
   const [newSessionInitialPath, setNewSessionInitialPath] = useState<string | undefined>(undefined)
   const [newSessionInitialCommand, setNewSessionInitialCommand] = useState<string | undefined>(undefined)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
+  const [moveSlotSessionId, setMoveSlotSessionId] = useState<string | null>(null)
   const [serverError, setServerError] = useState<string | null>(null)
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null)
   const [pendingHibernatingSession, setPendingHibernatingSession] =
@@ -1026,6 +1030,13 @@ export default function App({
     })
   }, [hostLabel, sessions, sendMessage, systemUser])
 
+  const handleMoveToSlot = useCallback((sessionId: string) => {
+    setMoveSlotSessionId(sessionId)
+  }, [])
+  const moveSlotSession = moveSlotSessionId
+    ? sessions.find((session) => session.id === moveSlotSessionId)
+    : undefined
+
   const handleMoveToHistory = useCallback((sessionId: string) => {
     sendMessage({ type: 'session-move-to-history', sessionId })
   }, [sendMessage])
@@ -1080,6 +1091,7 @@ export default function App({
           onHibernate={handleHibernateSession}
           onKill={handleKillSession}
           onDuplicate={handleDuplicateSession}
+          onMoveToSlot={systemUser ? handleMoveToSlot : undefined}
           onMoveToHistory={handleMoveToHistory}
           onNewSession={handleNewSession}
           loading={!hasLoaded}
@@ -1116,6 +1128,7 @@ export default function App({
         onSignOut={onSignOut}
         slotName={slotName}
         onSwitchSlot={onSwitchSlot}
+        onMoveToSlot={systemUser ? handleMoveToSlot : undefined}
         onResumeSession={handleResumeSession}
         onHibernateSession={handleHibernateSession}
         onMoveToHistory={handleMoveToHistory}
@@ -1157,6 +1170,20 @@ export default function App({
         slotName={slotName}
         onSwitchSlot={onSwitchSlot}
       />
+
+      {moveSlotSession && systemUser && (
+        <MoveToSlotModal
+          systemUser={systemUser}
+          currentSlotId={getSelectedSlot() ?? DEFAULT_SLOT_ID}
+          sessionName={moveSlotSession.agentSessionName || moveSlotSession.name}
+          onMove={(slot) => {
+            sendMessage({ type: 'session-move-slot', sessionId: moveSlotSession.id, slot })
+            if (selectedSessionId === moveSlotSession.id) setSelectedSessionId(null)
+            setMoveSlotSessionId(null)
+          }}
+          onClose={() => setMoveSlotSessionId(null)}
+        />
+      )}
 
       <ToastViewport />
     </div>

@@ -221,6 +221,8 @@ export type ClientMessage =
   | { type: 'session-wake'; sessionId: string }
   | { type: 'session-hibernate'; sessionId: string }
   | { type: 'session-move-to-history'; sessionId: string }
+  /** Move a running session into another workspace slot of the same server user. */
+  | { type: 'session-move-slot'; sessionId: string; slot: string }
   | { type: 'ping'; seq?: number }
 
 /** Diagnostic metadata attached to parsed ServerMessages by useWebSocket. */

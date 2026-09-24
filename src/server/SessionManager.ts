@@ -37,7 +37,7 @@ import {
 } from './validators'
 import type { Session, SessionStatus } from '../shared/types'
 import { DEFAULT_SLOT_ID } from '../shared/slots'
-import { SLOT_WINDOW_OPTION } from './workspaceSlots'
+import { slotWindowOptionArgs } from './workspaceSlots'
 
 interface WindowInfo {
   id: string
@@ -701,8 +701,13 @@ export class SessionManager {
   /** Record the creating workspace slot on the window so every listing reports it. */
   private tagWindowSlot(session: Session, slot: string | undefined): Session {
     if (!slot || slot === DEFAULT_SLOT_ID) return session
-    this.setWindowOption(session.tmuxWindow, SLOT_WINDOW_OPTION, slot)
+    this.setWindowSlot(session.tmuxWindow, slot)
     return { ...session, slot }
+  }
+
+  /** Move a window to a workspace slot (the default slot clears the tag). */
+  setWindowSlot(tmuxWindow: string, slot: string): void {
+    this.runTmux(slotWindowOptionArgs(tmuxWindow, slot))
   }
 
   setWindowOption(tmuxWindow: string, option: string, value: string): void {

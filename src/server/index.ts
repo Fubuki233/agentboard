@@ -96,8 +96,12 @@ import {
 } from './systemUserPaths'
 import { registerFileManagerRoutes } from './fileManager'
 import { registerSlotRoutes } from './slotRoutes'
-import { createWorkspaceSlotStore, SLOT_WINDOW_OPTION } from './workspaceSlots'
-import { DEFAULT_SLOT_ID, getSessionSlotId, resolveSlotId } from '../shared/slots'
+import {
+  createWorkspaceSlotStore,
+  SLOT_WINDOW_OPTION,
+  slotWindowOptionArgs,
+} from './workspaceSlots'
+import { DEFAULT_SLOT_ID, getSessionSlotId, isValidSlotId, resolveSlotId } from '../shared/slots'
 import { WindowsNotificationService } from './windowsNotification'
 import { CompletionEventBroker } from './completionEventBroker'
 import { TurnCompletionTracker } from './turnCompletionTracker'
@@ -842,6 +846,7 @@ const protectedRemoteSessionIds = new Map<string, number>()
 const REMOTE_SESSION_MUTATION_TTL_MS = 30_000
 const remoteSessionTombstones = new Map<string, number>()
 const remoteSessionNameOverrides = new Map<string, { name: string; setAt: number }>()
+const remoteSessionSlotOverrides = new Map<string, { slot: string; setAt: number }>()
 
 const wakeInFlight = new Set<string>()
 
@@ -881,7 +886,8 @@ function mergeRemoteSessions(sessions: Session[]): Session[] {
   const needsMerge =
     protectedRemoteSessionIds.size > 0 ||
     remoteSessionTombstones.size > 0 ||
-    remoteSessionNameOverrides.size > 0
+    remoteSessionNameOverrides.size > 0 ||
+    remoteSessionSlotOverrides.size > 0
   if (!needsMerge) {
     return [...stampLocalSessions(sessions), ...allRemoteSessions]
   }
@@ -920,6 +926,17 @@ function mergeRemoteSessions(sessions: Session[]): Session[] {
     }
   }
 
+  for (const [id, override] of remoteSessionSlotOverrides) {
+    const polled = remoteById.get(id)
+    if (
+      now - override.setAt > REMOTE_SESSION_MUTATION_TTL_MS ||
+      !polled ||
+      getSessionSlotId(polled) === override.slot
+    ) {
+      remoteSessionSlotOverrides.delete(id)
+    }
+  }
+
   for (const [id, addedAt] of protectedRemoteSessionIds) {
     if (now - addedAt > PROTECTED_REMOTE_SESSION_TTL_MS) {
       protectedRemoteSessionIds.delete(id)
@@ -945,12 +962,16 @@ function mergeRemoteSessions(sessions: Session[]): Session[] {
     if (killedAt && now - killedAt <= REMOTE_SESSION_MUTATION_TTL_MS) {
       continue
     }
+    let merged = session
     const override = remoteSessionNameOverrides.get(session.id)
     if (override && now - override.setAt <= REMOTE_SESSION_MUTATION_TTL_MS) {
-      mergedRemote.push({ ...session, name: override.name })
-    } else {
-      mergedRemote.push(session)
+      merged = { ...merged, name: override.name }
     }
+    const slotOverride = remoteSessionSlotOverrides.get(session.id)
+    if (slotOverride) {
+      merged = { ...merged, slot: slotOverrideValue(slotOverride.slot) }
+    }
+    mergedRemote.push(merged)
   }
 
   return [...stampLocalSessions(sessions), ...protectedSessions, ...mergedRemote]
@@ -3290,6 +3311,9 @@ function handleMessage(
     case 'session-rename':
       fireAndForget(handleRename(message.sessionId, message.newName, ws), 'handleRename')
       return
+    case 'session-move-slot':
+      fireAndForget(handleMoveSlot(message.sessionId, message.slot, ws), 'handleMoveSlot')
+      return
 	    case 'terminal-attach':
 	      ws.data.terminalAttachSeq += 1
 	      fireAndForget(attachTerminalPersistent(ws, message, ws.data.terminalAttachSeq), 'attachTerminalPersistent')
@@ -3917,6 +3941,73 @@ async function handleKill(
   // dying and could re-add the killed window to the registry before the
   // process exits, causing stale broadcasts that resurrect the session
   // on the client.  The periodic refresh handles reconciliation.
+}
+
+function slotOverrideValue(slot: string): string | undefined {
+  return slot === DEFAULT_SLOT_ID ? undefined : slot
+}
+
+async function handleMoveSlot(
+  sessionId: string,
+  slot: string,
+  ws: ServerWebSocket<WSData>
+) {
+  const session = registry.get(sessionId)
+  if (!session) {
+    send(ws, { type: 'error', message: 'Session not found' })
+    return
+  }
+  if (!isValidSlotId(slot) || !slotStore.has(ws.data.systemUser, slot)) {
+    send(ws, { type: 'error', message: 'Workspace slot is not available' })
+    return
+  }
+  if (getSessionSlotId(session) === slot) return
+  if (session.remote && !canControlSession(session)) {
+    send(ws, { type: 'error', message: 'Remote sessions are read-only' })
+    return
+  }
+
+  try {
+    const sshTarget = getSessionSshTarget(session)
+    if (session.remote && sshTarget) {
+      const result = await runRemoteTmux(
+        sshTarget,
+        slotWindowOptionArgs(session.tmuxWindow, slot),
+        session.systemUser
+      )
+      if (result.exitCode !== 0) {
+        send(ws, { type: 'error', message: result.stderr?.trim() || 'Unable to move session' })
+        return
+      }
+      remoteSessionSlotOverrides.set(sessionId, { slot, setAt: Date.now() })
+    } else {
+      sessionManager.setWindowSlot(session.tmuxWindow, slot)
+    }
+  } catch (error) {
+    send(ws, {
+      type: 'error',
+      message: error instanceof Error ? error.message : 'Unable to move session',
+    })
+    return
+  }
+
+  // Keep the log's history with the window it now belongs to.
+  // Agent logs are only tracked for local windows.
+  const record = session.remote ? null : db.getSessionByWindow(session.tmuxWindow)
+  if (record) db.updateSession(record.sessionId, { slot: slotOverrideValue(slot) ?? null })
+  refreshGeneration++
+  registry.replaceSessions(
+    registry.getAll().map((item) =>
+      item.id === sessionId ? { ...item, slot: slotOverrideValue(slot) } : item
+    )
+  )
+  updateActiveAgentSessions()
+  logger.info('session_moved_slot', {
+    sessionId,
+    systemUser: ws.data.systemUser,
+    fromSlot: getSessionSlotId(session),
+    toSlot: slot,
+  })
 }
 
 async function handleRename(

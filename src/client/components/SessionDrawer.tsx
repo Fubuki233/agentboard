@@ -29,6 +29,7 @@ interface SessionDrawerProps {
   onNewSession: () => boolean | void
   slotName?: string
   onSwitchSlot?: () => void
+  onMoveToSlot?: (sessionId: string) => void
   loading: boolean
   error: string | null
 }
@@ -51,6 +52,7 @@ export default function SessionDrawer({
   onNewSession,
   slotName,
   onSwitchSlot,
+  onMoveToSlot,
   loading,
   error,
 }: SessionDrawerProps) {
@@ -177,6 +179,10 @@ export default function SessionDrawer({
           onResume={onResume}
           onHibernate={onHibernate}
           onMoveToHistory={onMoveToHistory}
+          onMoveToSlot={onMoveToSlot ? (sessionId) => {
+            onClose()
+            onMoveToSlot(sessionId)
+          } : undefined}
           onNewSession={() => {
             if (onNewSession() !== false) onClose()
           }}

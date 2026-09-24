@@ -14,6 +14,13 @@ import {
 /** tmux window user option that records which slot created the window. */
 export const SLOT_WINDOW_OPTION = '@agentboard_slot'
 
+/** tmux arguments that put a window in a slot; the default slot unsets the tag. */
+export function slotWindowOptionArgs(tmuxWindow: string, slotId: string): string[] {
+  return slotId === DEFAULT_SLOT_ID
+    ? ['set-option', '-wu', '-t', tmuxWindow, SLOT_WINDOW_OPTION]
+    : ['set-option', '-w', '-t', tmuxWindow, SLOT_WINDOW_OPTION, slotId]
+}
+
 export type StoredWorkspaceSlot = Omit<WorkspaceSlot, 'sessionCount'>
 
 type SlotNameError = 'invalid_name' | 'duplicate_name'

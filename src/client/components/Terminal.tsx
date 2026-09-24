@@ -71,6 +71,7 @@ interface TerminalProps {
   /** Current workspace slot; onSwitchSlot returns to the slot picker. */
   slotName?: string
   onSwitchSlot?: () => void
+  onMoveToSlot?: (sessionId: string) => void
   loading?: boolean
   error?: string | null
 }
@@ -116,6 +117,7 @@ export default function Terminal({
   onSignOut,
   slotName,
   onSwitchSlot,
+  onMoveToSlot,
   loading = false,
   error = null,
 }: TerminalProps) {
@@ -1673,6 +1675,7 @@ export default function Terminal({
           onNewSession={onNewSession}
           slotName={slotName}
           onSwitchSlot={onSwitchSlot}
+          onMoveToSlot={onMoveToSlot}
           loading={loading}
           error={error}
         />

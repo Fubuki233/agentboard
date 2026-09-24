@@ -21,6 +21,7 @@ function sessionsEqualById(a: Session, b: Session): boolean {
     a.host === b.host &&
     a.remote === b.remote &&
     a.systemUser === b.systemUser &&
+    a.slot === b.slot &&
     a.command === b.command &&
     a.model === b.model &&
     a.reasoningEffort === b.reasoningEffort &&

@@ -24,6 +24,7 @@ import ChevronRightIcon from '@untitledui-icons/react/line/esm/ChevronRightIcon'
 import Edit05Icon from '@untitledui-icons/react/line/esm/Edit05Icon'
 import ArchiveIcon from '@untitledui-icons/react/line/esm/ArchiveIcon'
 import PlusIcon from '@untitledui-icons/react/line/esm/PlusIcon'
+import SwitchHorizontal01Icon from '@untitledui-icons/react/line/esm/SwitchHorizontal01Icon'
 import type { AgentSession, Session, SessionKillSource } from '@shared/types'
 import {
   getAgentHistory,
@@ -73,6 +74,8 @@ interface SessionListProps {
   onHibernate?: (sessionId: string) => void
   onKill?: (sessionId: string, source?: SessionKillSource) => void
   onDuplicate?: (sessionId: string) => void
+  /** Open the "move to workspace slot" chooser for a running session. */
+  onMoveToSlot?: (sessionId: string) => void
   onMoveToHistory?: (sessionId: string) => void
   onNewSession?: () => void
 }
@@ -109,6 +112,7 @@ export default function SessionList({
   onHibernate,
   onKill,
   onDuplicate,
+  onMoveToSlot,
   onMoveToHistory,
   onNewSession,
 }: SessionListProps) {
@@ -668,6 +672,7 @@ export default function SessionList({
                                 : undefined
                             }
                             onDuplicate={onDuplicate && canControl ? () => onDuplicate(session.id) : undefined}
+                            onMoveToSlot={onMoveToSlot && canControl ? () => onMoveToSlot(session.id) : undefined}
                           />
                         )
                       })}
@@ -742,6 +747,7 @@ export default function SessionList({
                               : undefined
                           }
                           onDuplicate={onDuplicate && canControl ? () => onDuplicate(session.id) : undefined}
+                          onMoveToSlot={onMoveToSlot && canControl ? () => onMoveToSlot(session.id) : undefined}
                         />
                       )
                     })}
@@ -897,6 +903,7 @@ interface SortableSessionItemProps {
   onHibernate?: () => void
   onKill?: () => void
   onDuplicate?: () => void
+  onMoveToSlot?: () => void
 }
 
 const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>(function SortableSessionItem({
@@ -923,6 +930,7 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
   onHibernate,
   onKill,
   onDuplicate,
+  onMoveToSlot,
 }, ref) {
   const {
     attributes,
@@ -1036,6 +1044,7 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
         onHibernate={onHibernate}
         onKill={onKill}
         onDuplicate={onDuplicate}
+        onMoveToSlot={onMoveToSlot}
       />
       {dropIndicator === 'below' && (
         <div className="absolute -bottom-px left-3 right-3 h-0.5 border-t-2 border-dashed border-accent" />
@@ -1067,6 +1076,7 @@ interface SessionRowProps {
   onHibernate?: () => void
   onKill?: () => void
   onDuplicate?: () => void
+  onMoveToSlot?: () => void
 }
 
 function SessionRow({
@@ -1090,6 +1100,7 @@ function SessionRow({
   onHibernate,
   onKill,
   onDuplicate,
+  onMoveToSlot,
 }: SessionRowProps) {
   const { t } = useAppTranslation()
   const lastActivity = formatRelativeTime(session.lastActivity)
@@ -1348,6 +1359,20 @@ function SessionRow({
             >
               <Copy01Icon width={14} height={14} />
               {t('session.duplicate')}
+            </button>
+          )}
+          {onMoveToSlot && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation()
+                setContextMenu(null)
+                onMoveToSlot()
+              }}
+              className="w-full px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary flex items-center gap-2"
+              role="menuitem"
+            >
+              <SwitchHorizontal01Icon width={14} height={14} />
+              {t('session.moveToSlot')}
             </button>
           )}
           <button

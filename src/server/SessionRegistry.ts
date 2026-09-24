@@ -181,6 +181,7 @@ function sessionsEqual(a: Session, b: Session): boolean {
     a.isPinned === b.isPinned &&
     a.host === b.host &&
     a.remote === b.remote &&
-    a.systemUser === b.systemUser
+    a.systemUser === b.systemUser &&
+    a.slot === b.slot
   )
 }
