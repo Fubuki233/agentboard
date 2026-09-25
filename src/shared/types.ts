@@ -168,6 +168,8 @@ export type ServerMessage =
     }
   | { type: 'server-config'; remoteAllowControl: boolean; remoteAllowAttach: boolean; hostLabel: string; preferWindowName: boolean; clientLogLevel?: string; systemUsers?: string[]; systemUser?: string; slot?: string }
   | { type: 'pong'; seq?: number }
+  // Plain-text pane contents (scrollback + screen) for the mobile select-text sheet.
+  | { type: 'terminal-text'; sessionId: string; ok: boolean; text?: string }
   | {
       type: 'agent-notification'
       kind: AgentNotificationKind
@@ -217,6 +219,7 @@ export type ClientMessage =
   | { type: 'session-refresh' }
   | { type: 'tmux-cancel-copy-mode'; sessionId: string }
   | { type: 'tmux-check-copy-mode'; sessionId: string }
+  | { type: 'tmux-capture-text'; sessionId: string }
   | { type: 'tmux-scroll-to'; sessionId: string; position: number }
   | { type: 'session-wake'; sessionId: string }
   | { type: 'session-hibernate'; sessionId: string }

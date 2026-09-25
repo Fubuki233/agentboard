@@ -21,6 +21,8 @@ import { formatRelativeTime } from '../utils/time'
 import { getPathLeaf } from '../utils/sessionLabel'
 import TerminalControls from './TerminalControls'
 import TerminalScrollbar from './TerminalScrollbar'
+import TerminalTextSheet from './TerminalTextSheet'
+import { normalizeCapturedText, readTerminalText } from '../utils/terminalText'
 import SessionDrawer from './SessionDrawer'
 import SessionPreviewContent from './SessionPreviewContent'
 import { PlusIcon, XCloseIcon, DotsVerticalIcon, Menu01Icon } from '@untitledui-icons/react/line'
@@ -157,6 +159,7 @@ export default function Terminal({
   const [initialPreview, setInitialPreview] = useState<FilePreviewTarget | null>(null)
   const [isDrawerOpen, setIsDrawerOpen] = useState(false)
   const [isRenaming, setIsRenaming] = useState(false)
+  const [terminalTextSnapshot, setTerminalTextSnapshot] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
   const lastSelectionInsideRef = useRef(false)
   const clearIOSSelectionRef = useRef<(() => void) | null>(null)
@@ -1197,6 +1200,39 @@ export default function Terminal({
     }
   }, [session, isReadOnly, isInputReady, sendMessage, containerRef, inTmuxCopyModeRef, setTmuxCopyMode])
 
+  // Touch devices can't drag-select the xterm canvas, so snapshot the buffer
+  // into a sheet where native long-press selection works. The on-screen text
+  // shows immediately; tmux scrollback replaces it once the server replies.
+  const handleOpenTextSheet = useCallback(() => {
+    const terminal = terminalRef.current
+    if (!terminal || !session) return
+    if (document.activeElement instanceof HTMLElement) {
+      document.activeElement.blur()
+    }
+    setTerminalTextSnapshot(readTerminalText(terminal))
+    sendMessage({ type: 'tmux-capture-text', sessionId: session.id })
+  }, [terminalRef, session, sendMessage])
+
+  const handleCloseTextSheet = useCallback(() => setTerminalTextSnapshot(null), [])
+
+  const isTextSheetOpen = terminalTextSnapshot !== null
+  useEffect(() => {
+    if (!isTextSheetOpen || !session) return
+    const sessionId = session.id
+    return subscribe((message) => {
+      if (message.type !== 'terminal-text' || message.sessionId !== sessionId) return
+      if (!message.ok || !message.text?.trim()) return
+      const text = normalizeCapturedText(message.text)
+      setTerminalTextSnapshot((current) => (current === null ? current : text))
+    })
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- use session?.id to avoid re-subscribing on session data changes
+  }, [isTextSheetOpen, session?.id, subscribe])
+
+  // A snapshot belongs to the session it was taken from.
+  useEffect(() => {
+    setTerminalTextSnapshot(null)
+  }, [session?.id])
+
   const isKeyboardVisible = useCallback(() => {
     if (typeof document === 'undefined') return false
     const container = containerRef.current
@@ -1652,6 +1688,15 @@ export default function Terminal({
           onRefocus={handleRefocus}
           isKeyboardVisible={isKeyboardVisible}
           onEnterTextMode={handleEnterTextMode}
+          onSelectText={handleOpenTextSheet}
+        />
+      )}
+
+      {terminalTextSnapshot !== null && (
+        <TerminalTextSheet
+          text={terminalTextSnapshot}
+          fontFamily={fontFamily}
+          onClose={handleCloseTextSheet}
         />
       )}
 

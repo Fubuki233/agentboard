@@ -38,6 +38,8 @@ interface TerminalControlsProps {
   onRefocus?: () => void
   isKeyboardVisible?: () => boolean
   onEnterTextMode?: () => void
+  /** Open a natively selectable text view of the terminal (touch copy). */
+  onSelectText?: () => void
 }
 
 interface ControlKey {
@@ -60,6 +62,14 @@ const PasteIcon = (
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
     <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
     <rect x="8" y="2" width="8" height="4" rx="1" ry="1" />
+  </svg>
+)
+
+// Text cursor icon (select text for copying)
+const SelectTextIcon = (
+  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+    <path d="M9 4h6M9 20h6M12 4v16" />
+    <path d="M4 9h3M4 15h3M17 9h3M17 15h3" />
   </svg>
 )
 
@@ -166,6 +176,7 @@ export default function TerminalControls({
   onRefocus,
   isKeyboardVisible,
   onEnterTextMode,
+  onSelectText,
 }: TerminalControlsProps) {
   const { t } = useAppTranslation()
   const [showPasteInput, setShowPasteInput] = useState(false)
@@ -408,6 +419,12 @@ export default function TerminalControls({
     onSelectSession(sessionId)
   }
 
+  // Copying is harmless, so this stays available for read-only sessions too.
+  const handleSelectText = () => {
+    triggerHaptic()
+    onSelectText?.()
+  }
+
   const handleKeyboardPress = () => {
     if (disabled) return
     triggerHaptic()
@@ -599,6 +616,37 @@ export default function TerminalControls({
         >
           {PasteIcon}
         </button>
+        {/* Select text button - open a selectable text view for copying */}
+        {onSelectText && (
+          <button
+            type="button"
+            aria-label={t('terminal.selectText')}
+            className={`
+              terminal-key
+              flex items-center justify-center
+              size-[44px] p-0
+              text-sm font-medium
+              bg-surface border border-border rounded-md
+              active:bg-hover active:scale-95
+              transition-transform duration-75
+              select-none touch-manipulation
+              text-secondary
+            `}
+            onMouseDown={(e) => e.preventDefault()}
+            onTouchStart={(e) => {
+              e.preventDefault()
+              e.stopPropagation()
+              lastTouchTimeRef.current = Date.now()
+              handleSelectText()
+            }}
+            onClick={() => {
+              if (Date.now() - lastTouchTimeRef.current < 700) return
+              handleSelectText()
+            }}
+          >
+            {SelectTextIcon}
+          </button>
+        )}
         {/* Keyboard button - enter text mode (exit copy-mode and show keyboard) */}
         <button
           type="button"

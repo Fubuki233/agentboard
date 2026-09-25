@@ -3356,6 +3356,9 @@ function handleMessage(
     case 'tmux-scroll-to':
       queueScrollback(message.sessionId, message.position, ws)
       return
+    case 'tmux-capture-text':
+      fireAndForget(handleCaptureText(message.sessionId, ws), 'handleCaptureText')
+      return
     case 'session-wake':
       handleSessionWake(message, ws)
       return
@@ -3679,6 +3682,44 @@ async function handleCheckCopyMode(sessionId: string, ws: ServerWebSocket<WSData
   } catch {
     // On error, assume not in copy mode and no fullscreen app
     send(ws, { type: 'tmux-copy-mode-status', sessionId, inCopyMode: false, altScreen: false, appMouse: false })
+  }
+}
+
+// Lines of tmux scrollback included in a select-text capture.
+const CAPTURE_TEXT_HISTORY_LINES = 5000
+
+async function handleCaptureText(sessionId: string, ws: ServerWebSocket<WSData>) {
+  const session = registry.get(sessionId)
+  if (!session || !canAttachSession(session)) {
+    send(ws, { type: 'terminal-text', sessionId, ok: false })
+    return
+  }
+
+  try {
+    const target = resolveCopyModeTarget(sessionId, ws, session)
+    // -J joins soft-wrapped rows so copied text matches what the app printed.
+    const args = ['capture-pane', '-p', '-J', '-t', target, '-S', `-${CAPTURE_TEXT_HISTORY_LINES}`]
+    let exitCode: number | null
+    let output: string
+    const sshTarget = getSessionSshTarget(session)
+    if (sshTarget) {
+      const result = await runRemoteTmux(sshTarget, args, session.systemUser)
+      exitCode = result.exitCode
+      output = result.stdout ?? ''
+    } else {
+      const result = Bun.spawnSync(['tmux', ...withTmuxUtf8Flag(args)], {
+        stdout: 'pipe', stderr: 'pipe', timeout: 5000,
+      })
+      exitCode = result.exitCode
+      output = result.stdout?.toString() ?? ''
+    }
+    if (exitCode !== 0) {
+      send(ws, { type: 'terminal-text', sessionId, ok: false })
+      return
+    }
+    send(ws, { type: 'terminal-text', sessionId, ok: true, text: output })
+  } catch {
+    send(ws, { type: 'terminal-text', sessionId, ok: false })
   }
 }
 
