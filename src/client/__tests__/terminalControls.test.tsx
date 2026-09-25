@@ -475,4 +475,137 @@ describe('TerminalControls', () => {
       renderer.root.findAllByType('p').some((p) => p.props.role === 'alert')
     ).toBe(false)
   })
+
+  test('renders select text button when onSelectText is provided', () => {
+    let selectTextCalled = false
+    globalAny.navigator = { vibrate: () => true } as unknown as Navigator
+
+    const renderer = TestRenderer.create(
+      <TerminalControls
+        onSendKey={() => {}}
+        sessions={[{ id: 'session-1', name: 'alpha', status: 'working' }]}
+        currentSessionId="session-1"
+        onSelectSession={() => {}}
+        onSelectText={() => {
+          selectTextCalled = true
+        }}
+      />
+    )
+
+    const selectTextButton = renderer.root.findAllByType('button').find((button) => {
+      const ariaLabel = button.props['aria-label']
+      return typeof ariaLabel === 'string' && ariaLabel.includes('Select text')
+    })
+
+    expect(selectTextButton).toBeDefined()
+
+    act(() => {
+      selectTextButton?.props.onClick()
+    })
+
+    expect(selectTextCalled).toBe(true)
+  })
+
+  test('does not render select text button when onSelectText is not provided', () => {
+    const renderer = TestRenderer.create(
+      <TerminalControls
+        onSendKey={() => {}}
+        sessions={[{ id: 'session-1', name: 'alpha', status: 'working' }]}
+        currentSessionId="session-1"
+        onSelectSession={() => {}}
+      />
+    )
+
+    const selectTextButton = renderer.root.findAllByType('button').find((button) => {
+      const ariaLabel = button.props['aria-label']
+      return typeof ariaLabel === 'string' && ariaLabel.includes('Select text')
+    })
+
+    expect(selectTextButton).toBeUndefined()
+  })
+
+  test('select text button calls onSelectText on touch', () => {
+    let selectTextCalled = false
+    globalAny.navigator = { vibrate: () => true } as unknown as Navigator
+
+    const renderer = TestRenderer.create(
+      <TerminalControls
+        onSendKey={() => {}}
+        sessions={[{ id: 'session-1', name: 'alpha', status: 'working' }]}
+        currentSessionId="session-1"
+        onSelectSession={() => {}}
+        onSelectText={() => {
+          selectTextCalled = true
+        }}
+      />
+    )
+
+    const selectTextButton = renderer.root.findAllByType('button').find((button) => {
+      const ariaLabel = button.props['aria-label']
+      return typeof ariaLabel === 'string' && ariaLabel.includes('Select text')
+    })
+
+    act(() => {
+      selectTextButton?.props.onTouchStart({
+        preventDefault: () => {},
+        stopPropagation: () => {},
+      })
+    })
+
+    expect(selectTextCalled).toBe(true)
+  })
+
+  test('select text button works when disabled (copying is allowed in read-only sessions)', () => {
+    let selectTextCalled = false
+    globalAny.navigator = { vibrate: () => true } as unknown as Navigator
+
+    const renderer = TestRenderer.create(
+      <TerminalControls
+        onSendKey={() => {}}
+        disabled={true}
+        sessions={[{ id: 'session-1', name: 'alpha', status: 'working' }]}
+        currentSessionId="session-1"
+        onSelectSession={() => {}}
+        onSelectText={() => {
+          selectTextCalled = true
+        }}
+      />
+    )
+
+    const selectTextButton = renderer.root.findAllByType('button').find((button) => {
+      const ariaLabel = button.props['aria-label']
+      return typeof ariaLabel === 'string' && ariaLabel.includes('Select text')
+    })
+
+    expect(selectTextButton).toBeDefined()
+
+    // Click should still work even when disabled
+    act(() => {
+      selectTextButton?.props.onClick()
+    })
+
+    expect(selectTextCalled).toBe(true)
+  })
+
+  test('select text button has correct aria-label', () => {
+    globalAny.navigator = { vibrate: () => true } as unknown as Navigator
+
+    const renderer = TestRenderer.create(
+      <TerminalControls
+        onSendKey={() => {}}
+        sessions={[{ id: 'session-1', name: 'alpha', status: 'working' }]}
+        currentSessionId="session-1"
+        onSelectSession={() => {}}
+        onSelectText={() => {}}
+      />
+    )
+
+    const selectTextButton = renderer.root.findAllByType('button').find((button) => {
+      const ariaLabel = button.props['aria-label']
+      return typeof ariaLabel === 'string' && ariaLabel.includes('Select text')
+    })
+
+    expect(selectTextButton?.props['aria-label']).toBeDefined()
+    expect(typeof selectTextButton?.props['aria-label']).toBe('string')
+  })
 })

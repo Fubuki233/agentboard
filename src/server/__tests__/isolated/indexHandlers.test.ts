@@ -3332,6 +3332,189 @@ describe('server message handlers', () => {
     expect(orderedActions).toEqual(['cancel-copy-mode', 'write:\x1b'])
   })
 
+  test('captures full terminal scrollback with tmux capture-pane', async () => {
+    const { serveOptions, registryInstance } = await loadIndex()
+    registryInstance.sessions = [baseSession]
+
+    const { ws, sent } = createWs()
+    ws.data.currentSessionId = baseSession.id
+    ws.data.currentTmuxTarget = 'agentboard:1.1'
+
+    let captureTarget = ''
+    let captureArgs: string[] = []
+    spawnSyncImpl = ((...args: Parameters<typeof Bun.spawnSync>) => {
+      const command = Array.isArray(args[0]) ? args[0] : [String(args[0])]
+      const tmuxArgs = getTmuxArgs(command as string[])
+      if (tmuxArgs[0] === 'capture-pane') {
+        captureTarget = tmuxArgs[tmuxArgs.indexOf('-t') + 1] ?? ''
+        captureArgs = tmuxArgs
+        return {
+          exitCode: 0,
+          stdout: Buffer.from('hello world\nline 2\nline 3\n'),
+          stderr: Buffer.from(''),
+        } as ReturnType<typeof Bun.spawnSync>
+      }
+      return {
+        exitCode: 0,
+        stdout: Buffer.from(''),
+        stderr: Buffer.from(''),
+      } as ReturnType<typeof Bun.spawnSync>
+    }) as typeof Bun.spawnSync
+
+    const websocket = serveOptions.websocket
+    if (!websocket) {
+      throw new Error('WebSocket handlers not configured')
+    }
+
+    websocket.message?.(
+      ws as never,
+      JSON.stringify({ type: 'tmux-capture-text', sessionId: baseSession.id })
+    )
+
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(captureTarget).toBe('agentboard:1.1')
+    expect(captureArgs[0]).toBe('capture-pane')
+    expect(captureArgs).toContain('-p')
+    expect(captureArgs).toContain('-J')
+    expect(captureArgs).toContain('-S')
+    expect(captureArgs).toContain('-5000')
+
+    const textMessage = sent.find(
+      (message) => message.type === 'terminal-text'
+    ) as { type: 'terminal-text'; ok: boolean; text?: string } | undefined
+    expect(textMessage).toBeDefined()
+    expect(textMessage?.ok).toBe(true)
+    expect(textMessage?.text).toBe('hello world\nline 2\nline 3\n')
+  })
+
+  test('captures with grouped ws target for capture-pane', async () => {
+    const { serveOptions, registryInstance } = await loadIndex()
+    registryInstance.sessions = [baseSession]
+
+    const { ws, sent } = createWs()
+    const websocket = serveOptions.websocket
+    if (!websocket) {
+      throw new Error('WebSocket handlers not configured')
+    }
+
+    let captureTarget = ''
+    spawnSyncImpl = ((...args: Parameters<typeof Bun.spawnSync>) => {
+      const command = Array.isArray(args[0]) ? args[0] : [String(args[0])]
+      const tmuxArgs = getTmuxArgs(command as string[])
+      if (tmuxArgs[0] === 'capture-pane') {
+        captureTarget = tmuxArgs[tmuxArgs.indexOf('-t') + 1] ?? ''
+        return {
+          exitCode: 0,
+          stdout: Buffer.from('captured text'),
+          stderr: Buffer.from(''),
+        } as ReturnType<typeof Bun.spawnSync>
+      }
+      return {
+        exitCode: 0,
+        stdout: Buffer.from(''),
+        stderr: Buffer.from(''),
+      } as ReturnType<typeof Bun.spawnSync>
+    }) as typeof Bun.spawnSync
+
+    websocket.message?.(
+      ws as never,
+      JSON.stringify({
+        type: 'terminal-attach',
+        sessionId: baseSession.id,
+        tmuxTarget: 'agentboard',
+      })
+    )
+
+    await new Promise((r) => setTimeout(r, 0))
+
+    const groupedTarget = `${configState.tmuxSession}-ws-${ws.data.connectionId}`
+    expect(ws.data.currentTmuxTarget).toBe(groupedTarget)
+
+    websocket.message?.(
+      ws as never,
+      JSON.stringify({ type: 'tmux-capture-text', sessionId: baseSession.id })
+    )
+
+    await new Promise((r) => setTimeout(r, 0))
+
+    expect(captureTarget).toBe(groupedTarget)
+    expect(sent).toContainEqual({
+      type: 'terminal-text',
+      sessionId: baseSession.id,
+      ok: true,
+      text: 'captured text',
+    })
+  })
+
+  test('returns error when capture-pane exits with nonzero', async () => {
+    const { serveOptions, registryInstance } = await loadIndex()
+    registryInstance.sessions = [baseSession]
+
+    const { ws, sent } = createWs()
+    ws.data.currentSessionId = baseSession.id
+    ws.data.currentTmuxTarget = 'agentboard:1.1'
+
+    spawnSyncImpl = ((...args: Parameters<typeof Bun.spawnSync>) => {
+      const command = Array.isArray(args[0]) ? args[0] : [String(args[0])]
+      const tmuxArgs = getTmuxArgs(command as string[])
+      if (tmuxArgs[0] === 'capture-pane') {
+        return {
+          exitCode: 1,
+          stdout: Buffer.from(''),
+          stderr: Buffer.from('error message'),
+        } as ReturnType<typeof Bun.spawnSync>
+      }
+      return {
+        exitCode: 0,
+        stdout: Buffer.from(''),
+        stderr: Buffer.from(''),
+      } as ReturnType<typeof Bun.spawnSync>
+    }) as typeof Bun.spawnSync
+
+    const websocket = serveOptions.websocket
+    if (!websocket) {
+      throw new Error('WebSocket handlers not configured')
+    }
+
+    websocket.message?.(
+      ws as never,
+      JSON.stringify({ type: 'tmux-capture-text', sessionId: baseSession.id })
+    )
+
+    await new Promise((r) => setTimeout(r, 0))
+
+    const textMessage = sent.find(
+      (message) => message.type === 'terminal-text'
+    ) as { type: 'terminal-text'; ok: boolean; text?: string } | undefined
+    expect(textMessage?.ok).toBe(false)
+    expect(textMessage?.text).toBeUndefined()
+  })
+
+  test('returns error for unknown session on capture-text', async () => {
+    const { serveOptions } = await loadIndex()
+    const { ws, sent } = createWs()
+
+    const websocket = serveOptions.websocket
+    if (!websocket) {
+      throw new Error('WebSocket handlers not configured')
+    }
+
+    websocket.message?.(
+      ws as never,
+      JSON.stringify({ type: 'tmux-capture-text', sessionId: 'unknown-session-id' })
+    )
+
+    await new Promise((r) => setTimeout(r, 0))
+
+    const textMessage = sent.find(
+      (message) => message.type === 'terminal-text'
+    ) as { type: 'terminal-text'; ok: boolean; text?: string } | undefined
+    expect(textMessage).toBeDefined()
+    expect(textMessage?.ok).toBe(false)
+    expect(textMessage?.text).toBeUndefined()
+  })
+
   test('moves hibernating sessions to history and rejects active sessions', async () => {
     const { serveOptions, registryInstance } = await loadIndex()
     registryInstance.sessions = [
