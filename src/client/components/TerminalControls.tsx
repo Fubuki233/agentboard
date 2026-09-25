@@ -497,15 +497,16 @@ export default function TerminalControls({
           </div>
         </div>
       )}
-      {/* Terminal shortcut tray. */}
-      <div className="mobile-scroll-x grid grid-flow-col auto-cols-[44px] items-center gap-[4px] overflow-x-auto scrollbar-none" data-testid="terminal-shortcuts">
+      {/* Terminal shortcut tray: keys share the row width so every key stays on
+          screen; it only scrolls on screens too narrow for 26px keys. */}
+      <div className="mobile-scroll-x grid grid-flow-col auto-cols-[minmax(26px,1fr)] items-center gap-[4px] overflow-x-auto scrollbar-none" data-testid="terminal-shortcuts">
         {/* Ctrl toggle */}
         <button
           type="button"
           className={`
             terminal-key
             flex items-center justify-center
-            size-[44px] p-0
+            h-[44px] w-full min-w-0 p-0
             text-sm font-medium
             rounded-md
             active:scale-95
@@ -531,7 +532,7 @@ export default function TerminalControls({
             className={`
               terminal-key
               flex items-center justify-center
-              size-[44px] p-0
+              h-[44px] w-full min-w-0 p-0
               text-sm font-medium
               bg-surface border border-border rounded-md
               active:bg-hover active:scale-95
@@ -575,7 +576,7 @@ export default function TerminalControls({
             className={`
               terminal-key
               flex items-center justify-center
-              size-[44px] p-0
+              h-[44px] w-full min-w-0 p-0
               text-sm font-medium
               bg-surface border border-border rounded-md
               active:bg-hover active:scale-95
@@ -600,7 +601,7 @@ export default function TerminalControls({
           className={`
             terminal-key
             flex items-center justify-center
-            size-[44px] p-0
+            h-[44px] w-full min-w-0 p-0
             text-sm font-medium
             bg-surface border border-border rounded-md
             active:bg-hover active:scale-95
@@ -624,7 +625,7 @@ export default function TerminalControls({
             className={`
               terminal-key
               flex items-center justify-center
-              size-[44px] p-0
+              h-[44px] w-full min-w-0 p-0
               text-sm font-medium
               bg-surface border border-border rounded-md
               active:bg-hover active:scale-95
@@ -654,7 +655,7 @@ export default function TerminalControls({
           className={`
             terminal-key
             flex items-center justify-center
-            size-[44px] p-0
+            h-[44px] w-full min-w-0 p-0
             text-sm font-medium
             bg-surface border border-border rounded-md
             active:bg-hover active:scale-95

@@ -67,7 +67,7 @@ describe('TerminalControls', () => {
     expect(sent).toEqual(['\x1b'])
   })
 
-  test('renders the mobile key deck as one scrollable row of 44px targets', () => {
+  test('renders the mobile key deck as one row of width-sharing 44px-tall keys', () => {
     const renderer = TestRenderer.create(
       <TerminalControls
         onSendKey={() => {}}
@@ -81,7 +81,7 @@ describe('TerminalControls', () => {
       String(element.props.className ?? '').includes('grid-flow-col')
     )
     expect(keyDeck).toBeDefined()
-    expect(String(keyDeck?.props.className)).toContain('auto-cols-[44px]')
+    expect(String(keyDeck?.props.className)).toContain('auto-cols-[minmax(26px,1fr)]')
     expect(String(keyDeck?.props.className)).toContain('overflow-x-auto')
 
     const keyButtons = renderer.root.findAllByType('button').filter((button) =>
@@ -89,7 +89,8 @@ describe('TerminalControls', () => {
     )
     expect(keyButtons).toHaveLength(9)
     expect(keyButtons.every((button) =>
-      String(button.props.className).includes('size-[44px]')
+      String(button.props.className).includes('h-[44px]') &&
+      String(button.props.className).includes('w-full')
     )).toBe(true)
   })
 

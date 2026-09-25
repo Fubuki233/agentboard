@@ -258,7 +258,7 @@ export default function DPad({
         className={`
           terminal-key
           flex items-center justify-center
-          size-[44px] p-0
+          h-[44px] w-full min-w-0 p-0
           text-sm font-medium
           bg-surface border border-border rounded-md
           active:bg-hover active:scale-95
