@@ -681,7 +681,19 @@ export class LogPoller {
     queueMicrotask(() => void this.pollChanged([]))
   }
 
+  // One transaction per poll: this runs on the main thread, and autocommit
+  // writes (one fsync each) stalled terminal input for ~200ms under disk load.
   private processMatchResponse(
+    response: MatchWorkerResponse,
+    windows: Session[],
+    sessionRecords: SessionRecord[]
+  ): PollStats {
+    return this.db.transaction(() =>
+      this.processMatchResponseInTransaction(response, windows, sessionRecords)
+    )
+  }
+
+  private processMatchResponseInTransaction(
     response: MatchWorkerResponse,
     windows: Session[],
     sessionRecords: SessionRecord[]

@@ -50,6 +50,7 @@ interface WindowInfo {
 }
 
 type TmuxRunner = (args: string[]) => string
+type TmuxAsyncRunner = (args: string[]) => Promise<string>
 type NowFn = () => number
 type RecoverTmuxSocket = () => boolean
 type RememberTmuxServerPid = (pid: number) => void
@@ -104,6 +105,7 @@ const SESSION_GROUP_FORMAT = buildTmuxFormat([
   '#{session_name}',
   '#{session_group}',
 ])
+const SESSION_FINGERPRINT_FORMAT = buildTmuxFormat(['#{pid}', '#{session_id}'])
 const PANE_DIMENSIONS_FORMAT = buildTmuxFormat([
   '#{pane_width}',
   '#{pane_height}',
@@ -120,6 +122,12 @@ const TMUX_MUTATION_COMMANDS = new Set([
 export class SessionManager {
   private sessionName: string
   private runTmux: TmuxRunner
+  private runTmuxAsync: TmuxAsyncRunner
+  // "<server pid>|<session id>" observed after the last full (sync) ensure.
+  // While a cheap async probe still sees it, refresh ticks skip the
+  // synchronous has-session/configure/pid spawns that stalled the event loop.
+  private ensuredFingerprint: string | null = null
+  private configGeneration = 0
   private capturePaneContent: CapturePane
   private now: NowFn
   private displayNameExists: (name: string, excludeSessionId?: string) => boolean
@@ -133,6 +141,7 @@ export class SessionManager {
     sessionName = config.tmuxSession,
     {
       runTmux: runTmuxOverride,
+      runTmuxAsync: runTmuxAsyncOverride,
       capturePaneContent: captureOverride,
       now,
       displayNameExists,
@@ -142,6 +151,7 @@ export class SessionManager {
       rememberTmuxServerPid: rememberTmuxServerPidOverride,
     }: {
       runTmux?: TmuxRunner
+      runTmuxAsync?: TmuxAsyncRunner
       capturePaneContent?: CapturePane
       now?: NowFn
       displayNameExists?: (name: string, excludeSessionId?: string) => boolean
@@ -153,6 +163,9 @@ export class SessionManager {
   ) {
     this.sessionName = sessionName
     this.runTmux = runTmuxOverride ?? runTmux
+    this.runTmuxAsync =
+      runTmuxAsyncOverride ??
+      (runTmuxOverride ? async (args) => runTmuxOverride(args) : runTmuxAsync)
     this.capturePaneContent = captureOverride ?? capturePaneWithDimensions
     this.now = now ?? Date.now
     this.displayNameExists = displayNameExists ?? (() => false)
@@ -166,6 +179,49 @@ export class SessionManager {
     this.rememberTmuxServerPid =
       rememberTmuxServerPidOverride ??
       (runTmuxOverride ? () => {} : persistTmuxServerPid)
+  }
+
+  /**
+   * Refresh-tick variant of ensureSession. One async probe; only when the
+   * session is missing or its server/session identity changed does it fall
+   * back to the synchronous full ensure (rare: startup, recreation).
+   */
+  async ensureSessionAsync(): Promise<EnsureSessionResult> {
+    const probed = await this.probeSessionFingerprint()
+    if (probed !== null && probed === this.ensuredFingerprint) {
+      return { canPruneWsSessions: true }
+    }
+    const generation = ++this.configGeneration
+    this.ensuredFingerprint = null
+    const result = this.ensureSession()
+    try {
+      const fingerprint = await this.probeSessionFingerprint()
+      if (generation === this.configGeneration) {
+        this.ensuredFingerprint = fingerprint
+      }
+    } catch {
+      // Leave unrecorded; the next tick takes the full path again.
+    }
+    return result
+  }
+
+  private invalidateEnsuredFingerprint(): void {
+    this.configGeneration += 1
+    this.ensuredFingerprint = null
+  }
+
+  private async probeSessionFingerprint(): Promise<string | null> {
+    try {
+      const output = await this.runTmuxAsync([
+        'display-message', '-p', '-t', `=${this.sessionName}`, SESSION_FINGERPRINT_FORMAT,
+      ])
+      const fields = splitTmuxFields(output.trim(), 2)
+      if (!fields || !fields[0] || !fields[1]) return null
+      return `${fields[0]}|${fields[1]}`
+    } catch (error) {
+      if (error instanceof TmuxTimeoutError) throw error
+      return null
+    }
   }
 
   ensureSession(): EnsureSessionResult {
@@ -367,6 +423,7 @@ export class SessionManager {
   }
 
   setMouseMode(enabled: boolean): void {
+    this.invalidateEnsuredFingerprint()
     const mouseValue = enabled ? 'on' : 'off'
     const previousMouseValue = this.mouseMode ? 'on' : 'off'
     let baseSessionUpdated = false
@@ -477,6 +534,7 @@ export class SessionManager {
   }
 
   setTerminalColors(enabled: boolean): void {
+    this.invalidateEnsuredFingerprint()
     try {
       this.applyTerminalColors(this.sessionName, enabled)
     } catch (error) {
@@ -961,6 +1019,40 @@ function parseWindow(line: string): WindowInfo | null {
     creation: Number.isNaN(creation) ? 0 : creation,
     command: normalizePaneStartCommand(command || ''),
     slot: slot || '',
+  }
+}
+
+/** Non-blocking twin of runTmux: same timeouts, env and error messages. */
+export async function runTmuxAsync(args: string[]): Promise<string> {
+  const command = getTmuxCommand(args)
+  const timeout = TMUX_MUTATION_COMMANDS.has(command)
+    ? config.tmuxMutationTimeoutMs
+    : config.tmuxTimeoutMs
+  const proc = Bun.spawn(['tmux', ...args], {
+    stdout: 'pipe',
+    stderr: 'pipe',
+    env: sanitizedTmuxEnv(),
+  })
+  let timedOut = false
+  const timer = setTimeout(() => {
+    timedOut = true
+    proc.kill('SIGTERM')
+  }, timeout)
+  try {
+    const [stdout, stderr, exitCode] = await Promise.all([
+      new Response(proc.stdout).text(),
+      new Response(proc.stderr).text(),
+      proc.exited,
+    ])
+    if (timedOut) {
+      throw new TmuxTimeoutError(command, timeout)
+    }
+    if (exitCode !== 0) {
+      throw new Error(stderr || 'tmux command failed')
+    }
+    return stdout
+  } finally {
+    clearTimeout(timer)
   }
 }
 

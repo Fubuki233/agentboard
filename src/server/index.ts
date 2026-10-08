@@ -655,6 +655,21 @@ function ensureBaseSessionForRefresh(context: string): boolean {
     return false
   }
 }
+
+// Refresh-tick path: an async probe instead of synchronous tmux spawns, so the
+// event loop keeps forwarding terminal input while tmux is slow under load.
+async function ensureBaseSessionForRefreshAsync(context: string): Promise<boolean> {
+  try {
+    await sessionManager.ensureSessionAsync()
+    return true
+  } catch (error) {
+    logger.warn('base_session_ensure_failed', {
+      context,
+      error: error instanceof Error ? error.message : String(error),
+    })
+    return false
+  }
+}
 const registry = new SessionRegistry()
 const turnCompletions = new TurnCompletionTracker()
 const TURN_LOG_POLL_MS = 2000
@@ -1448,7 +1463,7 @@ async function refreshSessionsAsync(): Promise<void> {
   if (refreshInFlight) return
   refreshInFlight = true
   try {
-    if (!ensureBaseSessionForRefresh('async_refresh')) {
+    if (!(await ensureBaseSessionForRefreshAsync('async_refresh'))) {
       return
     }
     // Loop: retry once if an optimistic mutation invalidated our snapshot.
@@ -1629,22 +1644,32 @@ setInterval(pollTurnLogs, TURN_LOG_POLL_MS)
 
 // Event loop lag monitor — detects when spawnSync or other blocking work
 // starves the event loop, causing typing lag and slow WebSocket delivery.
-if (logLevel === 'debug') {
+// Event-loop lag delays terminal input forwarding, so stalls > 250ms are
+// surfaced at info level (rate-limited); debug keeps the finer 100ms threshold.
+{
   const EL_CHECK_MS = 500
+  const EL_INFO_LAG_MS = 250
+  const EL_INFO_MIN_INTERVAL_MS = 10_000
   let elLastTick = performance.now()
+  let elLastInfoAt = 0
   setInterval(() => {
     const now = performance.now()
     const lagMs = Math.round(now - elLastTick - EL_CHECK_MS)
     elLastTick = now
-    if (lagMs > 100) {
-      const [load1, load5, load15] = os.loadavg()
-      logger.debug('event_loop_lag', {
-        lagMs,
-        load1: Math.round(load1 * 100) / 100,
-        load5: Math.round(load5 * 100) / 100,
-        load15: Math.round(load15 * 100) / 100,
-        cpus: os.cpus().length,
-      })
+    const logInfo = lagMs > EL_INFO_LAG_MS && now - elLastInfoAt >= EL_INFO_MIN_INTERVAL_MS
+    if (!logInfo && !(logLevel === 'debug' && lagMs > 100)) return
+    const [load1, load5, load15] = os.loadavg()
+    const fields = {
+      lagMs,
+      load1: Math.round(load1 * 100) / 100,
+      load5: Math.round(load5 * 100) / 100,
+      load15: Math.round(load15 * 100) / 100,
+    }
+    if (logInfo) {
+      elLastInfoAt = now
+      logger.info('event_loop_lag', fields)
+    } else {
+      logger.debug('event_loop_lag', fields)
     }
   }, EL_CHECK_MS)
 }

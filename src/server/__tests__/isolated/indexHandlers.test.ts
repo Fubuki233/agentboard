@@ -200,6 +200,12 @@ class SessionManagerMock {
     return sessionManagerState.ensureSession()
   }
 
+  // Refresh ticks use the async variant; delegate so tests that override
+  // ensureSession still observe (and can fail) the per-tick ensure.
+  async ensureSessionAsync() {
+    return sessionManagerState.ensureSession()
+  }
+
   scrubLeakedGlobalEnvironment() {
     return sessionManagerState.scrubLeakedGlobalEnvironment()
   }
@@ -1392,6 +1398,10 @@ describe('server message handlers', () => {
       ws as never,
       JSON.stringify({ type: 'session-refresh' })
     )
+    // The per-tick ensure is async, so the worker call lands a tick later.
+    for (let i = 0; i < 50 && refreshWorkerResolve === null; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 5))
+    }
     const staleResolve = refreshWorkerResolve
     expect(staleResolve).not.toBeNull()
 
@@ -1482,7 +1492,8 @@ describe('server message handlers', () => {
 
     refreshWorkerSessions = [baseSession]
     websocket.message?.(ws as never, JSON.stringify({ type: 'session-refresh' }))
-    for (let i = 0; i < 50 && ensureCalls === startupEnsureCalls; i++) {
+    // The per-tick ensure is async, so the worker snapshot starts a tick later.
+    for (let i = 0; i < 50 && refreshWorkerExpectedWindowCounts.length === 0; i++) {
       await new Promise((resolve) => setTimeout(resolve, 10))
     }
 

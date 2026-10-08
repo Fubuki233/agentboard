@@ -13,8 +13,8 @@ describe('database slot support', () => {
       fn(db, dbPath)
       db.db.close()
     } finally {
-      if (fs.existsSync(dbPath)) fs.unlinkSync(dbPath)
-      if (fs.existsSync(tmpDir)) fs.rmdirSync(tmpDir)
+      // WAL mode leaves -wal/-shm sidecars next to the DB file.
+      fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   }
 
@@ -179,8 +179,8 @@ describe('database slot support', () => {
         db.db.close()
       }
     } finally {
-      if (fs.existsSync(dbPath)) fs.unlinkSync(dbPath)
-      if (fs.existsSync(tmpDir)) fs.rmdirSync(tmpDir)
+      // WAL mode leaves -wal/-shm sidecars next to the DB file.
+      fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })
 
@@ -200,8 +200,8 @@ describe('database slot support', () => {
         db.db.close()
       }).not.toThrow()
     } finally {
-      if (fs.existsSync(dbPath)) fs.unlinkSync(dbPath)
-      if (fs.existsSync(tmpDir)) fs.rmdirSync(tmpDir)
+      // WAL mode leaves -wal/-shm sidecars next to the DB file.
+      fs.rmSync(tmpDir, { recursive: true, force: true })
     }
   })
 

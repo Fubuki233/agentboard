@@ -122,6 +122,8 @@ export interface SessionDatabase {
     clientType: SettingsClientType,
     settingsJson: string
   ) => UserSettingsRecord
+  /** Run fn in one SQLite transaction (commit on return, rollback + rethrow on throw). */
+  transaction: <T>(fn: () => T) => T
   close: () => void
 }
 
@@ -199,6 +201,15 @@ export function initDatabase(options: { path?: string } = {}): SessionDatabase {
   ensureDataDir(dbPath)
 
   const db = new SQLiteDatabase(dbPath)
+  // Writes run on the server's main thread. The default rollback journal with
+  // synchronous=FULL costs two fsyncs per autocommit write, which stalls the
+  // event loop (and terminal input) whenever the disk is busy. WAL+NORMAL
+  // stays durable across application crashes with far fewer fsyncs.
+  if (dbPath !== ':memory:') {
+    db.exec('PRAGMA journal_mode = WAL')
+  }
+  db.exec('PRAGMA synchronous = NORMAL')
+  db.exec('PRAGMA busy_timeout = 5000')
   migrateDatabase(db)
   db.exec(CREATE_TABLE_SQL)
   db.exec(CREATE_APP_SETTINGS_TABLE_SQL)
@@ -544,6 +555,11 @@ export function initDatabase(options: { path?: string } = {}): SessionDatabase {
       }) as Record<string, unknown> | undefined
       if (!row) throw new Error('Failed to persist user settings')
       return mapUserSettingsRow(row)
+    },
+    transaction: <T>(fn: () => T): T => {
+      // Nested calls join the outer transaction instead of failing on BEGIN.
+      if (db.inTransaction) return fn()
+      return db.transaction(fn)()
     },
     close: () => {
       db.close()
