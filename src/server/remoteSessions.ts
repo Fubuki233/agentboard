@@ -3,6 +3,7 @@ import { config } from './config'
 import { resolveExternalDisplayName } from './displayName'
 import { logger } from './logger'
 import { shellQuote } from './shellQuote'
+import { spawnCapture } from './spawnCapture'
 import {
   buildTmuxFormat,
   splitTmuxFields,
@@ -319,23 +320,7 @@ async function captureRemotePaneStatus(
   if (!cmd) return
 
   const args = ['ssh', ...sshOptions, host, cmd]
-  const proc = Bun.spawn(args, { stdout: 'pipe', stderr: 'pipe' })
-
-  const timeout = setTimeout(() => {
-    try {
-      proc.kill()
-    } catch {
-      // ignore
-    }
-  }, timeoutMs)
-
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ])
-
-  clearTimeout(timeout)
+  const { exitCode, stdout, stderr } = await spawnCapture(args, { timeoutMs })
 
   // Don't fail the whole poll if capture fails — sessions keep 'unknown' status
   if (exitCode !== 0) {
@@ -365,23 +350,7 @@ async function pollHost(
   missingTmuxServerIsEmpty: boolean
 ): Promise<RemoteHostSnapshot> {
   const args = ['ssh', ...sshOptions, host, `tmux -u list-windows -a -F ${shellQuote(TMUX_LIST_FORMAT)}`]
-  const proc = Bun.spawn(args, { stdout: 'pipe', stderr: 'pipe' })
-
-  const timeout = setTimeout(() => {
-    try {
-      proc.kill()
-    } catch {
-      // ignore
-    }
-  }, timeoutMs)
-
-  const [exitCode, stdout, stderr] = await Promise.all([
-    proc.exited,
-    new Response(proc.stdout).text(),
-    new Response(proc.stderr).text(),
-  ])
-
-  clearTimeout(timeout)
+  const { exitCode, stdout, stderr } = await spawnCapture(args, { timeoutMs })
 
   if (exitCode !== 0) {
     const message = stderr.trim() || `ssh exited with code ${exitCode}`

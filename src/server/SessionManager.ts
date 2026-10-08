@@ -14,6 +14,7 @@ import { logger } from './logger'
 import { resolveProjectPath } from './paths'
 import { TmuxTimeoutError } from './tmuxTimeout'
 import { isLeakedLaunchEnvVar, sanitizedTmuxEnv } from './tmuxEnv'
+import { spawnCapture } from './spawnCapture'
 import {
   BOOTSTRAP_WINDOW_COMMAND,
   BOOTSTRAP_WINDOW_NAME,
@@ -212,8 +213,11 @@ export class SessionManager {
 
   private async probeSessionFingerprint(): Promise<string | null> {
     try {
+      // The trailing colon matters: tmux 3.6 resolves a bare `=name` target
+      // for display-message without session context, leaving #{session_id}
+      // empty, which made every probe miss and fall back to the sync ensure.
       const output = await this.runTmuxAsync([
-        'display-message', '-p', '-t', `=${this.sessionName}`, SESSION_FINGERPRINT_FORMAT,
+        'display-message', '-p', '-t', `=${this.sessionName}:`, SESSION_FINGERPRINT_FORMAT,
       ])
       const fields = splitTmuxFields(output.trim(), 2)
       if (!fields || !fields[0] || !fields[1]) return null
@@ -1028,32 +1032,17 @@ export async function runTmuxAsync(args: string[]): Promise<string> {
   const timeout = TMUX_MUTATION_COMMANDS.has(command)
     ? config.tmuxMutationTimeoutMs
     : config.tmuxTimeoutMs
-  const proc = Bun.spawn(['tmux', ...args], {
-    stdout: 'pipe',
-    stderr: 'pipe',
+  const result = await spawnCapture(['tmux', ...args], {
     env: sanitizedTmuxEnv(),
+    timeoutMs: timeout,
   })
-  let timedOut = false
-  const timer = setTimeout(() => {
-    timedOut = true
-    proc.kill('SIGTERM')
-  }, timeout)
-  try {
-    const [stdout, stderr, exitCode] = await Promise.all([
-      new Response(proc.stdout).text(),
-      new Response(proc.stderr).text(),
-      proc.exited,
-    ])
-    if (timedOut) {
-      throw new TmuxTimeoutError(command, timeout)
-    }
-    if (exitCode !== 0) {
-      throw new Error(stderr || 'tmux command failed')
-    }
-    return stdout
-  } finally {
-    clearTimeout(timer)
+  if (result.timedOut) {
+    throw new TmuxTimeoutError(command, timeout)
   }
+  if (result.exitCode !== 0) {
+    throw new Error(result.stderr || 'tmux command failed')
+  }
+  return result.stdout
 }
 
 function runTmux(args: string[]): string {
