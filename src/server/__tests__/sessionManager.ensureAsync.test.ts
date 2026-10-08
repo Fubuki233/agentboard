@@ -71,7 +71,7 @@ describe('SessionManager.ensureSessionAsync', () => {
     expect(commandsOf(tmux.syncCalls)).toContain('has-session')
     expect(commandsOf(tmux.asyncCalls)).toEqual(['display-message', 'display-message'])
     const probe = tmux.asyncCalls[0]
-    expect(probe).toContain(`=${SESSION}`)
+    expect(probe).toContain(`=${SESSION}:`)
     expect(probe.join(' ')).toContain('#{pid}')
     expect(probe.join(' ')).toContain('#{session_id}')
   })

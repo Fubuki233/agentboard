@@ -727,20 +727,49 @@ beforeEach(() => {
     )
     const stdoutBuf = syncResult.stdout ?? Buffer.from('')
     const stderrBuf = syncResult.stderr ?? Buffer.from('')
-    return {
-      exited: Promise.resolve(syncResult.exitCode ?? 0),
-      stdout: new ReadableStream({
+
+    // Handle fd-based stdio: write to fd and return null for that stream
+    let stdoutStream: ReadableStream<Uint8Array> | null = null
+    let stderrStream: ReadableStream<Uint8Array> | null = null
+
+    if (typeof opts?.stdout === 'number') {
+      // opts.stdout is a file descriptor
+      const outBuf = typeof stdoutBuf === 'string' ? new TextEncoder().encode(stdoutBuf) : stdoutBuf
+      if (outBuf.length > 0) {
+        fs.writeSync(opts.stdout, outBuf)
+      }
+      // Return null for stdout when using fd
+    } else {
+      // Return ReadableStream for 'pipe' or default behavior
+      stdoutStream = new ReadableStream({
         start(controller) {
           controller.enqueue(typeof stdoutBuf === 'string' ? new TextEncoder().encode(stdoutBuf) : stdoutBuf)
           controller.close()
         },
-      }),
-      stderr: new ReadableStream({
+      })
+    }
+
+    if (typeof opts?.stderr === 'number') {
+      // opts.stderr is a file descriptor
+      const errBuf = typeof stderrBuf === 'string' ? new TextEncoder().encode(stderrBuf) : stderrBuf
+      if (errBuf.length > 0) {
+        fs.writeSync(opts.stderr, errBuf)
+      }
+      // Return null for stderr when using fd
+    } else {
+      // Return ReadableStream for 'pipe' or default behavior
+      stderrStream = new ReadableStream({
         start(controller) {
           controller.enqueue(typeof stderrBuf === 'string' ? new TextEncoder().encode(stderrBuf) : stderrBuf)
           controller.close()
         },
-      }),
+      })
+    }
+
+    return {
+      exited: Promise.resolve(syncResult.exitCode ?? 0),
+      stdout: stdoutStream,
+      stderr: stderrStream,
       kill: () => {},
       pid: 12345,
     } as unknown as ReturnType<typeof Bun.spawn>
