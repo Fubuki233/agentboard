@@ -44,11 +44,9 @@ describe('spawnCapture', () => {
     // Create deterministic large output: 2 MB of repeating pattern
     const pattern = 'x'
     const sizeBytes = 2 * 1024 * 1024 + 1234  // 2MB + 1234 bytes
-    const chunkSize = 10000
-    const numChunks = Math.ceil(sizeBytes / chunkSize)
 
     // Build a shell command that outputs exactly that many bytes
-    const cmd = `printf '${pattern.repeat(chunkSize)}' | head -c ${sizeBytes}`
+    const cmd = `head -c ${sizeBytes} /dev/zero | tr '\\0' '${pattern}'`
 
     const result = await spawnCapture(['sh', '-c', cmd])
 
@@ -170,15 +168,16 @@ describe('spawnCapture', () => {
   })
 
   test('A8: spawnCapture does not inherit stdin', async () => {
-    // Child should see EOF/dev/null on stdin
-    // 'cat' with no args waits for stdin, so timeout proves it got EOF
+    // Child should see EOF on stdin: `read` fails immediately instead of
+    // waiting on (or consuming) the test runner's stdin.
     const result = await spawnCapture(
-      ['sh', '-c', 'timeout 0.5 cat >/dev/null 2>&1 || echo done'],
+      ['sh', '-c', 'if read -r line; then echo "got:$line"; else echo eof; fi'],
       { timeoutMs: 2000 }
     )
 
+    expect(result.timedOut).toBe(false)
     expect(result.exitCode).toBe(0)
-    expect(result.stdout).toContain('done')
+    expect(result.stdout).toBe('eof\n')
   })
 
   test('non-zero exit is reported, not thrown', async () => {

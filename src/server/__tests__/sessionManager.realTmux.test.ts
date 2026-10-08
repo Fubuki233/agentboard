@@ -2,7 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { SessionManager } from '../SessionManager'
+import { SessionManager, runTmuxAsync } from '../SessionManager'
 import { spawnSync } from 'bun'
 
 /**
@@ -64,11 +64,7 @@ afterEach(() => {
 })
 
 describe('SessionManager real-tmux integration', () => {
-  test('A9: ensureSessionAsync with real tmux server uses fast path on second call', async () => {
-    if (!tmuxPresent) {
-      test.skip()
-      return
-    }
+  test.skipIf(!tmuxPresent)('A9: ensureSessionAsync with real tmux server uses fast path on second call', async () => {
 
     const sessionName = `test-${Date.now()}`
 
@@ -101,9 +97,11 @@ describe('SessionManager real-tmux integration', () => {
         : String(result.stdout || '')
     }
 
-    // Create SessionManager with spying sync runner
+    // Spy only on the sync runner; the probe uses the real async runner, which
+    // reaches the isolated server through process.env.TMUX_TMPDIR.
     const manager = new SessionManager(sessionName, {
       runTmux: syncRunnerSpy,
+      runTmuxAsync,
     })
 
     // First call: should run sync path
@@ -117,11 +115,8 @@ describe('SessionManager real-tmux integration', () => {
     const secondResult = await manager.ensureSessionAsync()
     expect(secondResult).toBeDefined()
 
-    // On the fast path, ensureSessionAsync should only call async runner (display-message),
-    // not the sync runner. But if the probe result is cached and matches, sync runner
-    // should not be called again.
-    // The exact count depends on implementation, but at minimum, second call should
-    // not duplicate all the setup calls from first call.
+    // Unchanged server pid + session id: the second call is a single async
+    // probe and must not touch the sync runner at all.
     expect(syncRunnerCallCount).toBe(syncCallsAfterFirst)
   })
 })

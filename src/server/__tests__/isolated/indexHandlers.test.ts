@@ -1,5 +1,6 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test, mock } from 'bun:test'
 import fs from 'node:fs/promises'
+import { writeSync } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { Database } from 'bun:sqlite'
@@ -736,7 +737,7 @@ beforeEach(() => {
       // opts.stdout is a file descriptor
       const outBuf = typeof stdoutBuf === 'string' ? new TextEncoder().encode(stdoutBuf) : stdoutBuf
       if (outBuf.length > 0) {
-        fs.writeSync(opts.stdout, outBuf)
+        writeSync(opts.stdout, outBuf)
       }
       // Return null for stdout when using fd
     } else {
@@ -753,7 +754,7 @@ beforeEach(() => {
       // opts.stderr is a file descriptor
       const errBuf = typeof stderrBuf === 'string' ? new TextEncoder().encode(stderrBuf) : stderrBuf
       if (errBuf.length > 0) {
-        fs.writeSync(opts.stderr, errBuf)
+        writeSync(opts.stderr, errBuf)
       }
       // Return null for stderr when using fd
     } else {

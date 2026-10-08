@@ -216,8 +216,9 @@ export class SessionManager {
       // The trailing colon matters: tmux 3.6 resolves a bare `=name` target
       // for display-message without session context, leaving #{session_id}
       // empty, which made every probe miss and fall back to the sync ensure.
+      // -u keeps the tab field separator intact under a non-UTF-8 locale.
       const output = await this.runTmuxAsync([
-        'display-message', '-p', '-t', `=${this.sessionName}:`, SESSION_FINGERPRINT_FORMAT,
+        '-u', 'display-message', '-p', '-t', `=${this.sessionName}:`, SESSION_FINGERPRINT_FORMAT,
       ])
       const fields = splitTmuxFields(output.trim(), 2)
       if (!fields || !fields[0] || !fields[1]) return null
