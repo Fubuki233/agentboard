@@ -612,6 +612,54 @@ describe('LogPoller', () => {
     db.close()
   })
 
+  test('applies a poll result in a single DB transaction', async () => {
+    const db = initDatabase({ path: ':memory:' })
+    const registry = new SessionRegistry()
+    registry.replaceSessions([baseSession])
+
+    const tokens = Array.from({ length: 60 }, (_, i) => `token${i}`).join(' ')
+    setTmuxOutput(baseSession.tmuxWindow, buildLastExchangeOutput(tokens))
+    const logDir = path.join(
+      process.env.CLAUDE_CONFIG_DIR ?? '',
+      'projects',
+      encodeProjectPath(baseSession.projectPath)
+    )
+    await fs.mkdir(logDir, { recursive: true })
+    const logPath = path.join(logDir, 'session-tx.jsonl')
+    const line = buildUserLogEntry(tokens, { sessionId: 'claude-session-tx', cwd: baseSession.projectPath })
+    const assistantLine = JSON.stringify({
+      type: 'assistant',
+      message: { content: [{ type: 'text', text: tokens }] },
+    })
+    await fs.writeFile(logPath, `${line}\n${assistantLine}\n`)
+
+    let transactions = 0
+    const transaction = db.transaction
+    db.transaction = (fn) => {
+      transactions += 1
+      return transaction(fn)
+    }
+    const writesInTransaction: boolean[] = []
+    const insertSession = db.insertSession
+    db.insertSession = (session) => {
+      writesInTransaction.push(db.db.inTransaction)
+      return insertSession(session)
+    }
+
+    const poller = new LogPoller(db, registry, {
+      matchWorkerClient: new InlineMatchWorkerClient(),
+    })
+    const stats = await poller.pollOnce()
+
+    expect(stats.newSessions).toBe(1)
+    expect(transactions).toBe(1)
+    expect(writesInTransaction).toEqual([true])
+    expect(db.db.inTransaction).toBe(false)
+    expect(db.getSessionByLogPath(logPath)?.currentWindow).toBe(baseSession.tmuxWindow)
+
+    db.close()
+  })
+
   test('does not orphan-rematch hibernating sessions', async () => {
     const db = initDatabase({ path: ':memory:' })
     const registry = new SessionRegistry()
