@@ -122,40 +122,20 @@ export function scanAllLogDirs(): string[] {
 }
 
 export function extractSessionId(logPath: string): string | null {
-  const entries = parseLogHeadEntries(logPath)
-
-  for (const entry of entries) {
-    const sessionId = getSessionIdFromEntry(entry)
-    if (sessionId) return sessionId
-  }
-
-  return null
+  return findInLogHead(logPath, (entry) => getSessionIdFromEntry(entry) || null)
 }
 
 export function extractSlug(logPath: string): string | null {
-  const entries = parseLogHeadEntries(logPath)
-
-  for (const entry of entries) {
-    if (typeof entry.slug === 'string' && entry.slug.trim()) {
-      return entry.slug.trim()
-    }
-  }
-
-  return null
+  return findInLogHead(logPath, (entry) =>
+    typeof entry.slug === 'string' && entry.slug.trim() ? entry.slug.trim() : null
+  )
 }
 
 export function extractProjectPath(logPath: string): string | null {
-  const entries = parseLogHeadEntries(logPath)
-
-  for (const entry of entries) {
+  return findInLogHead(logPath, (entry) => {
     const projectPath = getProjectPathFromEntry(entry)
-    if (projectPath) {
-      const normalized = normalizeProjectPath(projectPath)
-      if (normalized) return normalized
-    }
-  }
-
-  return null
+    return projectPath ? normalizeProjectPath(projectPath) || null : null
+  })
 }
 
 export function getLogMtime(logPath: string): Date | null {
@@ -268,53 +248,61 @@ function safeParseJson(line: string): Record<string, unknown> | null {
 }
 
 /**
- * Parse complete JSONL lines from head of log file with progressive expansion.
- * Starts with initial byte limit and expands up to max limit if lines are truncated.
+ * Return the first head entry (in file order) for which `pick` yields a value.
+ * Lines are parsed one at a time and the scan stops at the first hit; the
+ * window only grows (up to maxLimit) while nothing matched and the window
+ * ended mid-file, and already-examined lines are never parsed twice.
+ *
+ * Parsing the whole window instead made every lookup re-parse up to ~1.3 MB of
+ * JSON (64 KB, 256 KB, then 1 MB, because a window almost always ends mid-line),
+ * ~80 ms per log; startup verification calls this for hundreds of candidate
+ * logs and blocked the event loop for minutes.
  */
-function parseLogHeadEntries(
+function findInLogHead<T>(
   logPath: string,
+  pick: (entry: Record<string, unknown>) => T | null,
   initialLimit = LOG_HEAD_BYTE_LIMIT,
   maxLimit = LOG_HEAD_MAX_LIMIT
-): Array<Record<string, unknown>> {
-  let byteLimit = initialLimit
-
-  while (byteLimit <= maxLimit) {
-    const head = readLogHead(logPath, byteLimit)
-    if (!head) return []
-
-    const lines = head.split('\n')
-    const entries: Array<Record<string, unknown>> = []
-    let hadTruncatedLine = false
-
-    for (let i = 0; i < lines.length; i++) {
-      const line = lines[i].trim()
-      if (!line) continue
-
-      const entry = safeParseJson(line)
-      if (entry) {
-        entries.push(entry)
-      } else if (i === lines.length - 1 || (i === lines.length - 2 && !lines[lines.length - 1].trim())) {
-        // Last non-empty line failed to parse - likely truncated
-        hadTruncatedLine = true
-      }
-    }
-
-    // If we found entries and no truncation issue, return what we have
-    if (entries.length > 0 && !hadTruncatedLine) {
-      return entries
-    }
-
-    // If we had a truncated line and haven't hit the cap, expand
-    if (hadTruncatedLine && byteLimit < maxLimit) {
-      byteLimit = Math.min(byteLimit * 4, maxLimit)
-      continue
-    }
-
-    // Return whatever we have
-    return entries
+): T | null {
+  let fd: number
+  try {
+    fd = fs.openSync(logPath, 'r')
+  } catch {
+    return null
   }
 
-  return []
+  try {
+    let byteLimit = initialLimit
+    let lineStart = 0
+    for (;;) {
+      const buffer = Buffer.allocUnsafe(byteLimit)
+      const bytes = fs.readSync(fd, buffer, 0, byteLimit, 0)
+      const reachedEof = bytes < byteLimit
+
+      while (lineStart < bytes) {
+        let lineEnd = buffer.indexOf(0x0a, lineStart)
+        if (lineEnd < 0 || lineEnd >= bytes) {
+          // A partial last line is only complete when the file ends here.
+          if (!reachedEof) break
+          lineEnd = bytes
+        }
+        const line = buffer.toString('utf8', lineStart, lineEnd).trim()
+        lineStart = lineEnd + 1
+        if (!line) continue
+        const entry = safeParseJson(line)
+        if (!entry) continue
+        const value = pick(entry)
+        if (value !== null) return value
+      }
+
+      if (reachedEof || byteLimit >= maxLimit) return null
+      byteLimit = Math.min(byteLimit * 4, maxLimit)
+    }
+  } catch {
+    return null
+  } finally {
+    fs.closeSync(fd)
+  }
 }
 
 function getSessionIdFromEntry(entry: Record<string, unknown>): string | null {
