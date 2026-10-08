@@ -241,6 +241,24 @@ function hasMessageInParsedJson(value: unknown, pattern: RegExp): boolean {
  * Invalid contexts:
  *   - Tool result content: {"type":"tool_result","content":"❯ captured terminal"}
  */
+/**
+ * Longest run of the message free of whitespace, quotes, backslashes, slashes
+ * and control characters. Any match of the message's flexible pattern contains
+ * the run verbatim, and JSON can only encode its characters raw or as \uXXXX,
+ * so a raw log line containing neither the run nor `\u` cannot match before or
+ * after parsing.
+ */
+/** A \uXXXX escape of a non-ASCII code point, or of < > & ' (escaped by some writers). */
+const UNICODE_ESCAPE_PATTERN = /\\u(?:00(?:[8-9a-fA-F][0-9a-fA-F]|3[cCeE]|26|27)|0[1-9a-fA-F][0-9a-fA-F]{2}|[1-9a-fA-F][0-9a-fA-F]{3})/
+
+function pickRequiredRawToken(message: string): string | null {
+  let best: string | null = null
+  for (const run of message.match(/[^\s"\\/\u0000-\u001f]+/g) ?? []) {
+    if (!best || run.length > best.length) best = run
+  }
+  return best
+}
+
 export function hasMessageInValidUserContext(
   logContent: string,
   userMessage: string,
@@ -248,9 +266,24 @@ export function hasMessageInValidUserContext(
 ): boolean {
   const basePattern = messageToFlexiblePattern(userMessage)
   const baseRegex = new RegExp(basePattern, 'm')
+  // Only for userOnly: other roles include synthesized `[Tool: name]` text
+  // that has no raw counterpart in the line.
+  const requiredToken = userOnly ? pickRequiredRawToken(userMessage) : null
+  // Writers only \u-escape non-ASCII (and, for some, <>&'); a token without
+  // such characters always appears verbatim.
+  const tokenMayBeEscaped = requiredToken !== null && /[^\x20-\x7e]|[<>&']/.test(requiredToken)
   const lines = logContent.split('\n')
 
   for (const line of lines) {
+    // Every match below needs the token in the raw line (verbatim or \u-escaped),
+    // so other lines can skip JSON.parse, the bulk of verification time.
+    if (
+      requiredToken &&
+      !line.includes(requiredToken) &&
+      !(tokenMayBeEscaped && line.includes('\\u') && UNICODE_ESCAPE_PATTERN.test(line))
+    ) {
+      continue
+    }
     const trimmed = line.trim()
     if (!trimmed) continue
 
@@ -583,7 +616,7 @@ export async function findLogsWithExactMessageAsync(
   }
 
   const uniqueMatches = Array.from(new Set(allMatches))
-  const validMatches = uniqueMatches.filter((logPath) =>
+  const validMatches = await filterYielding(uniqueMatches, (logPath) =>
     hasMessageInValidUserContextProgressive(
       logPath,
       userMessage,
@@ -665,6 +698,20 @@ function findLogsWithExactMessageInPaths(
   return validMatches.length > 0 ? validMatches : tailMatches
 }
 
+/**
+ * Array.filter that yields to the event loop between items. Each check reads
+ * and parses a log tail synchronously; with hundreds of rg candidates the
+ * unbroken loop stalled HTTP/WebSocket handling for tens of seconds.
+ */
+async function filterYielding<T>(items: T[], keep: (item: T) => boolean): Promise<T[]> {
+  const kept: T[] = []
+  for (const item of items) {
+    if (keep(item)) kept.push(item)
+    await new Promise<void>((resolve) => setTimeout(resolve, 0))
+  }
+  return kept
+}
+
 async function findLogsWithExactMessageInPathsAsync(
   userMessage: string,
   logPaths: string[],
@@ -719,7 +766,7 @@ async function findLogsWithExactMessageInPathsAsync(
     return tailMatches.length > 0 ? tailMatches : []
   }
   const rgMatches = result.stdout.trim().split('\n').filter(Boolean)
-  const validMatches = rgMatches.filter((logPath) =>
+  const validMatches = await filterYielding(rgMatches, (logPath) =>
     hasMessageInValidUserContextProgressive(logPath, userMessage, tailBytes, undefined, {
       userOnly,
     })

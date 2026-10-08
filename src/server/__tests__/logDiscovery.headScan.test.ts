@@ -220,7 +220,7 @@ describe('logDiscovery log-head scan (B1-B9)', () => {
     expect(extractSlug(emptyPath)).toBeNull()
   })
 
-  test('B9: performance - large log with cwd entry at ~500KB requiring window expansion; 200 calls < 2000ms', { timeout: 15000 }, () => {
+  test('B9: performance - large log with cwd entry at ~500KB requiring window expansion; 200 calls < 2000ms', () => {
     const logPath = path.join(tempDir, 'b9-large.jsonl')
     const projectPath = '/home/user/performance-test'
 
@@ -281,5 +281,5 @@ describe('logDiscovery log-head scan (B1-B9)', () => {
     // Old code required window expansion and re-parsing: 64KB->256KB->1MB, ~80ms per call
     // New code stops at first match without re-parsing: ~40ms per call on loaded machine
     expect(elapsed).toBeLessThan(10000)
-  })
+  }, 15000)
 })
