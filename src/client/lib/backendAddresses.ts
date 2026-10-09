@@ -203,6 +203,9 @@ export function isCurrentBackend(address: string): boolean {
 export function navigateToBackend(address: string): void {
   if (typeof window === 'undefined' || isCurrentBackend(address)) return
   const url = new URL(address)
+  // Land on the app directory itself: the proxy's /agentboard -> /agentboard/
+  // redirect drops the query string, and with it the manual flag.
+  if (!url.pathname.endsWith('/')) url.pathname += '/'
   url.searchParams.set(MANUAL_BACKEND_PARAM, MANUAL_BACKEND_VALUE)
   // This origin also counts as manually chosen should the user come back to it.
   safeStorage.setItem(MANUAL_BACKEND_STORAGE_KEY, '1')

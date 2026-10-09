@@ -151,7 +151,7 @@ describe('backend addresses', () => {
 
     navigateToBackend('https://two.example/agentboard')
 
-    expect(assigned).toEqual(['https://two.example/agentboard?backend=manual'])
+    expect(assigned).toEqual(['https://two.example/agentboard/?backend=manual'])
     expect(isBackendManuallySelected()).toBe(true)
   })
 
