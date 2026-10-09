@@ -121,6 +121,8 @@ export const resources = {
         fastest: 'Fastest',
         select: 'Select',
         switchTo: 'Switch to address {{number}}',
+        manual: 'Manually selected: sign-in stays on this address.',
+        useAutomatic: 'Pick fastest automatically',
       },
       newSession: {
         title: 'New Session',
@@ -485,6 +487,8 @@ export const resources = {
         fastest: '最低延迟',
         select: '选择',
         switchTo: '切换到地址 {{number}}',
+        manual: '已手动选择，登录时固定使用当前地址。',
+        useAutomatic: '恢复自动选择最快地址',
       },
       newSession: {
         title: '新建会话',

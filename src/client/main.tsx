@@ -9,9 +9,11 @@ import { isIOSDevice, isIOSPWA } from './utils/device'
 import { registerSW } from 'virtual:pwa-register'
 import './i18n'
 import { installBasePathFetch } from './lib/basePath'
+import { adoptManualBackendSelection } from './lib/backendAddresses'
 import { reloadOnServiceWorkerUpdate } from './utils/serviceWorkerUpdate'
 
 installBasePathFetch()
+adoptManualBackendSelection()
 
 // Add class for iOS safe area handling
 if (isIOSDevice()) {

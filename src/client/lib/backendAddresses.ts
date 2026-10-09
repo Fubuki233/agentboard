@@ -1,4 +1,11 @@
+import { safeStorage } from '../utils/storage'
+
 export const MAX_BACKEND_ADDRESSES = 2
+// A manual pick crosses origins (each address has its own localStorage), so the
+// choice travels as a query flag and is persisted by the destination origin.
+export const MANUAL_BACKEND_PARAM = 'backend'
+const MANUAL_BACKEND_VALUE = 'manual'
+export const MANUAL_BACKEND_STORAGE_KEY = 'agentboard-backend-manual'
 // Public HTTPS endpoints can spend several seconds on DNS, TLS, and a reverse proxy
 // before the health response arrives, especially on mobile networks.
 export const BACKEND_PROBE_TIMEOUT_MS = 8_000
@@ -152,6 +159,37 @@ export async function selectFastestBackend(): Promise<BackendProbeResult | null>
   return fastestBackend(await probeBackendAddresses(addresses))
 }
 
+export function isBackendManuallySelected(): boolean {
+  return safeStorage.getItem(MANUAL_BACKEND_STORAGE_KEY) === '1'
+}
+
+export function clearManualBackendSelection(): void {
+  safeStorage.removeItem(MANUAL_BACKEND_STORAGE_KEY)
+}
+
+/** Persist a manual pick handed over by navigateToBackend and drop the flag from the URL. */
+export function adoptManualBackendSelection(): void {
+  if (typeof window === 'undefined') return
+  try {
+    const url = new URL(window.location.href)
+    if (url.searchParams.get(MANUAL_BACKEND_PARAM) !== MANUAL_BACKEND_VALUE) return
+    safeStorage.setItem(MANUAL_BACKEND_STORAGE_KEY, '1')
+    url.searchParams.delete(MANUAL_BACKEND_PARAM)
+    window.history.replaceState(window.history.state, '', url.toString())
+  } catch {
+    // A malformed location leaves automatic selection in place.
+  }
+}
+
+/** Backend to sign in on: the current one after a manual pick, otherwise the fastest. */
+export async function selectLoginBackend(): Promise<BackendProbeResult | null> {
+  const origin = currentOrigin()
+  if (isBackendManuallySelected() && origin) {
+    return { address: origin, latencyMs: null, reachable: true }
+  }
+  return selectFastestBackend()
+}
+
 export function isCurrentBackend(address: string): boolean {
   const origin = currentOrigin()
   if (!origin) return false
@@ -164,7 +202,11 @@ export function isCurrentBackend(address: string): boolean {
 
 export function navigateToBackend(address: string): void {
   if (typeof window === 'undefined' || isCurrentBackend(address)) return
-  window.location.assign(address)
+  const url = new URL(address)
+  url.searchParams.set(MANUAL_BACKEND_PARAM, MANUAL_BACKEND_VALUE)
+  // This origin also counts as manually chosen should the user come back to it.
+  safeStorage.setItem(MANUAL_BACKEND_STORAGE_KEY, '1')
+  window.location.assign(url.toString())
 }
 
 export function submitLoginToBackend(

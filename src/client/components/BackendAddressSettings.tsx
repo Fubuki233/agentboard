@@ -1,7 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
+  clearManualBackendSelection,
   fastestBackend,
   getBackendAddresses,
+  isBackendManuallySelected,
   isCurrentBackend,
   navigateToBackend,
   probeBackendAddresses,
@@ -21,6 +23,7 @@ export default function BackendAddressSettings({
   const [addresses, setAddresses] = useState<string[]>([])
   const [results, setResults] = useState<BackendProbeResult[]>([])
   const [testing, setTesting] = useState(false)
+  const [manual, setManual] = useState(isBackendManuallySelected)
 
   const refresh = useCallback(async () => {
     const requestId = ++requestIdRef.current
@@ -72,6 +75,22 @@ export default function BackendAddressSettings({
           {testing ? t('backend.testing') : t('backend.retest')}
         </button>
       </div>
+
+      {manual && (
+        <div className="mt-2 flex flex-wrap items-center justify-between gap-2 text-[10px] text-muted">
+          <span>{t('backend.manual')}</span>
+          <button
+            type="button"
+            className="btn px-2.5 py-1 text-[10px]"
+            onClick={() => {
+              clearManualBackendSelection()
+              setManual(false)
+            }}
+          >
+            {t('backend.useAutomatic')}
+          </button>
+        </div>
+      )}
 
       <div className="mt-3 grid gap-2 sm:grid-cols-2">
         {rows.map(({ address, result, index }) => {

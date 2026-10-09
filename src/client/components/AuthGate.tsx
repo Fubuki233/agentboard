@@ -23,7 +23,7 @@ import {
 import ConnectionSettingsModal from './ConnectionSettingsModal'
 import {
   isCurrentBackend,
-  selectFastestBackend,
+  selectLoginBackend,
   submitLoginToBackend,
 } from '../lib/backendAddresses'
 import {
@@ -164,7 +164,7 @@ export default function AuthGate() {
     setAutomaticLogin(automatic)
     setError(null)
     try {
-      const selectedBackend = await selectFastestBackend()
+      const selectedBackend = await selectLoginBackend()
       if (!selectedBackend) {
         throw new Error(t('auth.noBackendAvailable'))
       }
