@@ -15,6 +15,7 @@ import { copyText } from '../utils/copyText'
 import { getEffectiveModifier, matchesModifier } from '../utils/device'
 import { bracketedPaste, sanitizeImagePath } from '../utils/paste'
 import { detectFilePaths } from '../lib/filePathDetection'
+import { collectLinkRows, type LinkRow } from '../lib/terminalLinkRows'
 
 // Module-level snapshot cache: sessionId → serialized terminal content.
 // Survives component remounts and avoids stale-closure issues in effects.
@@ -99,6 +100,8 @@ export function wheelEventToCell(
 
 type XtermLinkProvider = Parameters<Terminal['registerLinkProvider']>[0]
 const MAX_WRAPPED_FILE_LINK_ROWS = 64
+// TUIs pad their right margin by a cell or two before breaking a long path.
+const HARD_WRAP_EDGE_TOLERANCE = 2
 
 function createFilePathLinkProvider(
   terminal: Terminal,
@@ -110,39 +113,36 @@ function createFilePathLinkProvider(
     provideLinks(bufferLineNumber, callback) {
       const buffer = terminal.buffer.active
       const requestedLineIndex = bufferLineNumber - 1
-      const requestedLine = buffer.getLine(requestedLineIndex)
-      if (!requestedLine) {
+      const linkRowAt = (lineIndex: number): LinkRow | undefined => {
+        const line = buffer.getLine(lineIndex)
+        if (!line) return undefined
+        let lastFilledCell = -1
+        for (let cellIndex = line.length - 1; cellIndex >= 0; cellIndex -= 1) {
+          const chars = line.getCell(cellIndex)?.getChars() ?? ''
+          if (chars && chars.trim()) {
+            lastFilledCell = cellIndex
+            break
+          }
+        }
+        return {
+          text: line.translateToString(true),
+          isWrapped: line.isWrapped,
+          reachesEdge: lastFilledCell >= terminal.cols - 1 - HARD_WRAP_EDGE_TOLERANCE,
+        }
+      }
+
+      const joined = collectLinkRows(linkRowAt, requestedLineIndex, MAX_WRAPPED_FILE_LINK_ROWS)
+      if (!joined) {
         callback(undefined)
         return
       }
-
-      let firstLineIndex = requestedLineIndex
-      let rowCount = 1
-      while (firstLineIndex > 0 && buffer.getLine(firstLineIndex)?.isWrapped && rowCount < MAX_WRAPPED_FILE_LINK_ROWS) {
-        firstLineIndex -= 1
-        rowCount += 1
-      }
-
-      let lastLineIndex = requestedLineIndex
-      while (rowCount < MAX_WRAPPED_FILE_LINK_ROWS && buffer.getLine(lastLineIndex + 1)?.isWrapped) {
-        lastLineIndex += 1
-        rowCount += 1
-      }
-
-      const lines: Array<{
-        lineIndex: number
-        line: NonNullable<ReturnType<typeof buffer.getLine>>
-        text: string
-        start: number
-      }> = []
-      let text = ''
-      for (let lineIndex = firstLineIndex; lineIndex <= lastLineIndex; lineIndex += 1) {
-        const line = buffer.getLine(lineIndex)
-        if (!line) break
-        const lineText = line.translateToString(true)
-        lines.push({ lineIndex, line, text: lineText, start: text.length })
-        text += lineText
-      }
+      const { text } = joined
+      const lines = joined.segments.flatMap((segment, position) => {
+        const line = buffer.getLine(segment.index)
+        if (!line) return []
+        const end = joined.segments[position + 1]?.start ?? text.length
+        return [{ lineIndex: segment.index, line, start: segment.start, offset: segment.offset, length: end - segment.start }]
+      })
 
       const matches = detectFilePaths(text)
       if (matches.length === 0) {
@@ -167,10 +167,10 @@ function createFilePathLinkProvider(
 
       const bufferPositionAt = (targetIndex: number): { x: number; y: number } | null => {
         for (const candidate of lines) {
-          const end = candidate.start + candidate.text.length
+          const end = candidate.start + candidate.length
           if (targetIndex < candidate.start || targetIndex >= end) continue
           return {
-            x: cellAtStringIndex(candidate.line, targetIndex - candidate.start) + 1,
+            x: cellAtStringIndex(candidate.line, targetIndex - candidate.start + candidate.offset) + 1,
             y: candidate.lineIndex + 1,
           }
         }

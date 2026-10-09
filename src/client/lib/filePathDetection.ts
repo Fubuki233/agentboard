@@ -1,3 +1,5 @@
+// Detects clickable file/directory references in terminal text, including
+// source locations (`:12:5`, `(12,5)`, `:12-20`, `#L12`) and CJK prose around them.
 export interface DetectedFilePath {
   display: string
   path: string
@@ -7,10 +9,29 @@ export interface DetectedFilePath {
   end: number
 }
 
-const FILE_PATH_CANDIDATE = /(?:~\/|\.{1,2}\/|\/|(?:[A-Za-z0-9_.-]+\/)+)[^\s"'`<>|]+|[A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*\.[A-Za-z][A-Za-z0-9]{0,9}(?::\d+(?::\d+)?|\(\d+(?:,\d+)?\))?/g
-const COLON_LOCATION = /:(\d+)(?::(\d+))?$/
-const PAREN_LOCATION = /\((\d+)(?:,(\d+))?\)$/
-const TRAILING_PUNCTUATION = /[.,;!?]+$/
+// Full-width punctuation never belongs to a path; agents writing Chinese glue it
+// directly after file names (`修改了 src/a.ts。`).
+const FULL_WIDTH_STOPS = '。，、；：！？（）【】「」『』《》“”‘’…'
+const PATH_CHAR = `[^\\s"'\`<>|*${FULL_WIDTH_STOPS}]`
+const LOCATION_SUFFIX = String.raw`(?::\d+(?::\d+|-\d+)?|\(\d+(?:,\d+)?\)|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)?`
+const FILE_PATH_CANDIDATE = new RegExp(
+  String.raw`(?:~\/|\.{1,2}\/|\/|(?:[A-Za-z0-9_.@+-]+\/)+)${PATH_CHAR}*` +
+  String.raw`|[A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*\.[A-Za-z][A-Za-z0-9]{0,9}${LOCATION_SUFFIX}`,
+  'g'
+)
+const LOCATIONS: Array<{ pattern: RegExp; line: number; column?: number }> = [
+  { pattern: /:(\d+)(?::(\d+))?$/, line: 1, column: 2 },
+  { pattern: /:(\d+)-\d+$/, line: 1 },
+  { pattern: /\((\d+)(?:,(\d+))?\)$/, line: 1, column: 2 },
+  { pattern: /#L(\d+)(?:C(\d+))?(?:-L?\d+(?:C\d+)?)?$/, line: 1, column: 2 },
+]
+// Extension (plus optional location) immediately followed by CJK prose:
+// `src/a.ts完成` ends the reference after `.ts`.
+const EXTENSION_BEFORE_CJK = new RegExp(
+  String.raw`\.[A-Za-z][A-Za-z0-9]{0,9}${LOCATION_SUFFIX}(?=[぀-ヿ㐀-鿿가-힯])`
+)
+const TRAILING_PUNCTUATION = /[.,;:!?]+$/
+const KNOWN_EXTENSIONLESS = /^(dockerfile|gemfile|license|makefile|procfile|readme)$/i
 const CLOSING_PAIRS: Array<[string, string]> = [
   ['(', ')'],
   ['[', ']'],
@@ -21,37 +42,51 @@ function count(value: string, character: string): number {
   return value.split(character).length - 1
 }
 
+function trimCjkAfterExtension(value: string): string {
+  const nameStart = value.lastIndexOf('/') + 1
+  const match = value.slice(nameStart).match(EXTENSION_BEFORE_CJK)
+  if (!match || match.index === undefined) return value
+  return value.slice(0, nameStart + match.index + match[0].length)
+}
+
 function stripTrailingSyntax(value: string): string {
-  let result = value.replace(TRAILING_PUNCTUATION, '')
+  let result = trimCjkAfterExtension(value).replace(TRAILING_PUNCTUATION, '')
   let changed = true
   while (changed) {
     changed = false
     for (const [opening, closing] of CLOSING_PAIRS) {
       if (result.endsWith(closing) && count(result, closing) > count(result, opening)) {
-        result = result.slice(0, -1)
+        result = result.slice(0, -1).replace(TRAILING_PUNCTUATION, '')
         changed = true
       }
     }
   }
-  return result.replace(TRAILING_PUNCTUATION, '')
+  return result
 }
 
 function parseLocation(value: string): { path: string; line?: number; column?: number } {
   const cleaned = stripTrailingSyntax(value.trim())
-  const location = cleaned.match(COLON_LOCATION) ?? cleaned.match(PAREN_LOCATION)
-  if (!location) return { path: cleaned }
-
-  const line = Number(location[1])
-  const column = location[2] ? Number(location[2]) : undefined
-  return {
-    path: cleaned.slice(0, location.index),
-    ...(line > 0 ? { line } : {}),
-    ...(column && column > 0 ? { column } : {}),
+  for (const location of LOCATIONS) {
+    const match = cleaned.match(location.pattern)
+    if (!match || match.index === undefined) continue
+    const line = Number(match[location.line])
+    const column = location.column && match[location.column] ? Number(match[location.column]) : undefined
+    return {
+      path: cleaned.slice(0, match.index),
+      ...(line > 0 ? { line } : {}),
+      ...(column && column > 0 ? { column } : {}),
+    }
   }
+  return { path: cleaned }
 }
 
 export function normalizeDetectedFilePath(value: string): string {
   return parseLocation(value).path
+}
+
+/** Parse a user-typed reference such as `src/App.tsx:12:4` into path + location. */
+export function parseFileReference(value: string): { path: string; line?: number; column?: number } {
+  return parseLocation(value)
 }
 
 function isWebUrlPath(line: string, start: number): boolean {
@@ -63,9 +98,21 @@ function isWebUrlPath(line: string, start: number): boolean {
   return prefix.endsWith('http:') || prefix.endsWith('https:') || prefix.includes('://')
 }
 
-function looksLikeFile(path: string): boolean {
-  const name = path.split('/').at(-1) ?? ''
-  return name.includes('.') || /^(dockerfile|gemfile|license|makefile|procfile|readme)$/i.test(name)
+/**
+ * Files are recognized by extension or well-known name. Extensionless paths and
+ * directories need enough structure to rule out prose like `and/or` or slash
+ * commands like `/model`: an explicit `./`, `../`, `~/` prefix, two absolute
+ * segments, three relative segments, or a trailing slash.
+ */
+function isPathReference(path: string): boolean {
+  const segments = path.split('/').filter(Boolean)
+  if (segments.length === 0) return false
+  if (segments.every((segment) => /^[\d.:-]+$/.test(segment))) return false
+  const name = segments.at(-1) ?? ''
+  if (!path.endsWith('/') && (/[^.]\.[^.]/.test(name) || KNOWN_EXTENSIONLESS.test(name))) return true
+  if (/^(?:~|\.{1,2})\/./.test(path)) return true
+  if (path.startsWith('/')) return segments.length >= 2
+  return segments.length >= 3 || (path.endsWith('/') && path.length >= 3)
 }
 
 export function detectFilePaths(line: string): DetectedFilePath[] {
@@ -76,7 +123,7 @@ export function detectFilePaths(line: string): DetectedFilePath[] {
     if (isWebUrlPath(line, start)) continue
     const display = stripTrailingSyntax(match[0])
     const reference = parseLocation(display)
-    if (!reference.path || !looksLikeFile(reference.path)) continue
+    if (!reference.path || !isPathReference(reference.path)) continue
     matches.push({
       display,
       ...reference,

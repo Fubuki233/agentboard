@@ -152,6 +152,18 @@ class TerminalMock {
     links[0]?.activate({ preventDefault: () => {} } as MouseEvent, links[0].text)
   }
 
+  emitHardBrokenFilePath(pathLines: string[], requestedLine: number) {
+    this.bufferLines = pathLines.map((text) => ({ text, isWrapped: false }))
+    let links: Array<{
+      text: string
+      range: { start: { x: number; y: number }; end: { x: number; y: number } }
+      activate: (event: MouseEvent, text: string) => void
+    }> = []
+    this.linkProvider?.provideLinks(requestedLine, (provided) => { links = (provided ?? []) as typeof links })
+    links[0]?.activate({ preventDefault: () => {} } as MouseEvent, links[0].text)
+    return links[0]?.range
+  }
+
   emitWrappedFilePath(pathLines: string[]) {
     this.bufferLines = pathLines.map((text, index) => ({ text, isWrapped: index > 0 }))
     let links: Array<{ text: string; activate: (event: MouseEvent, text: string) => void }> = []
@@ -574,6 +586,49 @@ describe('useTerminal', () => {
       line: 27,
       column: 4,
     }])
+
+    act(() => renderer.unmount())
+  })
+
+  test('joins a path that a TUI broke across rows with a hard newline and indentation', async () => {
+    const { container } = createContainerMock()
+    const openedPaths: Array<{ path: string; line?: number; column?: number }> = []
+    let renderer!: TestRenderer.ReactTestRenderer
+
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <TerminalHarness
+          sessionId="session-1"
+          tmuxTarget="agentboard:@1"
+          sendMessage={() => {}}
+          subscribe={() => () => {}}
+          theme={{ background: '#000' }}
+          fontSize={12}
+          onFilePathOpen={(path, line, column) => openedPaths.push({ path, line, column })}
+        />,
+        { createNodeMock: () => container },
+      )
+      await Promise.resolve()
+    })
+
+    const head = '  Updated /tmp/alpha/src/components/'
+    const firstRow = `${head}${'x'.repeat(80 - head.length)}`
+    const range = TerminalMock.instances[0]?.emitHardBrokenFilePath([
+      firstRow,
+      '  Preview.tsx:12，然后继续',
+    ], 2)
+    expect(openedPaths).toEqual([{
+      path: `/tmp/alpha/src/components/${'x'.repeat(80 - head.length)}Preview.tsx`,
+      line: 12,
+      column: undefined,
+    }])
+    expect(range).toEqual({ start: { x: 11, y: 1 }, end: { x: 16, y: 2 } })
+
+    TerminalMock.instances[0]?.emitHardBrokenFilePath([
+      '  Updated /tmp/alpha/src/components/',
+      '  Preview.tsx',
+    ], 2)
+    expect(openedPaths.at(-1)?.path).toBe('Preview.tsx')
 
     act(() => renderer.unmount())
   })
