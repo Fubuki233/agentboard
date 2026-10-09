@@ -136,7 +136,27 @@ describe('session file manager routes', () => {
 
     const response = await app.request(`/api/files/resolve?${query('./src/App.tsx')}`)
     expect(response.status).toBe(200)
-    expect(await response.json()).toEqual({ path: sourcePath, name: 'App.tsx' })
+    expect(await response.json()).toEqual({ path: sourcePath, name: 'App.tsx', type: 'file' })
+  })
+
+  test('resolves folders and finds references relative to a subdirectory', async () => {
+    const nested = path.join(tempRoot, 'packages', 'web', 'src')
+    await fs.mkdir(nested, { recursive: true })
+    await fs.writeFile(path.join(nested, 'index.ts'), 'export {}')
+
+    const folder = await app.request(`/api/files/resolve?${query('packages/web')}`)
+    expect(await folder.json()).toEqual({
+      path: path.join(tempRoot, 'packages', 'web'),
+      name: 'web',
+      type: 'directory',
+    })
+
+    const suffix = await app.request(`/api/files/resolve?${query('src/index.ts')}`)
+    expect(suffix.status).toBe(200)
+    expect(await suffix.json()).toEqual({ path: path.join(nested, 'index.ts'), name: 'index.ts', type: 'file' })
+
+    const missing = await app.request(`/api/files/resolve?${query('src/missing.ts')}`)
+    expect(missing.status).toBe(404)
   })
 
   test('truncates large text previews without truncating downloads', async () => {
@@ -174,7 +194,7 @@ describe('session file manager routes', () => {
         `/api/files/resolve?${query(outsidePath)}`
       )
       expect(resolveTraversal.status).toBe(200)
-      expect(await resolveTraversal.json()).toEqual({ path: outsidePath, name: 'outside.txt' })
+      expect(await resolveTraversal.json()).toEqual({ path: outsidePath, name: 'outside.txt', type: 'file' })
       const downloadTraversal = await app.request(`/api/files/download?${query(outsidePath)}`)
       expect(downloadTraversal.status).toBe(200)
       expect(await downloadTraversal.text()).toBe('outside')

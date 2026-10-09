@@ -5,6 +5,7 @@ import type { Context, Hono } from 'hono'
 import type { ManagedFileEntry, ManagedFileListing, Session } from '../shared/types'
 import { describeFilePreview } from '../shared/filePreview'
 import { shellQuote } from './shellQuote'
+import { REMOTE_REFERENCE_SEARCH_PY, searchFileReference } from './fileReferenceSearch'
 
 const MAX_FILE_ENTRIES = 500
 const MAX_FILE_BYTES = 200 * 1024 * 1024
@@ -78,11 +79,15 @@ def existing(value, follow=True, allow_outside=False):
         fail("forbidden", "Path must stay within the session directory", 3)
     return checked if follow else absolute
 
+${REMOTE_REFERENCE_SEARCH_PY}
+
 def valid_name(value):
     return bool(value) and value not in (".", "..") and "/" not in value and "\\" not in value and len(value.encode("utf-8")) <= 255
 
 try:
     root = existing(root)
+    if action == "resolve" and not os.path.lexists(os.path.join(root, os.path.expanduser(requested_path))):
+        requested_path = search_reference(requested_path) or requested_path
     target = existing(
         requested_path,
         action not in ("rename", "delete"),
@@ -151,9 +156,10 @@ try:
             output.write(data)
         print(json.dumps({"ok": True}))
     elif action == "resolve":
-        if not os.path.isfile(target):
-            fail("not_found", "Path is not a file", 4)
-        print(json.dumps({"path": target, "name": os.path.basename(target)}))
+        if not os.path.isfile(target) and not os.path.isdir(target):
+            fail("not_found", "Path is not a file or folder", 4)
+        kind = "directory" if os.path.isdir(target) else "file"
+        print(json.dumps({"path": target, "name": os.path.basename(target), "type": kind}))
     elif action == "stat":
         if not os.path.isfile(target):
             fail("not_found", "Path is not a file", 4)
@@ -529,16 +535,27 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
       }
 
       if (target.remote) {
-        const info = parseRemoteJson<{ path: string; name: string }>(
+        const info = parseRemoteJson<{ path: string; name: string; type?: 'file' | 'directory' }>(
           await runRemote(target.remote, 'resolve', target.root, requestedPath)
         )
-        return c.json({ path: info.path, name: info.name })
+        return c.json({ path: info.path, name: info.name, type: info.type ?? 'file' })
       }
 
-      const resolved = await localExisting(target.root, requestedPath, true, true)
+      const resolved = await localExisting(target.root, requestedPath, true, true).catch(async (error: unknown) => {
+        if (!(error instanceof FileManagerError) || error.code !== 'not_found') throw error
+        const found = await searchFileReference(target.root, requestedPath)
+        if (!found) throw error
+        return localExisting(target.root, found, true, true)
+      })
       const stats = await fs.stat(resolved.path)
-      if (!stats.isFile()) throw new FileManagerError('not_found', 'Path is not a file', 404)
-      return c.json({ path: resolved.path, name: path.basename(resolved.path) })
+      if (!stats.isFile() && !stats.isDirectory()) {
+        throw new FileManagerError('not_found', 'Path is not a file or folder', 404)
+      }
+      return c.json({
+        path: resolved.path,
+        name: path.basename(resolved.path),
+        type: stats.isDirectory() ? 'directory' : 'file',
+      })
     } catch (error) {
       return respondError(c, error)
     }
