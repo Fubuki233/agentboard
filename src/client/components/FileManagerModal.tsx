@@ -18,7 +18,7 @@ import { useAppTranslation } from '../i18n/useAppTranslation'
 import FileManagerEntries from './FileManagerEntries'
 import FilePreviewModal, { fileUrl, type FilePreviewTarget, type ResolvedFileReference } from './FilePreviewModal'
 import FilePathInput from './FilePathInput'
-import { parseFileReference } from '../lib/filePathDetection'
+import { resolveTypedFileReference } from '../lib/typedFileReference'
 import { appPath } from '../lib/basePath'
 
 export { formatFileSize } from '../lib/fileManagerFormat'
@@ -121,31 +121,24 @@ export default function FileManagerModal({
     return await response.json() as ResolvedFileReference
   }, [session.id, systemUser, t])
 
-  // Typed paths are relative to the folder being browsed; when nothing exists
-  // there, the server resolves them against the session root and project tree.
-  const openTypedPath = useCallback(async (value: string) => {
-    const reference = parseFileReference(value)
-    if (!reference.path) return
-    const relative = !/^(?:\/|~(?:\/|$))/.test(reference.path)
-    setError(null)
+  const openTypedPath = useCallback(async (value: string): Promise<string | null> => {
     try {
-      let resolved: ResolvedFileReference
-      try {
-        resolved = await resolveReference(
-          relative ? `${currentPath.replace(/\/+$/, '')}/${reference.path}` : reference.path
-        )
-      } catch (firstError) {
-        if (!relative) throw firstError
-        resolved = await resolveReference(reference.path)
-      }
-      if (resolved.type === 'directory') {
+      const typed = await resolveTypedFileReference(value, currentPath, resolveReference)
+      if (!typed) return null
+      if (typed.resolved.type === 'directory') {
         setPreviewFile(null)
-        await loadFiles(resolved.path)
+        await loadFiles(typed.resolved.path)
       } else {
-        setPreviewFile({ path: resolved.path, name: resolved.name, line: reference.line, column: reference.column })
+        setPreviewFile({
+          path: typed.resolved.path,
+          name: typed.resolved.name,
+          line: typed.line,
+          column: typed.column,
+        })
       }
+      return null
     } catch (openError) {
-      setError(openError instanceof Error ? openError.message : t('files.resolveFailed'))
+      return openError instanceof Error ? openError.message : t('files.resolveFailed')
     }
   }, [currentPath, loadFiles, resolveReference, t])
 
@@ -272,7 +265,7 @@ export default function FileManagerModal({
             <FilePathInput
               className="-ml-1"
               value={currentPath}
-              onSubmit={(value) => void openTypedPath(value)}
+              onSubmit={openTypedPath}
               ariaLabel={t('files.pathInput')}
               testId="file-manager-path-input"
             />
@@ -458,7 +451,7 @@ export default function FileManagerModal({
           line={previewFile.line}
           column={previewFile.column}
           onClose={() => setPreviewFile(null)}
-          onOpenPath={(value) => void openTypedPath(value)}
+          onOpenPath={openTypedPath}
           onOpenDirectory={(directory) => {
             setPreviewFile(null)
             void loadFiles(directory)

@@ -24,7 +24,7 @@ interface FilePreviewModalProps {
   column?: number
   onClose: () => void
   /** Called with a path the user typed into the header path field. */
-  onOpenPath?: (value: string) => void
+  onOpenPath?: (value: string) => Promise<string | null> | void
   /** Called when the requested path resolves to a folder instead of a file. */
   onOpenDirectory?: (path: string) => void
 }
