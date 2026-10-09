@@ -1,8 +1,9 @@
-import { lazy, Suspense, useEffect, useMemo, useState } from 'react'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { describeFilePreview, isMarkdownFileName } from '@shared/filePreview'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import { DownloadIcon, FileIcon, XCloseIcon } from './LocalIcons'
 import MarkdownDocumentContent from './MarkdownDocumentContent'
+import FilePathInput from './FilePathInput'
 import { appPath } from '../lib/basePath'
 
 const MonacoFilePreview = lazy(() => import('./MonacoFilePreview'))
@@ -22,6 +23,16 @@ interface FilePreviewModalProps {
   line?: number
   column?: number
   onClose: () => void
+  /** Called with a path the user typed into the header path field. */
+  onOpenPath?: (value: string) => void
+  /** Called when the requested path resolves to a folder instead of a file. */
+  onOpenDirectory?: (path: string) => void
+}
+
+export interface ResolvedFileReference {
+  path: string
+  name: string
+  type: 'file' | 'directory'
 }
 
 export function fileUrl(
@@ -75,8 +86,12 @@ export default function FilePreviewModal({
   line,
   column,
   onClose,
+  onOpenPath,
+  onOpenDirectory,
 }: FilePreviewModalProps) {
   const { t } = useAppTranslation()
+  const onOpenDirectoryRef = useRef(onOpenDirectory)
+  onOpenDirectoryRef.current = onOpenDirectory
   const [resolvedPath, setResolvedPath] = useState<string | null>(path.startsWith('/') ? path : null)
   const [resolvedName, setResolvedName] = useState(name)
   const descriptor = useMemo(() => describeFilePreview(resolvedName), [resolvedName])
@@ -145,9 +160,14 @@ export default function FilePreviewModal({
           }
           throw new Error(message)
         }
-        const payload = await response.json() as { path?: unknown; name?: unknown }
+        const payload = await response.json() as { path?: unknown; name?: unknown; type?: unknown }
         if (typeof payload.path !== 'string' || !payload.path) {
           throw new Error(t('files.resolveFailed'))
+        }
+        if (payload.type === 'directory') {
+          if (!onOpenDirectoryRef.current) throw new Error(t('files.notAFile'))
+          onOpenDirectoryRef.current(payload.path)
+          return
         }
         setResolvedPath(payload.path)
         if (typeof payload.name === 'string' && payload.name) setResolvedName(payload.name)
@@ -228,13 +248,14 @@ export default function FilePreviewModal({
             <h2 id="file-preview-title" className="truncate text-sm font-semibold text-primary" title={resolvedName}>
               {resolvedName}
             </h2>
-            <p
-              className="truncate font-mono text-[10px] text-muted"
+            <FilePathInput
+              className="-ml-1"
+              value={`${resolvedPath ?? path}${line ? `:${line}${column ? `:${column}` : ''}` : ''}`}
+              onSubmit={onOpenPath}
+              ariaLabel={t('files.pathInput')}
               title={resolvedPath ?? path}
-              data-testid="resolved-file-path"
-            >
-              {resolvedPath ?? path}{line ? `:${line}${column ? `:${column}` : ''}` : ''}
-            </p>
+              testId="resolved-file-path"
+            />
           </div>
           <a
             className="btn btn-primary flex h-9 items-center gap-1.5 px-2.5"

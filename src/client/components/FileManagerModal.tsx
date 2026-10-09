@@ -16,7 +16,9 @@ import type { ManagedFileEntry, ManagedFileListing, Session } from '@shared/type
 import { useThemeStore } from '../stores/themeStore'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import FileManagerEntries from './FileManagerEntries'
-import FilePreviewModal, { type FilePreviewTarget } from './FilePreviewModal'
+import FilePreviewModal, { fileUrl, type FilePreviewTarget, type ResolvedFileReference } from './FilePreviewModal'
+import FilePathInput from './FilePathInput'
+import { parseFileReference } from '../lib/filePathDetection'
 import { appPath } from '../lib/basePath'
 
 export { formatFileSize } from '../lib/fileManagerFormat'
@@ -112,6 +114,40 @@ export default function FileManagerModal({
   useEffect(() => {
     void loadFiles(session.projectPath)
   }, [loadFiles, session.projectPath])
+
+  const resolveReference = useCallback(async (requestedPath: string): Promise<ResolvedFileReference> => {
+    const response = await fetch(fileUrl('resolve', session.id, systemUser, requestedPath))
+    if (!response.ok) throw await responseError(response, t('files.resolveFailed'))
+    return await response.json() as ResolvedFileReference
+  }, [session.id, systemUser, t])
+
+  // Typed paths are relative to the folder being browsed; when nothing exists
+  // there, the server resolves them against the session root and project tree.
+  const openTypedPath = useCallback(async (value: string) => {
+    const reference = parseFileReference(value)
+    if (!reference.path) return
+    const relative = !/^(?:\/|~(?:\/|$))/.test(reference.path)
+    setError(null)
+    try {
+      let resolved: ResolvedFileReference
+      try {
+        resolved = await resolveReference(
+          relative ? `${currentPath.replace(/\/+$/, '')}/${reference.path}` : reference.path
+        )
+      } catch (firstError) {
+        if (!relative) throw firstError
+        resolved = await resolveReference(reference.path)
+      }
+      if (resolved.type === 'directory') {
+        setPreviewFile(null)
+        await loadFiles(resolved.path)
+      } else {
+        setPreviewFile({ path: resolved.path, name: resolved.name, line: reference.line, column: reference.column })
+      }
+    } catch (openError) {
+      setError(openError instanceof Error ? openError.message : t('files.resolveFailed'))
+    }
+  }, [currentPath, loadFiles, resolveReference, t])
 
   useEffect(() => {
     uppy.setMeta({ sessionId: session.id, systemUser, path: currentPath })
@@ -233,9 +269,13 @@ export default function FileManagerModal({
             <h2 id="file-manager-title" className="text-sm font-semibold text-primary">
               {t('files.title')}
             </h2>
-            <p className="truncate font-mono text-[10px] text-muted" title={listing?.root || session.projectPath}>
-              {listing?.root || session.projectPath}
-            </p>
+            <FilePathInput
+              className="-ml-1"
+              value={currentPath}
+              onSubmit={(value) => void openTypedPath(value)}
+              ariaLabel={t('files.pathInput')}
+              testId="file-manager-path-input"
+            />
           </div>
           <button type="button" className="btn h-9 w-9 p-0" onClick={onClose} aria-label={t('common.close')}>
             <XCloseIcon width={16} height={16} />
@@ -418,6 +458,11 @@ export default function FileManagerModal({
           line={previewFile.line}
           column={previewFile.column}
           onClose={() => setPreviewFile(null)}
+          onOpenPath={(value) => void openTypedPath(value)}
+          onOpenDirectory={(directory) => {
+            setPreviewFile(null)
+            void loadFiles(directory)
+          }}
         />
       )}
     </div>

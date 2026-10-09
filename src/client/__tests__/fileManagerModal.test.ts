@@ -56,6 +56,29 @@ describe('file manager formatting', () => {
     expect(html).toContain('/api/files/download?')
   })
 
+  test('shows the requested path in an editable field only when navigation is wired', () => {
+    const readOnly = renderToStaticMarkup(createElement(FilePreviewModal, {
+      sessionId: 'session-1',
+      systemUser: 'tester',
+      path: '/project/src/App.tsx',
+      line: 12,
+      column: 3,
+      onClose: () => {},
+    }))
+    expect(readOnly).toContain('data-testid="resolved-file-path"')
+    expect(readOnly).toContain('value="/project/src/App.tsx:12:3"')
+    expect(readOnly).toMatch(/<input[^>]*readonly=""[^>]*data-testid="resolved-file-path"/)
+
+    const editable = renderToStaticMarkup(createElement(FilePreviewModal, {
+      sessionId: 'session-1',
+      systemUser: 'tester',
+      path: '/project/src/App.tsx',
+      onClose: () => {},
+      onOpenPath: () => {},
+    }))
+    expect(editable).not.toMatch(/<input[^>]*readonly=""[^>]*data-testid="resolved-file-path"/)
+  })
+
   test('renders Markdown documents as a readable GFM document', () => {
     const html = renderToStaticMarkup(createElement(MarkdownDocumentContent, {
       content: '# Guide\n\nSome **bold** text.\n\n| Name | Value |\n| --- | --- |\n| A | 1 |\n\n<img src="assets/demo.png" alt="Demo" onerror="alert(1)" />\n\n```js\nconst answer = 42\n```',
