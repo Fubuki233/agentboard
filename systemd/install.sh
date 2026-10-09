@@ -30,6 +30,9 @@ KillMode=process
 Restart=on-failure
 RestartSec=5
 TimeoutStopSec=15
+# Stay responsive when agent panes saturate the CPU: schedule this unit (and
+# the tmux server in its cgroup) as one group with 100x the default share.
+CPUWeight=10000
 Environment=NODE_ENV=production
 Environment=PATH=$BUN_DIR:$HOME/.local/bin:$HOME/bin:/usr/local/bin:/usr/local/sbin:/usr/sbin:/usr/bin:/sbin:/bin
 
@@ -41,6 +44,7 @@ echo "Generated $SERVICE_NAME with:"
 echo "  WorkingDirectory: $REPO_DIR"
 echo "  Bun: $BUN_PATH"
 echo "  Restart policy: preserve tmux child processes"
+echo "  CPU priority: CPUWeight=10000 (vs 100 for agent panes)"
 
 mkdir -p "$USER_SYSTEMD_DIR"
 
