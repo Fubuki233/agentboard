@@ -2908,11 +2908,13 @@ function parseTmuxBufferSummaries(output: string): TmuxBufferSummary[] {
 }
 
 /**
- * Run a read-only tmux command without blocking the event loop. The clipboard
- * watch polls on a 750ms timer, so using the synchronous Bun.spawnSync here
- * would stall terminal streaming for every session on each tick (up to
- * tmuxTimeoutMs if tmux is slow). spawnCapture keeps it off the JS thread and
- * kills a hung tmux, so clipboardPollInFlight can never stay stuck.
+ * Run a tmux command without blocking the event loop; returns stdout, or null
+ * on failure/timeout. Use this (never Bun.spawnSync) on per-interaction and
+ * polled paths — clipboard watch, copy-mode status, scrollback, attach. On a
+ * loaded host each tmux exec takes 150-300ms, and a synchronous call stalls
+ * terminal input/output for every connected client for that long.
+ * spawnCapture keeps it off the JS thread and kills a hung tmux, so in-flight
+ * guards (e.g. clipboardPollInFlight) can never stay stuck.
  */
 async function readTmuxCapture(tmuxArgs: string[]): Promise<string | null> {
   try {
@@ -3614,11 +3616,7 @@ async function handleCancelCopyMode(sessionId: string, ws: ServerWebSocket<WSDat
         session.systemUser
       )
     } else {
-      Bun.spawnSync(['tmux', 'send-keys', '-X', '-t', target, 'cancel'], {
-        stdout: 'pipe',
-        stderr: 'pipe',
-        timeout: 5000,
-      })
+      await readTmuxCapture(['send-keys', '-X', '-t', target, 'cancel'])
     }
   } catch {
     // Ignore errors - copy-mode may not be active
@@ -3640,9 +3638,7 @@ function queueScrollback(sessionId: string, position: number, ws: ServerWebSocke
     if (sshTarget) {
       await runRemoteTmux(sshTarget, args, session.systemUser)
     } else {
-      Bun.spawnSync(['tmux', ...withTmuxUtf8Flag(args)], {
-        stdout: 'pipe', stderr: 'pipe', timeout: 5000,
-      })
+      await readTmuxCapture(args)
     }
     if (ws.data.currentSessionId === sessionId) await handleCheckCopyMode(sessionId, ws)
   })
@@ -3672,11 +3668,7 @@ async function handleCheckCopyMode(sessionId: string, ws: ServerWebSocket<WSData
       )
       output = result.stdout?.trim() ?? ''
     } else {
-      const result = Bun.spawnSync(
-        ['tmux', ...withTmuxUtf8Flag(['display-message', '-p', '-t', target, fmt])],
-        { stdout: 'pipe', stderr: 'pipe', timeout: 5000 }
-      )
-      output = result.stdout?.toString().trim() ?? ''
+      output = (await readTmuxCapture(['display-message', '-p', '-t', target, fmt]))?.trim() ?? ''
     }
     const [inCopyModeField, altScreenField, appMouseField] = output.split(',')
     const inCopyMode = inCopyModeField === '1'
@@ -3703,21 +3695,15 @@ async function handleCaptureText(sessionId: string, ws: ServerWebSocket<WSData>)
     const target = resolveCopyModeTarget(sessionId, ws, session)
     // -J joins soft-wrapped rows so copied text matches what the app printed.
     const args = ['capture-pane', '-p', '-J', '-t', target, '-S', `-${CAPTURE_TEXT_HISTORY_LINES}`]
-    let exitCode: number | null
-    let output: string
+    let output: string | null
     const sshTarget = getSessionSshTarget(session)
     if (sshTarget) {
       const result = await runRemoteTmux(sshTarget, args, session.systemUser)
-      exitCode = result.exitCode
-      output = result.stdout ?? ''
+      output = result.exitCode === 0 ? result.stdout ?? '' : null
     } else {
-      const result = Bun.spawnSync(['tmux', ...withTmuxUtf8Flag(args)], {
-        stdout: 'pipe', stderr: 'pipe', timeout: 5000,
-      })
-      exitCode = result.exitCode
-      output = result.stdout?.toString() ?? ''
+      output = await readTmuxCapture(args)
     }
-    if (exitCode !== 0) {
+    if (output === null) {
       send(ws, { type: 'terminal-text', sessionId, ok: false })
       return
     }
@@ -5272,7 +5258,7 @@ async function attachTerminalPersistent(
         historySshTarget,
         session.systemUser
       )
-    : captureTmuxHistory(effectiveTarget)
+    : await captureTmuxHistory(effectiveTarget)
 
   const tCapture = performance.now()
 
@@ -5357,35 +5343,14 @@ async function attachTerminalPersistent(
   }
 }
 
-function captureTmuxHistory(target: string): string | null {
-  try {
-    // Capture only the visible pane so initial attach paints the current view
-    // immediately instead of replaying the entire scrollback buffer.
-    const colorArgs = config.terminalColorsEnabled ? ['-e'] : []
-    const result = Bun.spawnSync(['tmux', ...withTmuxUtf8Flag([
-      'capture-pane',
-      '-t',
-      target,
-      '-p',
-      '-J',
-      ...colorArgs,
-    ])], {
-      stdout: 'pipe',
-      stderr: 'pipe',
-      timeout: config.tmuxTimeoutMs,
-    })
-    if (result.exitCode !== 0) {
-      return null
-    }
-    const output = result.stdout.toString()
-    // Only return if there's actual content
-    if (output.trim().length === 0) {
-      return null
-    }
-    return normalizeCapturedHistory(output)
-  } catch {
-    return null
-  }
+async function captureTmuxHistory(target: string): Promise<string | null> {
+  // Capture only the visible pane so initial attach paints the current view
+  // immediately instead of replaying the entire scrollback buffer.
+  const colorArgs = config.terminalColorsEnabled ? ['-e'] : []
+  const output = await readTmuxCapture(['capture-pane', '-t', target, '-p', '-J', ...colorArgs])
+  // Only return if there's actual content
+  if (output === null || output.trim().length === 0) return null
+  return normalizeCapturedHistory(output)
 }
 
 function sshOptionsForHost(systemUser?: string): string[] {

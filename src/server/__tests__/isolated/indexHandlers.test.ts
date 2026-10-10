@@ -33,6 +33,9 @@ const originalProcessExit = processAny.exit
 
 let serveOptions: Parameters<typeof Bun.serve>[0] | null = null
 let spawnSyncImpl: typeof Bun.spawnSync
+// tmux subcommands run through the blocking Bun.spawnSync. Hot paths
+// (copy-mode, scrollback, attach capture) must stay off this list.
+let syncTmuxSubcommands: string[] = []
 let writeImpl: typeof Bun.write
 let replaceSessionsCalls: Session[][] = []
 let logEntries: Array<{
@@ -716,8 +719,14 @@ beforeEach(() => {
     }) as ReturnType<typeof Bun.spawnSync>
   writeImpl = (async () => 0) as typeof Bun.write
 
-  bunAny.spawnSync = ((...args: Parameters<typeof Bun.spawnSync>) =>
-    spawnSyncImpl(...args)) as typeof Bun.spawnSync
+  syncTmuxSubcommands = []
+  bunAny.spawnSync = ((...args: Parameters<typeof Bun.spawnSync>) => {
+    const command = Array.isArray(args[0]) ? args[0] : [String(args[0])]
+    if (command[0] === 'tmux') {
+      syncTmuxSubcommands.push(getTmuxArgs(command as string[])[0] ?? '')
+    }
+    return spawnSyncImpl(...args)
+  }) as typeof Bun.spawnSync
   // Mock Bun.spawn for async SSH calls — delegates to spawnSyncImpl for results
   bunAny.spawn = ((...args: Parameters<typeof Bun.spawn>) => {
     const cmd = Array.isArray(args[0]) ? args[0] : [String(args[0])]
@@ -3108,7 +3117,6 @@ describe('server message handlers', () => {
 
     let captureTarget = ''
     let captureArgs: string[] = []
-    let captureOptions: Parameters<typeof Bun.spawnSync>[1] | undefined
     let captureUsesUtf8 = false
     let copyModeTarget = ''
     spawnSyncImpl = ((...args: Parameters<typeof Bun.spawnSync>) => {
@@ -3118,7 +3126,6 @@ describe('server message handlers', () => {
         captureArgs = tmuxArgs
         captureUsesUtf8 = command[1] === '-u'
         captureTarget = tmuxArgs[2] ?? ''
-        captureOptions = args[1]
       }
       if (tmuxArgs[0] === 'display-message') {
         copyModeTarget = tmuxArgs[3] ?? ''
@@ -3163,7 +3170,7 @@ describe('server message handlers', () => {
     expect(captureArgs[0]).toBe('capture-pane')
     expect(captureUsesUtf8).toBe(true)
     expect(captureArgs).toContain('-e')
-    expect(captureOptions?.timeout).toBe(configState.tmuxTimeoutMs)
+    expect(syncTmuxSubcommands).not.toContain('capture-pane')
     const historyIndex = sent.findIndex(
       (message) =>
         message.type === 'terminal-output' &&
@@ -3177,6 +3184,7 @@ describe('server message handlers', () => {
       ws as never,
       JSON.stringify({ type: 'tmux-check-copy-mode', sessionId: baseSession.id })
     )
+    await new Promise((r) => setTimeout(r, 0))
     expect(copyModeTarget).toBe(groupedTarget)
 
     // The fullscreen flags from tmux propagate to the client (appMouse drives the
@@ -3201,13 +3209,13 @@ describe('server message handlers', () => {
       throw new Error('WebSocket handlers not configured')
     }
 
-    let captureTimeout: number | undefined
+    let captureAttempted = false
     spawnSyncImpl = ((...args: Parameters<typeof Bun.spawnSync>) => {
       const command = Array.isArray(args[0]) ? args[0] : [String(args[0])]
       if (getTmuxArgs(command as string[])[0] === 'capture-pane') {
-        captureTimeout = args[1]?.timeout
+        captureAttempted = true
         return {
-          exitCode: null,
+          exitCode: 137,
           signalCode: 'SIGTERM',
           stdout: Buffer.from(''),
           stderr: Buffer.from(''),
@@ -3239,7 +3247,8 @@ describe('server message handlers', () => {
       throw new Error('Expected terminal to be created')
     }
 
-    expect(captureTimeout).toBe(configState.tmuxTimeoutMs)
+    expect(captureAttempted).toBe(true)
+    expect(syncTmuxSubcommands).not.toContain('capture-pane')
     expect(ws.data.currentSessionId).toBe(baseSession.id)
     expect(
       sent.some(
@@ -3330,9 +3339,14 @@ describe('server message handlers', () => {
       ws as never,
       JSON.stringify({ type: 'tmux-check-copy-mode', sessionId: baseSession.id })
     )
+    await new Promise((r) => setTimeout(r, 0))
 
     expect(sendKeysTarget).toBe('agentboard:1.1')
     expect(displayTarget).toBe('agentboard:1.1')
+    // Both are polled/per-interaction; a blocking spawn would stall every
+    // client's terminal I/O for the duration of the tmux exec.
+    expect(syncTmuxSubcommands).not.toContain('send-keys')
+    expect(syncTmuxSubcommands).not.toContain('display-message')
 
     const statusMessage = sent.find(
       (message) => message.type === 'tmux-copy-mode-status'
@@ -3369,7 +3383,7 @@ describe('server message handlers', () => {
         exitCopyMode: true,
       })
     )
-    await Promise.resolve()
+    await new Promise((r) => setTimeout(r, 0))
     expect(orderedActions).toEqual(['cancel-copy-mode', 'write:\x1b'])
   })
 
