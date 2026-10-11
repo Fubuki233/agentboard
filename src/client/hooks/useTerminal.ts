@@ -1695,7 +1695,7 @@ export function useTerminal({
         probe.noteWritten(echoSample)
         const latency = probe.takeSummaryIfDue(INPUT_LATENCY_REPORT_MS)
         if (latency) {
-          clientLog('input_echo_latency', { sessionId: attachedSessionRef.current, ...latency }, 'info')
+          clientLog('input_echo_latency', { sessionId: attachedSessionRef.current, platform: navigator.platform, ...latency }, 'info')
         }
         const writeMs = Math.round(performance.now() - writeStart)
         // Log slow writes (>50ms) to catch render bottlenecks

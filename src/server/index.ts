@@ -721,6 +721,11 @@ interface WSData {
   terminalAttachSeq: number
   lastAttachKey: string | null
   lastAttachTs: number
+  // Server-side keystroke-to-echo timing (input written to the pane until its
+  // next output), to split browser-reported echo latency into hops.
+  echoPendingAt: number | null
+  echoSamples: number[]
+  echoLastReportAt: number
   authSessionId: string | null
   systemUser: string
   /** Workspace slot this socket works in; it only sees that slot's sessions. */
@@ -2680,6 +2685,9 @@ function serverFetch(req: Request, server: Server<WSData>) {
           terminalAttachSeq: 0,
           lastAttachKey: null,
           lastAttachTs: 0,
+          echoPendingAt: null,
+          echoSamples: [],
+          echoLastReportAt: performance.now(),
           authSessionId: identity.sessionId,
           systemUser,
           slot,
@@ -4701,6 +4709,7 @@ function createPersistentTerminal(ws: ServerWebSocket<WSData>) {
       if (!sessionId) {
         return
       }
+      noteServerEcho(ws, sessionId)
       send(ws, { type: 'terminal-output', sessionId, data })
     },
     onExit: () => {
@@ -5187,6 +5196,33 @@ function detachTerminalPersistent(ws: ServerWebSocket<WSData>, sessionId: string
   clearAttachDedup(ws)
 }
 
+const ECHO_REPORT_INTERVAL_MS = 30_000
+const ECHO_REPORT_BURST = 20
+
+function noteServerEcho(ws: ServerWebSocket<WSData>, sessionId: string) {
+  const startedAt = ws.data.echoPendingAt
+  if (startedAt === null) return
+  ws.data.echoPendingAt = null
+  const now = performance.now()
+  if (now - startedAt > 5000) return
+  ws.data.echoSamples.push(now - startedAt)
+  const samples = ws.data.echoSamples
+  if (samples.length < ECHO_REPORT_BURST && now - ws.data.echoLastReportAt < ECHO_REPORT_INTERVAL_MS) return
+  if (samples.length < 5) return
+  const sorted = [...samples].sort((a, b) => a - b)
+  const at = (fraction: number) => Math.round(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * fraction))])
+  logger.info('server_input_echo_latency', {
+    sessionId,
+    count: sorted.length,
+    p50: at(0.5),
+    p90: at(0.9),
+    max: at(1),
+    userAgent: ws.data.userAgent?.slice(0, 60) ?? null,
+  })
+  ws.data.echoSamples = []
+  ws.data.echoLastReportAt = now
+}
+
 function handleTerminalInputPersistent(
   ws: ServerWebSocket<WSData>,
   sessionId: string,
@@ -5199,6 +5235,7 @@ function handleTerminalInputPersistent(
   const session = registry.get(sessionId)
   if (session && !canAttachSession(session)) return
 
+  if (data.length <= 8 && ws.data.echoPendingAt === null) ws.data.echoPendingAt = performance.now()
   ws.data.terminal?.write(data)
 
   // On Enter key: immediately set "working" status and schedule refresh
