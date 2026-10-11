@@ -146,12 +146,6 @@ export type ServerMessage =
     }
   | { type: 'terminal-ready'; sessionId: string }
   | {
-      type: 'clipboard-offer'
-      sessionId: string
-      text: string
-      source: ClipboardOfferSource
-    }
-  | {
       type: 'tmux-copy-mode-status'
       sessionId: string
       inCopyMode: boolean

@@ -101,6 +101,8 @@ export function wheelEventToCell(
 
 type XtermLinkProvider = Parameters<Terminal['registerLinkProvider']>[0]
 const MAX_WRAPPED_FILE_LINK_ROWS = 64
+// Wheel steps within one frame are sent to tmux as a single input write.
+const WHEEL_COALESCE_MS = 16
 // How often keystroke-to-echo latency samples are summarized to the server log.
 const INPUT_LATENCY_REPORT_MS = 30_000
 // TUIs pad their right margin by a cell or two before breaking a long path.
@@ -463,6 +465,8 @@ export function useTerminal({
 
   // Wheel event handling for tmux scrollback
   const wheelAccumRef = useRef<number>(0)
+  const pendingWheelRef = useRef('')
+  const wheelFlushTimerRef = useRef<number | null>(null)
   const inTmuxCopyModeRef = useRef<boolean>(false)
   const [isTmuxCopyMode, setIsTmuxCopyMode] = useState(false)
   const [scrollback, setScrollback] = useState({ sessionId: '', historySize: 0, scrollPosition: 0, paneHeight: 24, appMouse: false, inCopyMode: false })
@@ -1222,11 +1226,20 @@ export function useTerminal({
         // SGR mouse wheel: button 64 = scroll up, 65 = scroll down
         const button = down ? 65 : 64
         if (!down) scrolledUp = true
-        sendMessageRef.current({
-          type: 'terminal-input',
-          sessionId: attached,
-          data: `\x1b[<${button};${col};${row}M`
-        })
+        pendingWheelRef.current += `\x1b[<${button};${col};${row}M`
+      }
+      // Coalesce a swipe's steps into one message per frame: tmux (or an app
+      // that owns the mouse, like Claude Code) then reads them in one go and
+      // redraws once, instead of queueing a full redraw + round trip per step.
+      if (didScroll && wheelFlushTimerRef.current === null) {
+        wheelFlushTimerRef.current = window.setTimeout(() => {
+          wheelFlushTimerRef.current = null
+          const data = pendingWheelRef.current
+          pendingWheelRef.current = ''
+          if (data && readySessionRef.current === attached) {
+            sendMessageRef.current({ type: 'terminal-input', sessionId: attached, data })
+          }
+        }, WHEEL_COALESCE_MS)
       }
 
       // Optimistically show button when scrolling up
@@ -1799,37 +1812,6 @@ export function useTerminal({
         readySessionRef.current = null
         needsResetRef.current = false
         setIsSwitching(false)
-      }
-
-      if (
-        message.type === 'clipboard-offer' &&
-        attachedSession &&
-        message.sessionId === attachedSession
-      ) {
-        const text = message.text
-        if (!text?.trim()) return
-
-        if (!isiOS && navigator.clipboard?.writeText) {
-          const startedAt = performance.now()
-          void navigator.clipboard.writeText(text)
-            .then(() => {
-              clientLog('clipboard_write_success', {
-                source: message.source,
-                chars: text.length,
-                durationMs: Math.round(performance.now() - startedAt),
-              })
-            })
-            .catch((error) => {
-              clientLog('clipboard_write_failed', {
-                source: message.source,
-                chars: text.length,
-                error: error instanceof Error ? error.message : String(error),
-              }, 'warn')
-              offerClipboardCopy(text, message.source)
-            })
-        } else {
-          offerClipboardCopy(text, message.source)
-        }
       }
 
       // Handle tmux copy-mode status response
