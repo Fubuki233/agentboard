@@ -37,6 +37,8 @@ describe('input latency probe', () => {
     expect(probe.takeSummaryIfDue(30_000)?.count).toBe(5)
     for (let i = 0; i < 5; i += 1) sample()
     expect(probe.takeSummaryIfDue(30_000)).toBeNull()
+    for (let i = 0; i < 15; i += 1) sample()
+    expect(probe.takeSummaryIfDue(30_000)?.count).toBe(20)
   })
 
   test('ignores output without a pending key and stale keys', () => {

@@ -48,9 +48,12 @@ export function createInputLatencyProbe(now: () => number = () => performance.no
       arrivedFor = null
       write.push(now() - started)
     },
-    /** Like takeSummary, but at most once per `intervalMs` (no timer needed). */
-    takeSummaryIfDue(intervalMs: number, minSamples = 5): InputLatencySummary | null {
-      if (now() - lastReportAt < intervalMs) return null
+    /**
+     * Like takeSummary, but only once `intervalMs` has passed since the last
+     * report or `burstSamples` keys have been measured (no timer needed).
+     */
+    takeSummaryIfDue(intervalMs: number, minSamples = 5, burstSamples = 20): InputLatencySummary | null {
+      if (now() - lastReportAt < intervalMs && arrive.length < burstSamples) return null
       const summary = this.takeSummary(minSamples)
       if (summary) lastReportAt = now()
       return summary
