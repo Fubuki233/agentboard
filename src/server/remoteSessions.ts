@@ -16,6 +16,8 @@ import {
 } from './statusInference'
 import type { HostStatus, Session } from '../shared/types'
 
+const REMOTE_POLL_MAX_BACKOFF_MS = 5 * 60 * 1000
+
 /**
  * Replace characters that are not safe for use in session IDs.
  * Only allows alphanumeric, underscore, dot, colon, at-sign, and hyphen.
@@ -78,6 +80,9 @@ export class RemoteSessionPoller {
   private inFlight = false
   private lastStatusSnapshot = ''
   private snapshots = new Map<string, RemoteHostSnapshot>()
+  // Failing hosts back off exponentially so a dead ssh target is not
+  // re-dialled every interval forever.
+  private backoff = new Map<string, { failures: number; nextPollAt: number }>()
 
   constructor(options: RemoteSessionPollerOptions) {
     this.hosts = options.hosts
@@ -150,8 +155,12 @@ export class RemoteSessionPoller {
     }
     this.inFlight = true
     try {
+      const pollStartedAt = Date.now()
+      const hosts = this.hosts.filter(
+        (host) => (this.backoff.get(host)?.nextPollAt ?? 0) <= pollStartedAt
+      )
       const results = await Promise.allSettled(
-        this.hosts.map((host) => pollHost(
+        hosts.map((host) => pollHost(
           host,
           this.sshOptions,
           this.timeoutMs,
@@ -162,7 +171,7 @@ export class RemoteSessionPoller {
       )
 
       results.forEach((result, index) => {
-        const host = this.hosts[index]
+        const host = hosts[index]
         if (!host) return
         const previous = this.snapshots.get(host)
         let next: RemoteHostSnapshot
@@ -178,6 +187,13 @@ export class RemoteSessionPoller {
           }
         }
         this.snapshots.set(host, next)
+        if (next.ok) {
+          this.backoff.delete(host)
+        } else {
+          const failures = (this.backoff.get(host)?.failures ?? 0) + 1
+          const delayMs = Math.min(this.pollIntervalMs * 2 ** failures, REMOTE_POLL_MAX_BACKOFF_MS)
+          this.backoff.set(host, { failures, nextPollAt: Date.now() + delayMs })
+        }
         if (
           !next.ok &&
           (previous?.ok !== false || previous.error !== next.error)

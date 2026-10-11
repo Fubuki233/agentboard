@@ -137,7 +137,9 @@ const remoteHosts = (process.env.AGENTBOARD_REMOTE_HOSTS || '')
   })
 
 const remotePollMsRaw = Number(process.env.AGENTBOARD_REMOTE_POLL_MS)
-const remotePollMs = Number.isFinite(remotePollMsRaw) ? remotePollMsRaw : 2000
+// Each poll is an ssh round trip per host; other users' session lists rarely
+// need sub-15s freshness.
+const remotePollMs = Number.isFinite(remotePollMsRaw) ? remotePollMsRaw : 15000
 
 const remoteTimeoutMsRaw = Number(process.env.AGENTBOARD_REMOTE_TIMEOUT_MS)
 const remoteTimeoutMs = Number.isFinite(remoteTimeoutMsRaw) ? remoteTimeoutMsRaw : 4000
