@@ -11,9 +11,11 @@ import './i18n'
 import { installBasePathFetch } from './lib/basePath'
 import { adoptManualBackendSelection } from './lib/backendAddresses'
 import { reloadOnServiceWorkerUpdate } from './utils/serviceWorkerUpdate'
+import { installFrameJankMonitor } from './lib/frameJankMonitor'
 
 installBasePathFetch()
 adoptManualBackendSelection()
+installFrameJankMonitor()
 
 // Add class for iOS safe area handling
 if (isIOSDevice()) {
