@@ -2331,30 +2331,15 @@ describe('useTerminal', () => {
       await Promise.resolve()
     })
     const output = () => listeners[0]?.({ type: 'terminal-output', sessionId: 'session-1', data: 'new frame' })
-    const status = () => listeners[0]?.({ type: 'tmux-copy-mode-status', sessionId: 'session-1', inCopyMode: true })
     const syncTimers = () => [...timers.entries()].filter(([, value]) => value.delay === 32)
     const checks = () => sendCalls.filter((message) => message.type === 'tmux-check-copy-mode')
-    const flushSync = () => {
-      const [id, timer] = syncTimers()[0]!
-      timers.delete(id)
-      act(timer.callback)
-    }
     try {
       sendCalls.length = 0
-      act(output)
-      const firstTimer = syncTimers()[0]?.[0]
-      expect(firstTimer).toBeDefined()
-      for (let i = 0; i < 5; i++) act(output)
-      expect(syncTimers().map(([id]) => id)).toEqual([firstTimer!])
-      flushSync()
-      expect(checks()).toHaveLength(1)
-      for (let i = 0; i < 5; i++) act(output)
+      // Each query spawns a tmux client server-side; streaming output (or the
+      // echo of typing) must not trigger them.
+      for (let i = 0; i < 20; i++) act(output)
       expect(syncTimers()).toHaveLength(0)
-      expect(checks()).toHaveLength(1)
-      act(status)
-      expect(syncTimers()).toHaveLength(1)
-      flushSync()
-      expect(checks()).toHaveLength(2)
+      expect(checks()).toHaveLength(0)
     } finally {
       act(() => renderer.unmount())
     }
