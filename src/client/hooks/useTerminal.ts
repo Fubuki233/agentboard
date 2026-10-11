@@ -101,8 +101,6 @@ export function wheelEventToCell(
 
 type XtermLinkProvider = Parameters<Terminal['registerLinkProvider']>[0]
 const MAX_WRAPPED_FILE_LINK_ROWS = 64
-// Background copy-mode/scrollbar refresh; scroll gestures query immediately.
-const COPY_MODE_POLL_MS = 1500
 // How often keystroke-to-echo latency samples are summarized to the server log.
 const INPUT_LATENCY_REPORT_MS = 30_000
 // TUIs pad their right margin by a cell or two before breaking a long path.
@@ -499,7 +497,6 @@ export function useTerminal({
   const dismissPendingClipboardOffer = useCallback(() => {
     setPendingClipboardOffer(null)
   }, [])
-  const copyModePollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null)
 
   // Track the currently attached session to prevent race conditions
   const attachedSessionRef = useRef<string | null>(null)
@@ -1628,28 +1625,6 @@ export function useTerminal({
     }
   }, [sessionId, tmuxTarget, allowAttach, connectionStatus, connectionEpoch, checkScrollPosition, setTmuxCopyMode])
 
-  useEffect(() => {
-    if (copyModePollIntervalRef.current !== null) {
-      globalThis.clearInterval(copyModePollIntervalRef.current)
-      copyModePollIntervalRef.current = null
-    }
-
-    if (!sessionId || !allowAttach || connectionStatus !== 'connected') return
-
-    copyModePollIntervalRef.current = globalThis.setInterval(() => {
-      if (attachedSessionRef.current !== sessionId) return
-      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-      sendMessageRef.current({ type: 'tmux-check-copy-mode', sessionId })
-    }, COPY_MODE_POLL_MS)
-
-    return () => {
-      if (copyModePollIntervalRef.current !== null) {
-        globalThis.clearInterval(copyModePollIntervalRef.current)
-        copyModePollIntervalRef.current = null
-      }
-    }
-  }, [sessionId, allowAttach, connectionStatus])
-
   // Subscribe to terminal output with idle-based buffering
   // Batches chunks until the stream goes idle to avoid splitting escape sequences
   useEffect(() => {
@@ -1764,10 +1739,10 @@ export function useTerminal({
           isiOS ? forceTextPresentation(message.data) : message.data
         )
         scheduleFlush()
-        // No copy-mode query per output burst: each one spawns a tmux client
-        // on the server (50-80ms on a loaded host), so streaming output or
-        // typing kept ~10 spawns/s per terminal running. Scroll gestures and
-        // the slow poll below keep the copy-mode state and scrollbar fresh.
+        // No copy-mode query per output burst or on a timer: each one spawns a
+        // tmux client on the server (50-80ms on a loaded host). The state only
+        // changes through our own actions, so attach and scroll gestures query
+        // it; tmux itself routes wheel input to apps that own the mouse.
       }
 
       if (

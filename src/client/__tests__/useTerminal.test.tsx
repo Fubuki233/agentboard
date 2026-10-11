@@ -2346,7 +2346,7 @@ describe('useTerminal', () => {
     expect(syncTimers()).toHaveLength(0)
   })
 
-  test('polls copy-mode status for the currently attached session', async () => {
+  test('does not poll copy-mode status on a timer', async () => {
     const intervals = new Map<number, () => void>()
     let nextIntervalId = 1
     const originalSetInterval = globalThis.setInterval
@@ -2385,15 +2385,13 @@ describe('useTerminal', () => {
       await Promise.resolve()
     })
 
+    // Copy-mode status is queried on attach and scroll only; a timer would
+    // spawn a tmux client server-side every tick for every open terminal.
     sendCalls.length = 0
     act(() => {
-      intervals.get(1)?.()
+      for (const callback of intervals.values()) callback()
     })
-
-    expect(sendCalls).toEqual([{
-      type: 'tmux-check-copy-mode',
-      sessionId: 'session-1',
-    }])
+    expect(sendCalls.filter((message) => message.type === 'tmux-check-copy-mode')).toEqual([])
 
     act(() => {
       renderer.unmount()
