@@ -428,6 +428,49 @@ describe('TerminalProxy', () => {
     expect(proxy.getCurrentWindow()).toBe('@2')
   })
 
+  test('attach and switch run tmux through the async capture runner, not spawnSync', async () => {
+    const harness = createSpawnHarness()
+    const captured: string[][] = []
+    const syncCalls: string[][] = []
+    const proxy = new TerminalProxy({
+      connectionId: 'abc',
+      sessionName: 'agentboard-ws-abc',
+      baseSession: 'agentboard',
+      onData: () => {},
+      spawn: harness.spawn,
+      spawnSync: (args, options) => {
+        syncCalls.push(args)
+        return harness.spawnSync(args, options)
+      },
+      spawnCapture: async (args, options) => {
+        captured.push(args)
+        const result = harness.spawnSync(args, { timeout: options.timeoutMs })
+        return {
+          exitCode: result.exitCode,
+          stdout: result.stdout?.toString() ?? '',
+          stderr: result.stderr?.toString() ?? '',
+          timedOut: false,
+        }
+      },
+      wait: async () => {},
+    })
+
+    await proxy.start()
+    // Base-session targets skip the (rare, still synchronous) cold path that
+    // creates a derived grouped session for external targets.
+    await proxy.switchTo('agentboard:@2')
+
+    expect(syncCalls).toEqual([])
+    expect(captured.map((args) => getTmuxCommand(args))).toEqual(expect.arrayContaining([
+      'new-session',
+      'list-clients',
+      'display-message',
+      'switch-client',
+      'refresh-client',
+    ]))
+    expect(proxy.getCurrentWindow()).toBe('@2')
+  })
+
   test('switchTo verifies against our own client when another client is more recently active', async () => {
     // The harness lists a foreign client (/dev/pts/1, other-session) FIRST in
     // list-clients output — the position display-message -p -c would have
@@ -1459,9 +1502,9 @@ describe('TerminalProxy', () => {
     await proxy.switchTo('work:@1').catch(() => {})
 
     expect(disposeStarted).toBe(true)
-    // The race really happened: switchTo()'s completion clobbered state back
-    // away from DEAD after dispose() had already set it.
-    expect((proxy as unknown as { state: string }).state).not.toBe('DEAD')
+    // switchTo() now notices the dispose that landed while its tmux calls
+    // were in flight and leaves the proxy DEAD instead of reviving it.
+    expect((proxy as unknown as { state: string }).state).toBe('DEAD')
 
     const callsBeforeRace = fake.calls.length
     const effective = proxy.ensureEffectiveTarget('work:@1')

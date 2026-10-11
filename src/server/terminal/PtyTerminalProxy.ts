@@ -379,7 +379,7 @@ class PtyTerminalProxy extends TerminalProxyBase {
     }
 
     try {
-      this.runTmuxMutation(['kill-session', '-t', `=${this.options.sessionName}`])
+      await this.execTmuxMutationAsync(['kill-session', '-t', `=${this.options.sessionName}`])
       this.logEvent('terminal_session_cleanup', {
         sessionName: this.options.sessionName,
       })
@@ -389,7 +389,7 @@ class PtyTerminalProxy extends TerminalProxyBase {
 
     for (const groupedName of this.externalGroupedSessions.keys()) {
       try {
-        this.runTmuxMutation(['kill-session', '-t', `=${groupedName}`])
+        await this.execTmuxMutationAsync(['kill-session', '-t', `=${groupedName}`])
       } catch {
         // Ignore cleanup failures
       }
@@ -426,7 +426,7 @@ class PtyTerminalProxy extends TerminalProxyBase {
     })
 
     try {
-      this.runTmuxMutation([
+      await this.execTmuxMutationAsync([
         'new-session',
         '-d',
         '-t',
@@ -450,20 +450,20 @@ class PtyTerminalProxy extends TerminalProxyBase {
     // SGR mouse sequences from the browser aren't silently dropped.
     let mouseValue = ''
     try {
-      mouseValue = this.runTmux([
+      mouseValue = (await this.execTmuxAsync([
         'show-option',
         '-t',
         this.options.baseSession,
         '-v',
         'mouse',
-      ]).trim()
+      ])).trim()
     } catch {
       // Base session may not have an explicit mouse override; ignore
     }
 
     if (mouseValue) {
       try {
-        this.runTmuxMutation([
+        await this.execTmuxMutationAsync([
           'set-option',
           '-t',
           this.options.sessionName,
@@ -481,7 +481,7 @@ class PtyTerminalProxy extends TerminalProxyBase {
     }
 
     try {
-      this.runTmuxMutation([
+      await this.execTmuxMutationAsync([
         'set-option',
         '-t',
         this.options.sessionName,
@@ -504,7 +504,7 @@ class PtyTerminalProxy extends TerminalProxyBase {
     // Opt-out via AGENTBOARD_TMUX_SET_CLIPBOARD=0 to avoid the global change.
     if (SET_CLIPBOARD_ENABLED) {
       try {
-        this.runTmuxMutation(['set-option', '-s', 'set-clipboard', 'on'])
+        await this.execTmuxMutationAsync(['set-option', '-s', 'set-clipboard', 'on'])
       } catch (error) {
         this.logEvent('terminal_set_clipboard_failed', {
           sessionName: this.options.sessionName,
@@ -512,6 +512,8 @@ class PtyTerminalProxy extends TerminalProxyBase {
         })
       }
     }
+
+    const featureArgs = await this.clientFeatureArgs()
 
     if (attemptId !== this.startAttemptId) {
       await this.dispose()
@@ -526,7 +528,7 @@ class PtyTerminalProxy extends TerminalProxyBase {
         [
           'tmux',
           ...withTmuxUtf8Flag([
-            ...this.clientFeatureArgs(),
+            ...featureArgs,
             'attach',
             '-t',
             this.options.sessionName,
@@ -637,9 +639,11 @@ class PtyTerminalProxy extends TerminalProxyBase {
       mode: this.getMode(),
     })
 
+    const clientTty = this.clientTty
     try {
-      const expectedIdentity = this.readTargetIdentity(effectiveTarget)
-      this.runTmux(['switch-client', '-c', this.clientTty, '-t', effectiveTarget])
+      const expectedIdentity = await this.readTargetIdentity(effectiveTarget)
+      this.assertNotDisposed()
+      await this.execTmuxAsync(['switch-client', '-c', clientTty, '-t', effectiveTarget])
       const actualIdentity = await this.verifyClientTarget(
         effectiveTarget,
         expectedIdentity
@@ -650,10 +654,11 @@ class PtyTerminalProxy extends TerminalProxyBase {
         // Ignore resize errors; the PTY may already be closing.
       }
       try {
-        this.runTmux(['refresh-client', '-t', this.clientTty])
+        await this.execTmuxAsync(['refresh-client', '-t', clientTty])
       } catch {
         // Ignore refresh failures
       }
+      this.assertNotDisposed()
       if (onReady) {
         try {
           onReady()
@@ -682,6 +687,11 @@ class PtyTerminalProxy extends TerminalProxyBase {
       return true
     } catch (error) {
       this.outputSuppressed = false
+      // The tmux calls above yield, so dispose() may have run meanwhile.
+      if (this.disposed) {
+        this.state = TerminalState.DEAD
+        throw new TerminalProxyError('ERR_NOT_READY', 'Terminal proxy disposed during switch', true)
+      }
       this.state = TerminalState.READY
       // A failed switch through a derived grouped session may mean the
       // session went stale (raw session killed/recreated). Kill it and evict
@@ -694,7 +704,7 @@ class PtyTerminalProxy extends TerminalProxyBase {
         effColon > 0 ? effectiveTarget.slice(0, effColon) : effectiveTarget
       if (this.externalGroupedSessions.has(effSession)) {
         try {
-          this.runTmuxMutation(['kill-session', '-t', `=${effSession}`])
+          await this.execTmuxMutationAsync(['kill-session', '-t', `=${effSession}`])
         } catch {
           // Best-effort; it may already be gone (that's often why the
           // switch itself failed).
@@ -705,7 +715,7 @@ class PtyTerminalProxy extends TerminalProxyBase {
         sessionName: this.options.sessionName,
         tmuxWindow: target,
         effectiveTarget,
-        clientTty: this.clientTty,
+        clientTty,
         error: error instanceof Error ? error.message : 'tmux switch failed',
         mode: this.getMode(),
       })
@@ -717,12 +727,12 @@ class PtyTerminalProxy extends TerminalProxyBase {
     }
   }
 
-  private clientFeatureArgs(): string[] {
+  private async clientFeatureArgs(): Promise<string[]> {
     if (!syncFeatureEnabled()) {
       return []
     }
     try {
-      return tmuxSupportsClientFeatures(this.runTmux(['-V']))
+      return tmuxSupportsClientFeatures(await this.execTmuxAsync(['-V']))
         ? ['-T', 'sync']
         : []
     } catch (error) {
@@ -753,14 +763,14 @@ class PtyTerminalProxy extends TerminalProxyBase {
     }
   }
 
-  private readTargetIdentity(target: string): TmuxTargetIdentity {
-    const output = this.runParsedTmux([
+  private async readTargetIdentity(target: string): Promise<TmuxTargetIdentity> {
+    const output = (await this.execParsedTmuxAsync([
       'display-message',
       '-p',
       '-t',
       target,
       TARGET_IDENTITY_FORMAT,
-    ]).trim()
+    ])).trim()
     const identity = this.parseTargetIdentity(output)
     if (!identity) {
       throw new Error(`Unable to resolve tmux target identity for ${target}`)
@@ -768,19 +778,29 @@ class PtyTerminalProxy extends TerminalProxyBase {
     return identity
   }
 
+  // display-message -p -c expands formats against the most recently active
+  // session, not the -c client, so it misreports whenever another tmux
+  // client is active. list-clients expands formats per client, so filter
+  // by tty instead (same approach as discoverClientTty).
   private readClientIdentity(): TmuxTargetIdentity {
     if (!this.clientTty) {
       throw new Error('Terminal client not ready')
     }
-    // display-message -p -c expands formats against the most recently active
-    // session, not the -c client, so it misreports whenever another tmux
-    // client is active. list-clients expands formats per client, so filter
-    // by tty instead (same approach as discoverClientTty).
-    const output = this.runParsedTmux([
-      'list-clients',
-      '-F',
-      CLIENT_IDENTITY_FORMAT,
-    ])
+    return this.parseClientIdentity(
+      this.runParsedTmux(['list-clients', '-F', CLIENT_IDENTITY_FORMAT])
+    )
+  }
+
+  private async readClientIdentityAsync(): Promise<TmuxTargetIdentity> {
+    if (!this.clientTty) {
+      throw new Error('Terminal client not ready')
+    }
+    return this.parseClientIdentity(
+      await this.execParsedTmuxAsync(['list-clients', '-F', CLIENT_IDENTITY_FORMAT])
+    )
+  }
+
+  private parseClientIdentity(output: string): TmuxTargetIdentity {
     for (const line of output.split('\n')) {
       const cleaned = line.replace(/\r$/, '')
       if (!cleaned) continue
@@ -828,14 +848,15 @@ class PtyTerminalProxy extends TerminalProxyBase {
     for (const delay of retryDelays) {
       if (delay > 0) {
         await this.wait(delay)
+        this.assertNotDisposed()
         try {
-          this.runTmux(['switch-client', '-c', this.clientTty!, '-t', effectiveTarget])
+          await this.execTmuxAsync(['switch-client', '-c', this.clientTty!, '-t', effectiveTarget])
         } catch {
           // The final identity check below will surface a precise switch failure.
         }
       }
 
-      const actual = this.readClientIdentity()
+      const actual = await this.readClientIdentityAsync()
       lastActual = actual
       if (this.identitiesMatch(actual, expected)) {
         return actual
@@ -849,6 +870,12 @@ class PtyTerminalProxy extends TerminalProxyBase {
     )
   }
 
+  private assertNotDisposed(): void {
+    if (this.disposed) {
+      throw new TerminalProxyError('ERR_NOT_READY', 'Terminal proxy disposed', true)
+    }
+  }
+
   private async discoverClientTty(pid: number): Promise<string> {
     const start = this.now()
     let delay = 50
@@ -857,7 +884,7 @@ class PtyTerminalProxy extends TerminalProxyBase {
     while (this.now() - start <= maxWaitMs) {
       let output = ''
       try {
-        output = this.runParsedTmux([
+        output = await this.execParsedTmuxAsync([
           'list-clients',
           '-F',
           CLIENT_TTY_FORMAT,

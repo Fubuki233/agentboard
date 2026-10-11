@@ -3,7 +3,9 @@ import { logger } from '../logger'
 import { withTmuxUtf8Flag } from '../tmuxFormat'
 import { TmuxTimeoutError } from '../tmuxTimeout'
 import { sanitizedTmuxEnv } from '../tmuxEnv'
+import { spawnCapture } from '../spawnCapture'
 import type {
+  CaptureFn,
   ITerminalProxy,
   SpawnFn,
   SpawnSyncFn,
@@ -48,10 +50,25 @@ export function tmuxSupportsClientFeatures(versionOutput: string): boolean {
   return major > 3 || (major === 3 && minor >= 2)
 }
 
+// Adapts an injected spawnSync (tests) to the async capture interface so
+// existing mocks keep observing every tmux call.
+function captureViaSpawnSync(spawnSync: SpawnSyncFn): CaptureFn {
+  return async (cmd, { env, timeoutMs }) => {
+    const result = spawnSync(cmd, { stdout: 'pipe', stderr: 'pipe', timeout: timeoutMs, env })
+    return {
+      exitCode: result.exitCode,
+      stdout: result.stdout?.toString() ?? '',
+      stderr: result.stderr?.toString() ?? '',
+      timedOut: result.signalCode === 'SIGTERM' || result.exitCode === null,
+    }
+  }
+}
+
 abstract class TerminalProxyBase implements ITerminalProxy {
   protected readonly options: TerminalProxyOptions
   protected readonly spawn: SpawnFn
   protected readonly spawnSync: SpawnSyncFn
+  protected readonly captureTmux: CaptureFn
   protected readonly now: () => number
   protected readonly wait: WaitFn
   protected readonly commandTimeoutMs: number
@@ -75,6 +92,10 @@ abstract class TerminalProxyBase implements ITerminalProxy {
     this.options = options
     this.spawn = options.spawn ?? Bun.spawn
     this.spawnSync = options.spawnSync ?? Bun.spawnSync
+    this.captureTmux = options.spawnCapture
+      ?? (options.spawnSync
+        ? captureViaSpawnSync(options.spawnSync)
+        : (cmd, captureOptions) => spawnCapture(cmd, { ...captureOptions, killSignal: 'SIGKILL' }))
     this.now = options.now ?? Date.now
     this.wait =
       options.wait ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)))
@@ -165,6 +186,33 @@ abstract class TerminalProxyBase implements ITerminalProxy {
   }
 
   /**
+   * Async twin of runTmux for per-interaction paths (attach, switch). On a
+   * loaded host each tmux exec takes 50-300ms; running it synchronously froze
+   * terminal input/output for every connected client for that long.
+   */
+  protected async execTmuxAsync(
+    args: string[],
+    options: { timeoutMs?: number } = {}
+  ): Promise<string> {
+    const timeoutMs = options.timeoutMs ?? this.commandTimeoutMs
+    const result = await this.captureTmux(['tmux', ...args], {
+      env: sanitizedTmuxEnv(),
+      timeoutMs,
+    })
+    if (result.timedOut || result.exitCode === null) {
+      throw new TmuxTimeoutError(args.join(' '), timeoutMs)
+    }
+    if (result.exitCode !== 0) {
+      throw new Error(result.stderr || 'tmux command failed')
+    }
+    return result.stdout
+  }
+
+  protected execTmuxMutationAsync(args: string[]): Promise<string> {
+    return this.execTmuxAsync(args, { timeoutMs: this.mutationTimeoutMs })
+  }
+
+  /**
    * A unique-per-paste tmux buffer name. The monotonic suffix matters for the
    * SSH proxy, whose paste is fire-and-forget async: two rapid pastes would
    * otherwise stage into (and delete) the same shared buffer and race. Sync
@@ -251,6 +299,13 @@ abstract class TerminalProxyBase implements ITerminalProxy {
     options: { timeoutMs?: number } = {}
   ): string {
     return this.runTmux(withTmuxUtf8Flag(args), options)
+  }
+
+  protected execParsedTmuxAsync(
+    args: string[],
+    options: { timeoutMs?: number } = {}
+  ): Promise<string> {
+    return this.execTmuxAsync(withTmuxUtf8Flag(args), options)
   }
 
   protected logEvent(event: string, payload: Record<string, unknown> = {}): void {

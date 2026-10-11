@@ -12,6 +12,12 @@ type SpawnSyncFn = (
 
 type WaitFn = (ms: number) => Promise<void>
 
+/** Runs a short command off the JS thread and returns its captured output. */
+type CaptureFn = (
+  args: string[],
+  options: { env: Record<string, string | undefined>; timeoutMs: number }
+) => Promise<{ exitCode: number | null; stdout: string; stderr: string; timedOut: boolean }>
+
 type TerminalMode = 'pty' | 'pipe-pane' | 'auto'
 
 enum TerminalState {
@@ -41,6 +47,8 @@ interface TerminalProxyOptions {
   onExit?: () => void
   spawn?: SpawnFn
   spawnSync?: SpawnSyncFn
+  /** Async tmux runner; defaults to spawnCapture (or the injected spawnSync). */
+  spawnCapture?: CaptureFn
   now?: () => number
   wait?: WaitFn
   monitorTargets?: boolean
@@ -69,6 +77,7 @@ interface ITerminalProxy {
 }
 
 export type {
+  CaptureFn,
   SpawnFn,
   SpawnSyncFn,
   WaitFn,
