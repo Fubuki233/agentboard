@@ -51,16 +51,34 @@ export function tmuxSupportsClientFeatures(versionOutput: string): boolean {
 }
 
 // Adapts an injected spawnSync (tests) to the async capture interface so
-// existing mocks keep observing every tmux call.
-function captureViaSpawnSync(spawnSync: SpawnSyncFn): CaptureFn {
+// existing mocks keep observing every tmux call. A `;`-separated tmux command
+// sequence is replayed one command at a time (sharing the leading global
+// flags such as -u), stopping at the first failure like tmux does.
+export function captureViaSpawnSync(spawnSync: SpawnSyncFn): CaptureFn {
   return async (cmd, { env, timeoutMs }) => {
-    const result = spawnSync(cmd, { stdout: 'pipe', stderr: 'pipe', timeout: timeoutMs, env })
-    return {
-      exitCode: result.exitCode,
-      stdout: result.stdout?.toString() ?? '',
-      stderr: result.stderr?.toString() ?? '',
-      timedOut: result.signalCode === 'SIGTERM' || result.exitCode === null,
+    const [binary, ...rest] = cmd
+    const segments: string[][] = [[]]
+    for (const arg of rest) {
+      if (arg === ';') segments.push([])
+      else segments[segments.length - 1].push(arg)
     }
+    const globalFlags: string[] = []
+    while (segments.length > 1 && segments[0][globalFlags.length]?.startsWith('-')) {
+      globalFlags.push(segments[0][globalFlags.length])
+    }
+    let stdout = ''
+    for (const [index, segment] of segments.entries()) {
+      const args = index === 0 ? segment : [...globalFlags, ...segment]
+      const result = spawnSync([binary, ...args], { stdout: 'pipe', stderr: 'pipe', timeout: timeoutMs, env })
+      const chunk = result.stdout?.toString() ?? ''
+      // tmux terminates each command's output with a newline.
+      stdout += segments.length > 1 && chunk && !chunk.endsWith('\n') ? `${chunk}\n` : chunk
+      const timedOut = result.signalCode === 'SIGTERM' || result.exitCode === null
+      if (timedOut || result.exitCode !== 0) {
+        return { exitCode: result.exitCode, stdout, stderr: result.stderr?.toString() ?? '', timedOut }
+      }
+    }
+    return { exitCode: 0, stdout, stderr: '', timedOut: false }
   }
 }
 

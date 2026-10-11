@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { PtyTerminalProxy as TerminalProxy } from '../../terminal'
+import { captureViaSpawnSync } from '../../terminal/TerminalProxyBase'
 import { buildTmuxFormat } from '../../tmuxFormat'
 
 const CLIENT_TTY_OUTPUT = `${buildTmuxFormat(['/dev/pts/9', '4242'])}\n`
@@ -418,11 +419,11 @@ describe('TerminalProxy', () => {
 
     expect(readyCalls).toBe(1)
     expect(harness.spawnSyncCalls).toContainEqual({
-      args: ['tmux', 'switch-client', '-c', '/dev/pts/9', '-t', 'external:@2'],
+      args: ['tmux', '-u', 'switch-client', '-c', '/dev/pts/9', '-t', 'external:@2'],
       options: expect.objectContaining({ timeout: 3000 }),
     })
     expect(harness.spawnSyncCalls).toContainEqual({
-      args: ['tmux', 'refresh-client', '-t', '/dev/pts/9'],
+      args: ['tmux', '-u', 'refresh-client', '-t', '/dev/pts/9'],
       options: expect.objectContaining({ timeout: 3000 }),
     })
     expect(proxy.getCurrentWindow()).toBe('@2')
@@ -444,13 +445,7 @@ describe('TerminalProxy', () => {
       },
       spawnCapture: async (args, options) => {
         captured.push(args)
-        const result = harness.spawnSync(args, { timeout: options.timeoutMs })
-        return {
-          exitCode: result.exitCode,
-          stdout: result.stdout?.toString() ?? '',
-          stderr: result.stderr?.toString() ?? '',
-          timedOut: false,
-        }
+        return captureViaSpawnSync(harness.spawnSync)(args, options)
       },
       wait: async () => {},
     })
@@ -464,10 +459,12 @@ describe('TerminalProxy', () => {
     expect(captured.map((args) => getTmuxCommand(args))).toEqual(expect.arrayContaining([
       'new-session',
       'list-clients',
-      'display-message',
-      'switch-client',
-      'refresh-client',
     ]))
+    // The switch is a single tmux invocation chaining its commands with ';'.
+    const switchCalls = captured.filter((args) => args.includes('switch-client'))
+    expect(switchCalls).toHaveLength(1)
+    expect(switchCalls[0].filter((arg) => arg === ';')).toHaveLength(3)
+    expect(getTmuxCommand(switchCalls[0])).toBe('display-message')
     expect(proxy.getCurrentWindow()).toBe('@2')
   })
 
@@ -601,7 +598,7 @@ describe('TerminalProxy', () => {
     await proxy.switchTo('agentboard:@2')
 
     expect(harness.spawnSyncCalls).toContainEqual({
-      args: ['tmux', 'switch-client', '-c', '/dev/pts/9', '-t', 'agentboard-ws-abc:@2'],
+      args: ['tmux', '-u', 'switch-client', '-c', '/dev/pts/9', '-t', 'agentboard-ws-abc:@2'],
       options: expect.objectContaining({ timeout: 3000 }),
     })
     expect(proxy.getCurrentWindow()).toBe('@2')
@@ -623,7 +620,7 @@ describe('TerminalProxy', () => {
     await proxy.switchTo('agentboard')
 
     expect(harness.spawnSyncCalls).toContainEqual({
-      args: ['tmux', 'switch-client', '-c', '/dev/pts/9', '-t', 'agentboard-ws-abc'],
+      args: ['tmux', '-u', 'switch-client', '-c', '/dev/pts/9', '-t', 'agentboard-ws-abc'],
       options: expect.objectContaining({ timeout: 3000 }),
     })
     expect(proxy.getCurrentWindow()).toBe('agentboard-ws-abc')
@@ -1475,10 +1472,10 @@ describe('TerminalProxy', () => {
       const format = formatIndex >= 0 ? tmuxArgs[formatIndex + 1] ?? '' : ''
       if (getTmuxCommand(args) === 'list-clients' && format === CLIENT_IDENTITY_FORMAT) {
         identityChecks += 1
-        if (identityChecks === 1) {
-          // First check reports the client still on its old window, so
-          // verifyClientTarget's iteration 1 mismatches and falls into the
-          // retry loop -- which is where dispose() gets to run via wait().
+        if (identityChecks <= 2) {
+          // The batched switch's own check and verifyClientTarget's first
+          // (no-wait) check report the client still on its old window, so it
+          // falls into the retry loop -- where dispose() runs via wait().
           return ok(buildTmuxFormat(['/dev/pts/9', 'agentboard-ws-abc', '@0']))
         }
       }

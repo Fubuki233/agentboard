@@ -641,22 +641,32 @@ class PtyTerminalProxy extends TerminalProxyBase {
 
     const clientTty = this.clientTty
     try {
-      const expectedIdentity = await this.readTargetIdentity(effectiveTarget)
+      // One tmux invocation instead of four: each exec costs 50-80ms on a
+      // loaded host, and a switch used to chain them serially.
+      const output = await this.execParsedTmuxAsync([
+        'display-message', '-p', '-t', effectiveTarget, TARGET_IDENTITY_FORMAT, ';',
+        'switch-client', '-c', clientTty, '-t', effectiveTarget, ';',
+        'refresh-client', '-t', clientTty, ';',
+        'list-clients', '-F', CLIENT_IDENTITY_FORMAT,
+      ])
       this.assertNotDisposed()
-      await this.execTmuxAsync(['switch-client', '-c', clientTty, '-t', effectiveTarget])
-      const actualIdentity = await this.verifyClientTarget(
-        effectiveTarget,
-        expectedIdentity
-      )
+      const [identityLine = '', ...clientLines] = output.split('\n')
+      const expectedIdentity = this.parseTargetIdentity(identityLine.replace(/\r$/, '').trim())
+      if (!expectedIdentity) {
+        throw new Error(`Unable to resolve tmux target identity for ${effectiveTarget}`)
+      }
+      let actualIdentity: TmuxTargetIdentity | null = null
+      try {
+        const reported = this.parseClientIdentity(clientLines.join('\n'))
+        if (this.identitiesMatch(reported, expectedIdentity)) actualIdentity = reported
+      } catch {
+        // Fall through to the retrying verification below.
+      }
+      actualIdentity ??= await this.verifyClientTarget(effectiveTarget, expectedIdentity)
       try {
         this.process?.terminal?.resize(this.cols, this.rows)
       } catch {
         // Ignore resize errors; the PTY may already be closing.
-      }
-      try {
-        await this.execTmuxAsync(['refresh-client', '-t', clientTty])
-      } catch {
-        // Ignore refresh failures
       }
       this.assertNotDisposed()
       if (onReady) {
@@ -761,21 +771,6 @@ class PtyTerminalProxy extends TerminalProxyBase {
       }
       this.externalGroupedSessions.delete(name)
     }
-  }
-
-  private async readTargetIdentity(target: string): Promise<TmuxTargetIdentity> {
-    const output = (await this.execParsedTmuxAsync([
-      'display-message',
-      '-p',
-      '-t',
-      target,
-      TARGET_IDENTITY_FORMAT,
-    ])).trim()
-    const identity = this.parseTargetIdentity(output)
-    if (!identity) {
-      throw new Error(`Unable to resolve tmux target identity for ${target}`)
-    }
-    return identity
   }
 
   // display-message -p -c expands formats against the most recently active
