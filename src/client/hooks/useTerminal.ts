@@ -16,6 +16,7 @@ import { getEffectiveModifier, matchesModifier } from '../utils/device'
 import { bracketedPaste, sanitizeImagePath } from '../utils/paste'
 import { detectFilePaths } from '../lib/filePathDetection'
 import { collectLinkRows, type LinkRow } from '../lib/terminalLinkRows'
+import { createInputLatencyProbe } from '../lib/inputLatencyProbe'
 
 // Module-level snapshot cache: sessionId → serialized terminal content.
 // Survives component remounts and avoids stale-closure issues in effects.
@@ -100,6 +101,8 @@ export function wheelEventToCell(
 
 type XtermLinkProvider = Parameters<Terminal['registerLinkProvider']>[0]
 const MAX_WRAPPED_FILE_LINK_ROWS = 64
+// How often keystroke-to-echo latency samples are summarized to the server log.
+const INPUT_LATENCY_REPORT_MS = 30_000
 // TUIs pad their right margin by a cell or two before breaking a long path.
 const HARD_WRAP_EDGE_TOLERANCE = 2
 
@@ -526,6 +529,9 @@ export function useTerminal({
   // Deferred reset: defer terminal.reset() until history arrives to avoid blank flash
   const needsResetRef = useRef(false)
   const [isSwitching, setIsSwitching] = useState(false)
+
+  const inputLatencyProbeRef = useRef<ReturnType<typeof createInputLatencyProbe> | null>(null)
+  if (!inputLatencyProbeRef.current) inputLatencyProbeRef.current = createInputLatencyProbe()
 
   // Tuning: flush when idle for 2ms, or at most every 16ms
   const IDLE_FLUSH_MS = 2
@@ -1174,6 +1180,8 @@ export function useTerminal({
           sendMessageRef.current({ type: 'tmux-cancel-copy-mode', sessionId: attached })
           setTmuxCopyMode(false)
         }
+        // Typed keys (not pastes) start a keystroke-to-echo latency sample.
+        if (data.length <= 8) inputLatencyProbeRef.current?.noteInput()
         sendMessageRef.current({ type: 'terminal-input', sessionId: attached, data })
       }
     })
@@ -1642,6 +1650,9 @@ export function useTerminal({
   // Subscribe to terminal output with idle-based buffering
   // Batches chunks until the stream goes idle to avoid splitting escape sequences
   useEffect(() => {
+    const probe = inputLatencyProbeRef.current!
+    let pendingEchoSample: number | null = null
+
     const flush = () => {
       if (idleTimerRef.current !== null) {
         window.clearTimeout(idleTimerRef.current)
@@ -1667,8 +1678,15 @@ export function useTerminal({
 
       const writeStart = performance.now()
       const dataLen = data.length
+      const echoSample = pendingEchoSample
+      pendingEchoSample = null
 
       terminal.write(data, () => {
+        probe.noteWritten(echoSample)
+        const latency = probe.takeSummaryIfDue(INPUT_LATENCY_REPORT_MS)
+        if (latency) {
+          clientLog('input_echo_latency', { sessionId: attachedSessionRef.current, ...latency }, 'info')
+        }
         const writeMs = Math.round(performance.now() - writeStart)
         // Log slow writes (>50ms) to catch render bottlenecks
         if (writeMs > 50) {
@@ -1737,6 +1755,8 @@ export function useTerminal({
           switchStartRef.current = null
         }
 
+        const echoSample = probe.noteOutput()
+        if (echoSample !== null) pendingEchoSample = echoSample
         outputBufferRef.current.push(
           isiOS ? forceTextPresentation(message.data) : message.data
         )
