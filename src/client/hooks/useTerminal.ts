@@ -199,6 +199,24 @@ function createFilePathLinkProvider(
   }
 }
 
+/**
+ * Unmasked WebGL renderer string (e.g. "ANGLE (NVIDIA ...)" or a software
+ * fallback such as SwiftShader), so slow-rendering reports can be traced to
+ * a missing GPU. Uses a throwaway canvas; null when unavailable.
+ */
+function describeGpuRenderer(): string | null {
+  try {
+    const gl = document.createElement('canvas').getContext('webgl2') as WebGL2RenderingContext | null
+    if (!gl) return null
+    const info = gl.getExtension('WEBGL_debug_renderer_info')
+    const renderer = info ? gl.getParameter(info.UNMASKED_RENDERER_WEBGL) : gl.getParameter(gl.RENDERER)
+    gl.getExtension('WEBGL_lose_context')?.loseContext()
+    return typeof renderer === 'string' ? renderer.slice(0, 160) : null
+  } catch {
+    return null
+  }
+}
+
 const getIsMac = () => typeof navigator !== 'undefined' && /Mac|iPhone|iPad|iPod/.test(navigator.platform)
 
 /** Empty bracket paste sequence — signals a paste event without text content. */
@@ -778,6 +796,7 @@ export function useTerminal({
           isiOS,
           useWebGL: useWebGLRef.current,
           hasWebGL: !!webglAddonRef.current,
+          gpu: describeGpuRenderer(),
           userAgent: navigator.userAgent.slice(0, 120),
           platform: navigator.platform,
           maxTouchPoints: navigator.maxTouchPoints,
