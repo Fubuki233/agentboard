@@ -2303,7 +2303,7 @@ describe('useTerminal', () => {
     })
   })
 
-  test('syncs during continuous output without restarting the timer or stacking requests', async () => {
+  test('does not query tmux copy-mode for every output burst', async () => {
     const timers = new Map<number, { callback: () => void; delay: number }>()
     let timerId = 0
     globalAny.window = {

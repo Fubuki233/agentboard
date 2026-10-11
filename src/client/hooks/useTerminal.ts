@@ -101,6 +101,8 @@ export function wheelEventToCell(
 
 type XtermLinkProvider = Parameters<Terminal['registerLinkProvider']>[0]
 const MAX_WRAPPED_FILE_LINK_ROWS = 64
+// Background copy-mode/scrollbar refresh; scroll gestures query immediately.
+const COPY_MODE_POLL_MS = 1500
 // How often keystroke-to-echo latency samples are summarized to the server log.
 const INPUT_LATENCY_REPORT_MS = 30_000
 // TUIs pad their right margin by a cell or two before breaking a long path.
@@ -1636,8 +1638,9 @@ export function useTerminal({
 
     copyModePollIntervalRef.current = globalThis.setInterval(() => {
       if (attachedSessionRef.current !== sessionId) return
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
       sendMessageRef.current({ type: 'tmux-check-copy-mode', sessionId })
-    }, 750)
+    }, COPY_MODE_POLL_MS)
 
     return () => {
       if (copyModePollIntervalRef.current !== null) {
@@ -1761,9 +1764,10 @@ export function useTerminal({
           isiOS ? forceTextPresentation(message.data) : message.data
         )
         scheduleFlush()
-        // tmux has now repainted after wheel/touch/external scrolling or new
-        // output. Query here as well so the scrollbar tracks the actual frame.
-        requestCopyModeCheck()
+        // No copy-mode query per output burst: each one spawns a tmux client
+        // on the server (50-80ms on a loaded host), so streaming output or
+        // typing kept ~10 spawns/s per terminal running. Scroll gestures and
+        // the slow poll below keep the copy-mode state and scrollbar fresh.
       }
 
       if (
