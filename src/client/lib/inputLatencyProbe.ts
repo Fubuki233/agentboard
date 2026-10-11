@@ -10,6 +10,10 @@ export interface InputLatencySummary {
   writeP50: number
   writeP90: number
   writeMax: number
+  /** Until the next animation frame after the write, i.e. roughly on screen. */
+  paintP50: number
+  paintP90: number
+  paintMax: number
 }
 
 const MAX_PENDING_MS = 5000
@@ -25,6 +29,7 @@ export function createInputLatencyProbe(now: () => number = () => performance.no
   let arrivedFor: number | null = null
   const arrive: number[] = []
   const write: number[] = []
+  const paint: number[] = []
 
   return {
     /** A typed key was sent; only the first key of a burst starts a sample. */
@@ -48,6 +53,11 @@ export function createInputLatencyProbe(now: () => number = () => performance.no
       arrivedFor = null
       write.push(now() - started)
     },
+    /** The frame after that write was produced. */
+    notePainted(started: number | null) {
+      if (started === null) return
+      paint.push(now() - started)
+    },
     /**
      * Like takeSummary, but only once `intervalMs` has passed since the last
      * report or `burstSamples` keys have been measured (no timer needed).
@@ -63,8 +73,10 @@ export function createInputLatencyProbe(now: () => number = () => performance.no
       if (arrive.length < minSamples) return null
       const a = [...arrive].sort((x, y) => x - y)
       const w = [...write].sort((x, y) => x - y)
+      const p = [...paint].sort((x, y) => x - y)
       arrive.length = 0
       write.length = 0
+      paint.length = 0
       return {
         count: a.length,
         arriveP50: percentile(a, 0.5),
@@ -73,6 +85,9 @@ export function createInputLatencyProbe(now: () => number = () => performance.no
         writeP50: percentile(w, 0.5),
         writeP90: percentile(w, 0.9),
         writeMax: percentile(w, 1),
+        paintP50: percentile(p, 0.5),
+        paintP90: percentile(p, 0.9),
+        paintMax: percentile(p, 1),
       }
     },
   }

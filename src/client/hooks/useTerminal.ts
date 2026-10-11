@@ -553,6 +553,8 @@ export function useTerminal({
 
   const inputLatencyProbeRef = useRef<ReturnType<typeof createInputLatencyProbe> | null>(null)
   if (!inputLatencyProbeRef.current) inputLatencyProbeRef.current = createInputLatencyProbe()
+  const wheelLatencyProbeRef = useRef<ReturnType<typeof createInputLatencyProbe> | null>(null)
+  if (!wheelLatencyProbeRef.current) wheelLatencyProbeRef.current = createInputLatencyProbe()
 
   // Tuning: flush when idle for 2ms, or at most every 16ms
   const IDLE_FLUSH_MS = 2
@@ -1256,6 +1258,7 @@ export function useTerminal({
           const data = pendingWheelRef.current
           pendingWheelRef.current = ''
           if (data && readySessionRef.current === attached) {
+            wheelLatencyProbeRef.current?.noteInput()
             sendMessageRef.current({ type: 'terminal-input', sessionId: attached, data })
           }
         }, WHEEL_COALESCE_MS)
@@ -1661,7 +1664,9 @@ export function useTerminal({
   // Batches chunks until the stream goes idle to avoid splitting escape sequences
   useEffect(() => {
     const probe = inputLatencyProbeRef.current!
+    const wheelProbe = wheelLatencyProbeRef.current!
     let pendingEchoSample: number | null = null
+    let pendingWheelSample: number | null = null
 
     const flush = () => {
       if (idleTimerRef.current !== null) {
@@ -1690,13 +1695,23 @@ export function useTerminal({
       const dataLen = data.length
       const echoSample = pendingEchoSample
       pendingEchoSample = null
+      const wheelSample = pendingWheelSample
+      pendingWheelSample = null
 
       terminal.write(data, () => {
         probe.noteWritten(echoSample)
-        const latency = probe.takeSummaryIfDue(INPUT_LATENCY_REPORT_MS)
-        if (latency) {
-          clientLog('input_echo_latency', { sessionId: attachedSessionRef.current, platform: navigator.platform, ...latency }, 'info')
+        wheelProbe.noteWritten(wheelSample)
+        if (echoSample !== null || wheelSample !== null) {
+          window.requestAnimationFrame?.(() => {
+            probe.notePainted(echoSample)
+            wheelProbe.notePainted(wheelSample)
+          })
         }
+        const context = { sessionId: attachedSessionRef.current, agentType: agentTypeRef.current ?? null, platform: navigator.platform }
+        const latency = probe.takeSummaryIfDue(INPUT_LATENCY_REPORT_MS)
+        if (latency) clientLog('input_echo_latency', { ...context, ...latency }, 'info')
+        const wheelLatency = wheelProbe.takeSummaryIfDue(INPUT_LATENCY_REPORT_MS)
+        if (wheelLatency) clientLog('wheel_latency', { ...context, ...wheelLatency }, 'info')
         const writeMs = Math.round(performance.now() - writeStart)
         // Log slow writes (>50ms) to catch render bottlenecks
         if (writeMs > 50) {
@@ -1767,6 +1782,8 @@ export function useTerminal({
 
         const echoSample = probe.noteOutput()
         if (echoSample !== null) pendingEchoSample = echoSample
+        const wheelSample = wheelProbe.noteOutput()
+        if (wheelSample !== null) pendingWheelSample = wheelSample
         outputBufferRef.current.push(
           isiOS ? forceTextPresentation(message.data) : message.data
         )

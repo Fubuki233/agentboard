@@ -16,9 +16,12 @@ describe('input latency probe', () => {
       expect(sample).toBe(start)
       clock += 5
       probe.noteWritten(sample)
+      clock += 16
+      probe.notePainted(sample)
     }
     expect(probe.takeSummary()).toEqual({
       count: 5, arriveP50: 52, arriveP90: 54, arriveMax: 54, writeP50: 57, writeP90: 59, writeMax: 59,
+      paintP50: 73, paintP90: 75, paintMax: 75,
     })
     expect(probe.takeSummary()).toBeNull()
   })
