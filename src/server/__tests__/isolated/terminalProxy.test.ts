@@ -463,9 +463,36 @@ describe('TerminalProxy', () => {
     // The switch is a single tmux invocation chaining its commands with ';'.
     const switchCalls = captured.filter((args) => args.includes('switch-client'))
     expect(switchCalls).toHaveLength(1)
-    expect(switchCalls[0].filter((arg) => arg === ';')).toHaveLength(3)
+    expect(switchCalls[0].filter((arg) => arg === ';')).toHaveLength(2)
     expect(getTmuxCommand(switchCalls[0])).toBe('display-message')
     expect(proxy.getCurrentWindow()).toBe('@2')
+  })
+
+  test('switchTo redraws only after onReady painted the history', async () => {
+    // onReady resets the browser terminal and writes captured history, moving
+    // its cursor behind tmux's back. A redraw issued before that would leave
+    // tmux's relative cursor moves landing on the wrong rows.
+    const harness = createSpawnHarness()
+    const order: string[] = []
+    const proxy = new TerminalProxy({
+      connectionId: 'abc',
+      sessionName: 'agentboard-ws-abc',
+      baseSession: 'agentboard',
+      onData: () => {},
+      spawn: harness.spawn,
+      spawnSync: harness.spawnSync,
+      spawnCapture: async (args, options) => {
+        const command = getTmuxCommand(args)
+        if (command === 'refresh-client' || args.includes('refresh-client')) order.push('refresh')
+        return captureViaSpawnSync(harness.spawnSync)(args, options)
+      },
+      wait: async () => {},
+    })
+
+    await proxy.start()
+    await proxy.switchTo('agentboard:@2', () => order.push('ready'))
+
+    expect(order).toEqual(['ready', 'refresh'])
   })
 
   test('switchTo verifies against our own client when another client is more recently active', async () => {

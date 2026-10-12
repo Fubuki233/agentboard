@@ -641,12 +641,11 @@ class PtyTerminalProxy extends TerminalProxyBase {
 
     const clientTty = this.clientTty
     try {
-      // One tmux invocation instead of four: each exec costs 50-80ms on a
+      // One tmux invocation instead of three: each exec costs 50-80ms on a
       // loaded host, and a switch used to chain them serially.
       const output = await this.execParsedTmuxAsync([
         'display-message', '-p', '-t', effectiveTarget, TARGET_IDENTITY_FORMAT, ';',
         'switch-client', '-c', clientTty, '-t', effectiveTarget, ';',
-        'refresh-client', '-t', clientTty, ';',
         'list-clients', '-F', CLIENT_IDENTITY_FORMAT,
       ])
       this.assertNotDisposed()
@@ -677,6 +676,16 @@ class PtyTerminalProxy extends TerminalProxyBase {
         }
       }
       this.outputSuppressed = false
+      // The browser resets xterm and paints the captured history in onReady,
+      // which moves its cursor without tmux knowing. tmux draws later updates
+      // relative to where it thinks the cursor is, so without a fresh full
+      // redraw *after* the history every keystroke lands rows off.
+      try {
+        await this.execParsedTmuxAsync(['refresh-client', '-t', clientTty])
+      } catch {
+        // Ignore refresh failures
+      }
+      this.assertNotDisposed()
       if (effectiveTarget.includes(':') && actualIdentity.windowId) {
         this.setCurrentWindow(`${actualIdentity.sessionName}:${actualIdentity.windowId}`)
       } else {
