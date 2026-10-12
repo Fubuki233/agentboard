@@ -7,6 +7,7 @@ import { ClipboardAddon, type ClipboardSelectionType, type IClipboardProvider } 
 import { SearchAddon } from '@xterm/addon-search'
 import { SerializeAddon } from '@xterm/addon-serialize'
 import { ProgressAddon } from '@xterm/addon-progress'
+import { UnicodeGraphemesAddon } from '@xterm/addon-unicode-graphemes'
 import type { AgentType, ClipboardOfferSource, SendClientMessage, ServerMessageWithDiagnostics, SubscribeServerMessage } from '@shared/types'
 import { clientLog } from '../utils/clientLog'
 import type { ConnectionStatus } from '../stores/sessionStore'
@@ -744,7 +745,15 @@ export function useTerminal({
       // Ensure text is readable even when apps use true color (24-bit RGB) sequences
       // that bypass our theme colors (e.g., Pi using black text on dark backgrounds)
       minimumContrastRatio: 4.5,
+      // Required by the unicode graphemes addon below.
+      allowProposedApi: true,
     })
+
+    // tmux lays out emoji (✨ ✅ 🚀, VS16 sequences like ⚠️) as two columns.
+    // xterm's default Unicode 6 table counts them as one, so every redraw after
+    // such a character lands one column off and rows appear to overlap.
+    // Grapheme-aware widths match tmux.
+    terminal.loadAddon(new UnicodeGraphemesAddon())
 
     const fitAddon = new FitAddon()
     terminal.loadAddon(fitAddon)
