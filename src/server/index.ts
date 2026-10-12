@@ -2843,6 +2843,37 @@ process.on('SIGTERM', () => {
   void cleanupAllTerminals().finally(() => process.exit(0))
 })
 
+// Diagnostics: `kill -USR2 <pid>` asks every browser to report its visible
+// terminal rows; they are logged next to tmux's own view of the pane so
+// rendering drift can be told apart from tmux state.
+process.on('SIGUSR2', () => {
+  for (const ws of sockets) send(ws, { type: 'terminal-debug-dump-request' })
+})
+
+async function handleTerminalDebugDump(
+  ws: ServerWebSocket<WSData>,
+  message: Extract<ClientMessage, { type: 'terminal-debug-dump' }>
+) {
+  const target = ws.data.currentTmuxTarget
+  const session = message.sessionId ? registry.get(message.sessionId) : undefined
+  if (!target || !session || getSessionSshTarget(session)) return
+  const capture = await readTmuxCapture(['capture-pane', '-p', '-t', target])
+  const state = await readTmuxCapture(['display-message', '-p', '-t', target, '#{pane_width}x#{pane_height} #{cursor_x},#{cursor_y} #{pane_in_mode} #{alternate_on}'])
+  const tmuxRows = (capture ?? '').split('\n').map((row) => row.trimEnd())
+  const mismatched = message.rows
+    .map((row, index) => ({ index, browser: row.trimEnd(), tmux: tmuxRows[index] ?? '' }))
+    .filter((row) => row.browser !== row.tmux)
+  logger.info('terminal_debug_dump', {
+    connectionId: ws.data.connectionId,
+    sessionId: message.sessionId,
+    target,
+    browser: `${message.cols}x${message.rows.length} ${message.cursorX},${message.cursorY} ${message.bufferType} webgl=${message.webgl}`,
+    tmux: state?.trim(),
+    mismatchedCount: mismatched.length,
+    mismatched: mismatched.slice(0, 20),
+  })
+}
+
 /** Clear attach dedup state so a new/replacement proxy doesn't inherit stale history. */
 function clearAttachDedup(ws: ServerWebSocket<WSData>) {
   ws.data.lastAttachKey = null
@@ -3122,6 +3153,9 @@ function handleMessage(
       return
     case 'tmux-check-copy-mode':
       fireAndForget(handleCheckCopyMode(message.sessionId, ws), 'handleCheckCopyMode')
+      return
+    case 'terminal-debug-dump':
+      fireAndForget(handleTerminalDebugDump(ws, message), 'handleTerminalDebugDump')
       return
     case 'tmux-scroll-to':
       queueScrollback(message.sessionId, message.position, ws)

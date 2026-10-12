@@ -145,6 +145,8 @@ export type ServerMessage =
       retryable: boolean
     }
   | { type: 'terminal-ready'; sessionId: string }
+  /** Diagnostics: asks the browser to report its visible terminal rows. */
+  | { type: 'terminal-debug-dump-request' }
   | {
       type: 'tmux-copy-mode-status'
       sessionId: string
@@ -221,6 +223,16 @@ export type ClientMessage =
   /** Move a running session into another workspace slot of the same server user. */
   | { type: 'session-move-slot'; sessionId: string; slot: string }
   | { type: 'ping'; seq?: number }
+  | {
+      type: 'terminal-debug-dump'
+      sessionId: string | null
+      rows: string[]
+      cols: number
+      cursorX: number
+      cursorY: number
+      bufferType: string
+      webgl: boolean
+    }
 
 /** Diagnostic metadata attached to parsed ServerMessages by useWebSocket. */
 export interface DiagnosticMeta {

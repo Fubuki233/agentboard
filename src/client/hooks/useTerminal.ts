@@ -1757,6 +1757,31 @@ export function useTerminal({
     const unsubscribe = subscribe((message) => {
       const attachedSession = attachedSessionRef.current
 
+      if (message.type === 'terminal-debug-dump-request') {
+        const terminal = terminalRef.current
+        if (!terminal) return
+        flush()
+        // Wait for xterm to parse everything already received.
+        terminal.write('', () => {
+          const buffer = terminal.buffer.active
+          const rows: string[] = []
+          for (let y = 0; y < terminal.rows; y++) {
+            rows.push(buffer.getLine(buffer.viewportY + y)?.translateToString(true) ?? '')
+          }
+          sendMessageRef.current({
+            type: 'terminal-debug-dump',
+            sessionId: attachedSessionRef.current,
+            rows,
+            cols: terminal.cols,
+            cursorX: buffer.cursorX,
+            cursorY: buffer.cursorY,
+            bufferType: buffer.type,
+            webgl: webglAddonRef.current !== null,
+          })
+        })
+        return
+      }
+
       // Log dropped terminal-output to diagnose missing history after kill
       if (
         message.type === 'terminal-output' &&
