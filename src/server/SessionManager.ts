@@ -28,7 +28,9 @@ import {
   detectsPermissionPrompt,
   inferSessionStatus,
   type PaneCacheState,
+  VIEW_INPUT_HOLD_MS,
 } from './statusInference'
+import { getRecentViewInput } from './viewInput'
 import { summarizeCompletionOutput } from '../shared/completionSummary'
 import { parseCodexTuiMetadata } from './codexTuiMetadata'
 import {
@@ -1229,6 +1231,7 @@ function inferStatus(
     next: pane,
     now: currentTime,
     workingGracePeriodMs: config.workingGracePeriodMs,
+    viewInputAt: getRecentViewInput(VIEW_INPUT_HOLD_MS, currentTime)[tmuxWindow],
   })
 
   paneContentCache.set(tmuxWindow, result.nextCache)

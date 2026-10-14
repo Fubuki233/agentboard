@@ -72,7 +72,11 @@ export class SessionRefreshWorkerClient {
   async refresh(
     managedSession: string,
     discoverPrefixes: string[],
-    options: { expectedWindowCount?: number; preferWindowName?: boolean } = {}
+    options: {
+      expectedWindowCount?: number
+      preferWindowName?: boolean
+      viewInputAt?: Record<string, number>
+    } = {}
   ): Promise<Session[]> {
     if (this.disposed) {
       throw new Error('Session refresh worker is disposed')
@@ -89,6 +93,7 @@ export class SessionRefreshWorkerClient {
       managedSession,
       discoverPrefixes,
       preferWindowName: options.preferWindowName,
+      viewInputAt: options.viewInputAt,
     }
 
     return new Promise<Session[]>((resolve, reject) => {

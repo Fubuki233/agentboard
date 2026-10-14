@@ -150,6 +150,10 @@ export interface PaneSnapshot {
 // with a different size viewed it last, so those redraws must not read as work.
 export const RESIZE_SETTLE_MS = 5000
 
+// Mouse wheel and clicks scroll an agent's own transcript view, redrawing the
+// pane without any work. Changes within this long after such input are held.
+export const VIEW_INPUT_HOLD_MS = 4000
+
 export interface PaneCacheState {
   content: string
   width: number
@@ -158,6 +162,8 @@ export interface PaneCacheState {
   hasEverChanged: boolean
   // Pre-resize content that redraw frames are fuzzily compared against until `until`
   resizeSettle?: { baseline: string; until: number }
+  // Status inferred from this content, held while the user scrolls the view
+  status?: SessionStatus
 }
 
 export interface InferSessionStatusArgs {
@@ -165,6 +171,8 @@ export interface InferSessionStatusArgs {
   next: PaneSnapshot
   now: number
   workingGracePeriodMs: number
+  // Last mouse input sent to the pane (wheel scroll, click), if any
+  viewInputAt?: number
 }
 
 export interface InferSessionStatusResult {
@@ -184,7 +192,7 @@ export interface InferCachedSessionStatusArgs {
  * Used by both SessionManager (main thread) and sessionRefreshWorker.
  */
 export function inferSessionStatus(args: InferSessionStatusArgs): InferSessionStatusResult {
-  const { prev, next, now, workingGracePeriodMs } = args
+  const { prev, next, now, workingGracePeriodMs, viewInputAt } = args
   const { content, width, height } = next
 
   // Determine if content has meaningfully changed
@@ -212,10 +220,24 @@ export function inferSessionStatus(args: InferSessionStatusArgs): InferSessionSt
     }
   }
 
+  // A scrolled view cannot be told apart from output, so hold the previous
+  // status instead: idle stays idle, and a busy agent is not called done
+  const viewInputActive = viewInputAt !== undefined && now - viewInputAt < VIEW_INPUT_HOLD_MS
+  const holdWorking = viewInputActive && prev?.status === 'working'
+  if (viewInputActive) {
+    contentChanged = false
+  }
+
   const hasEverChanged = contentChanged || prev?.hasEverChanged === true
   const lastChanged = contentChanged ? now : (prev?.lastChanged ?? now)
+  const status = pickStatus({
+    contentChanged,
+    hasPermissionPrompt: detectsPermissionPrompt(paneOutput(content)),
+    firstSight: prev === undefined,
+    inGracePeriod: hasEverChanged && now - lastChanged < workingGracePeriodMs,
+    holdWorking,
+  })
 
-  // Build next cache state
   const nextCache: PaneCacheState = {
     content,
     width,
@@ -223,33 +245,28 @@ export function inferSessionStatus(args: InferSessionStatusArgs): InferSessionSt
     lastChanged,
     hasEverChanged,
     ...(resizeSettle ? { resizeSettle } : {}),
+    status,
   }
+  return { status, lastChanged, nextCache }
+}
 
-  const hasPermissionPrompt = detectsPermissionPrompt(paneOutput(content))
-
+function pickStatus(signals: {
+  contentChanged: boolean
+  hasPermissionPrompt: boolean
+  firstSight: boolean
+  inGracePeriod: boolean
+  holdWorking: boolean
+}): SessionStatus {
   // If no previous content, assume waiting (just started monitoring)
-  if (prev === undefined && !hasPermissionPrompt) {
-    return { status: 'waiting', lastChanged, nextCache }
-  }
-
+  if (signals.firstSight && !signals.hasPermissionPrompt) return 'waiting'
   // Working takes precedence over permission prompts
-  if (contentChanged) {
-    return { status: 'working', lastChanged, nextCache }
-  }
-
-  if (hasPermissionPrompt) {
-    return { status: 'permission', lastChanged, nextCache }
-  }
-
+  if (signals.contentChanged) return 'working'
+  if (signals.hasPermissionPrompt) return 'permission'
   // Grace period: stay "working" if content changed recently
   // This prevents status flicker during Claude's micro-pauses
-  const timeSinceLastChange = now - lastChanged
-  if (hasEverChanged && timeSinceLastChange < workingGracePeriodMs) {
-    return { status: 'working', lastChanged, nextCache }
-  }
-
+  if (signals.inGracePeriod || signals.holdWorking) return 'working'
   // Content unchanged and grace period expired
-  return { status: 'waiting', lastChanged, nextCache }
+  return 'waiting'
 }
 
 export function inferCachedSessionStatus(

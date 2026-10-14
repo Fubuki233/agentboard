@@ -85,6 +85,8 @@ export type RefreshWorkerRequest =
       // reflects the env at spawn time and would go stale when the setting
       // is changed from the UI.
       preferWindowName?: boolean
+      // Last mouse input per tmux window, tracked by the main process
+      viewInputAt?: Record<string, number>
     }
   | {
       id: string
@@ -151,7 +153,8 @@ ctx.onmessage = (event: MessageEvent<RefreshWorkerRequest>) => {
     const sessions = listAllWindows(
       payload.managedSession,
       payload.discoverPrefixes,
-      payload.preferWindowName ?? config.preferWindowName
+      payload.preferWindowName ?? config.preferWindowName,
+      payload.viewInputAt ?? {}
     )
 
     // Clean up cache entries for windows that no longer exist
@@ -312,7 +315,8 @@ function captureScrollback(tmuxWindow: string, lines: number): string {
 function listAllWindows(
   managedSession: string,
   discoverPrefixes: string[],
-  preferWindowName: boolean
+  preferWindowName: boolean,
+  viewInputAt: Record<string, number>
 ): Session[] {
   const allWindows = listAllWindowData()
   const now = Date.now()
@@ -355,7 +359,8 @@ function listAllWindows(
       content,
       window.width,
       window.height,
-      now
+      now,
+      viewInputAt[tmuxWindow]
     )
 
     const creationTimestamp = window.creation ? window.creation * 1000 : now
@@ -400,7 +405,8 @@ function inferStatus(
   content: string | null,
   width: number,
   height: number,
-  now: number
+  now: number,
+  viewInputAt: number | undefined
 ): StatusResult {
   const cached = paneContentCache.get(tmuxWindow)
   if (content === null) {
@@ -421,6 +427,7 @@ function inferStatus(
     next: { content, width, height },
     now,
     workingGracePeriodMs: config.workingGracePeriodMs,
+    viewInputAt,
   })
 
   paneContentCache.set(tmuxWindow, result.nextCache)

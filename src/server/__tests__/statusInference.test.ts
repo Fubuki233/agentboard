@@ -5,6 +5,7 @@ import {
   isMeaningfulResizeChange,
   normalizeContent,
   RESIZE_SETTLE_MS,
+  VIEW_INPUT_HOLD_MS,
   type PaneCacheState,
 } from '../statusInference'
 import { paneOutput } from '../terminal/paneOutput'
@@ -309,5 +310,49 @@ describe('resize settle', () => {
     const resized = poll(first.nextCache, baseline, MEDIUM, 10_000)
     const prompt = `${screen({ cols: 78 })}\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No\nEsc to cancel`
     expect(poll(resized.nextCache, prompt, MEDIUM, 11_000).status).toBe('permission')
+  })
+})
+
+describe('view input hold', () => {
+  const GRACE = 4000
+  const dims = { width: 139, height: 44 }
+  // Claude's fullscreen transcript before and after a wheel scroll
+  const top = '│ 高交会 │ 09-23 │ 深圳龙华机场正式定名\n│ 高交会 │ 09-17 │ 世界患者安全日\n❯ \n  ⏵⏵ auto mode on'
+  const scrolled = '│ 高交会 │ 07-29 │ 抢抓六张网战略新机遇\n│ 高交会 │ 07-23 │ 充电桩3C强制认证\n❯ \n  ⏵⏵ auto mode on'
+  const poll = (prev: PaneCacheState | undefined, content: string, now: number, viewInputAt?: number) =>
+    inferSessionStatus({ prev, next: { content, ...dims }, now, workingGracePeriodMs: GRACE, viewInputAt })
+
+  test('scrolling an idle session keeps it waiting', () => {
+    const idle = poll(undefined, top, 0)
+    const afterScroll = poll(idle.nextCache, scrolled, 2_000, 1_500)
+    expect(afterScroll.status).toBe('waiting')
+    expect(afterScroll.lastChanged).toBe(0)
+    // The scrolled view becomes the baseline once the input is old
+    const later = poll(afterScroll.nextCache, scrolled, 2_000 + VIEW_INPUT_HOLD_MS, 1_500)
+    expect(later.status).toBe('waiting')
+  })
+
+  test('without view input the same redraw reads as work', () => {
+    const idle = poll(undefined, top, 0)
+    expect(poll(idle.nextCache, scrolled, 2_000).status).toBe('working')
+  })
+
+  test('scrolling a busy session does not report it done', () => {
+    const idle = poll(undefined, top, 0)
+    const busy = poll(idle.nextCache, scrolled, 2_000)
+    expect(busy.status).toBe('working')
+    // Grace period long over, but the user is still scrolling
+    const scrolling = poll(busy.nextCache, top, 2_000 + GRACE + 1_000, 2_000 + GRACE + 500)
+    expect(scrolling.status).toBe('working')
+    expect(scrolling.lastChanged).toBe(2_000)
+    // Input stops and nothing changes: the hold ends and it is done
+    const settled = poll(scrolling.nextCache, top, 2_000 + GRACE + 500 + VIEW_INPUT_HOLD_MS)
+    expect(settled.status).toBe('waiting')
+  })
+
+  test('a permission prompt still shows while scrolling', () => {
+    const idle = poll(undefined, top, 0)
+    const prompt = `${scrolled}\nDo you want to proceed?\n❯ 1. Yes\n  2. No`
+    expect(poll(idle.nextCache, prompt, 2_000, 1_500).status).toBe('permission')
   })
 })

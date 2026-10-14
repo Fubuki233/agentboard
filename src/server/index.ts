@@ -58,6 +58,8 @@ import {
   setForceWorkingUntil,
   applyForceWorkingOverrides,
 } from './forceWorkingStatus'
+import { VIEW_INPUT_HOLD_MS } from './statusInference'
+import { getRecentViewInput, isMouseInput, noteViewInput } from './viewInput'
 import { TmuxTimeoutError } from './tmuxTimeout'
 import {
   MAX_FIELD_LENGTH,
@@ -1454,6 +1456,7 @@ async function refreshSessionsAsync(): Promise<void> {
           {
             expectedWindowCount: estimateRefreshWindowCount(),
             preferWindowName: config.preferWindowName,
+            viewInputAt: getRecentViewInput(VIEW_INPUT_HOLD_MS),
           }
         )
         // Mutation happened while we were listing windows — discard and retry
@@ -1540,7 +1543,8 @@ function refreshSessionsSync({ verifyAssociations = false } = {}) {
 let enterRefreshTimer: Timer | null = null
 const lastUserMessageTimers = new Map<string, Timer>()
 
-function setForceWorking(sessionId: string) {
+function setForceWorking(sessionId: string, input: string) {
+  logger.info('session_force_working', { sessionId, input: JSON.stringify(input.slice(0, 40)) })
   setForceWorkingUntil(sessionId, Date.now() + config.workingGracePeriodMs)
   // Immediately update registry so UI shows "working" right away
   registry.updateSession(sessionId, { status: 'working' })
@@ -5270,12 +5274,13 @@ function handleTerminalInputPersistent(
   if (session && !canAttachSession(session)) return
 
   if (data.length <= 8 && ws.data.echoPendingAt === null) ws.data.echoPendingAt = performance.now()
+  if (session && !session.remote && isMouseInput(data)) noteViewInput(session.tmuxWindow)
   ws.data.terminal?.write(data)
 
   // On Enter key: immediately set "working" status and schedule refresh
   if (data.includes('\r') || data.includes('\n')) {
     if (!session?.remote) {
-      setForceWorking(sessionId)
+      setForceWorking(sessionId, data)
       scheduleEnterRefresh()
       scheduleLastUserMessageCapture(sessionId)
     }
