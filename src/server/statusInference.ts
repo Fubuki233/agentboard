@@ -107,6 +107,18 @@ export interface ResizeChangeResult extends TokenOverlapStats {
   changed: boolean
 }
 
+// A shrink truncates lines at the right edge before the agent redraws, leaving
+// a prefix of the original word ("failed" -> "fa"); map it back to that word.
+function restoreTruncatedTokens(oldNormalized: string, newNormalized: string): string {
+  const oldTokens = tokenizeNormalized(oldNormalized)
+  const oldSet = new Set(oldTokens)
+  return tokenizeNormalized(newNormalized)
+    .map((token) =>
+      oldSet.has(token) ? token : (oldTokens.find((old) => old.startsWith(token)) ?? token)
+    )
+    .join(' ')
+}
+
 export function isMeaningfulResizeChange(
   oldNormalized: string,
   newNormalized: string
@@ -114,7 +126,10 @@ export function isMeaningfulResizeChange(
   if (oldNormalized === newNormalized) {
     return { changed: false, ...getTokenOverlapStats(oldNormalized, newNormalized) }
   }
-  const stats = getTokenOverlapStats(oldNormalized, newNormalized)
+  const stats = getTokenOverlapStats(
+    oldNormalized,
+    restoreTruncatedTokens(oldNormalized, newNormalized)
+  )
   const maxSize = Math.max(stats.leftSize, stats.rightSize)
   if (maxSize < 8) {
     return { changed: true, ...stats }
@@ -130,12 +145,19 @@ export interface PaneSnapshot {
   height: number
 }
 
+// After a resize the agent redraws over the next poll or two (SIGWINCH, then
+// partial frames). Switching sessions resizes a window whenever another client
+// with a different size viewed it last, so those redraws must not read as work.
+export const RESIZE_SETTLE_MS = 5000
+
 export interface PaneCacheState {
   content: string
   width: number
   height: number
   lastChanged: number
   hasEverChanged: boolean
+  // Pre-resize content that redraw frames are fuzzily compared against until `until`
+  resizeSettle?: { baseline: string; until: number }
 }
 
 export interface InferSessionStatusArgs {
@@ -167,13 +189,24 @@ export function inferSessionStatus(args: InferSessionStatusArgs): InferSessionSt
 
   // Determine if content has meaningfully changed
   let contentChanged = false
+  let resizeSettle: PaneCacheState['resizeSettle']
   if (prev !== undefined) {
     const dimensionsChanged = prev.width !== width || prev.height !== height
-    if (dimensionsChanged) {
-      const oldNormalized = normalizeContent(prev.content)
-      const newNormalized = normalizeContent(content)
-      const resizeStats = isMeaningfulResizeChange(oldNormalized, newNormalized)
-      contentChanged = resizeStats.changed
+    const activeSettle =
+      prev.resizeSettle && now < prev.resizeSettle.until ? prev.resizeSettle : undefined
+    if (dimensionsChanged || activeSettle) {
+      // Compare redraw frames against the content from before the first resize,
+      // so a blank mid-redraw capture cannot become the next poll's baseline
+      const baseline = activeSettle?.baseline ?? prev.content
+      contentChanged = isMeaningfulResizeChange(
+        normalizeContent(baseline),
+        normalizeContent(content)
+      ).changed
+      if (!contentChanged) {
+        resizeSettle = dimensionsChanged
+          ? { baseline, until: now + RESIZE_SETTLE_MS }
+          : activeSettle
+      }
     } else {
       contentChanged = paneOutput(prev.content) !== paneOutput(content)
     }
@@ -189,6 +222,7 @@ export function inferSessionStatus(args: InferSessionStatusArgs): InferSessionSt
     height,
     lastChanged,
     hasEverChanged,
+    ...(resizeSettle ? { resizeSettle } : {}),
   }
 
   const hasPermissionPrompt = detectsPermissionPrompt(paneOutput(content))
