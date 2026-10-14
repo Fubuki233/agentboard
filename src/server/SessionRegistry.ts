@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events'
 import type { AgentSession, Session } from '../shared/types'
+import { logger } from './logger'
 
 export interface RegistryEvents {
   sessions: (sessions: Session[]) => void
@@ -59,6 +60,17 @@ export class SessionRegistry extends EventEmitter {
         const existing = this.sessions.get(next.id)
         return !existing || !sessionsEqual(existing, next)
       })
+
+    for (const next of nextMap.values()) {
+      const previous = this.sessions.get(next.id)?.status
+      if (previous && previous !== next.status) {
+        logger.info('session_status_change', {
+          sessionId: next.id,
+          from: previous,
+          to: next.status,
+        })
+      }
+    }
 
     this.sessions = nextMap
 
