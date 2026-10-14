@@ -4,6 +4,12 @@ import type { AgentSession, HostStatus, Session } from '@shared/types'
 import { sortSessions } from '../utils/sessions'
 import { useSettingsStore } from './settingsStore'
 import { createTabStorage } from '../utils/storage'
+import {
+  isPageVisible,
+  nextUnreadSessionIds,
+  pruneUnreadSessionIds,
+  withoutUnreadSessionId,
+} from '../utils/unreadSessions'
 
 const SESSION_PERSIST_KEY = 'agentboard-session'
 const tabStorage = createTabStorage(SESSION_PERSIST_KEY)
@@ -63,6 +69,8 @@ interface SessionState {
   exitingSessions: Map<string, Session>
   selectedSessionId: string | null
   selectedHibernatingSessionId: string | null
+  // Sessions that finished a task the user has not looked at yet
+  unreadSessionIds: string[]
   hasLoaded: boolean
   connectionStatus: ConnectionStatus
   connectionError: string | null
@@ -77,6 +85,7 @@ interface SessionState {
   setHostStatuses: (hosts: HostStatus[]) => void
   updateSession: (session: Session) => void
   setSelectedSessionId: (sessionId: string | null) => void
+  markSessionRead: (sessionId: string | null) => void
   setSelectedHibernatingSessionId: (sessionId: string | null) => void
   setConnectionStatus: (status: ConnectionStatus) => void
   setConnectionError: (error: string | null) => void
@@ -113,6 +122,7 @@ export const useSessionStore = create<SessionState>()(
       exitingSessions: new Map(),
       selectedSessionId: null,
       selectedHibernatingSessionId: null,
+      unreadSessionIds: [],
       hasLoaded: false,
       connectionStatus: 'connecting',
       connectionError: null,
@@ -161,6 +171,16 @@ export const useSessionStore = create<SessionState>()(
           }
         }
 
+        const unreadSessionIds = pruneUnreadSessionIds(
+          nextUnreadSessionIds(
+            state.unreadSessionIds,
+            currentSessions,
+            sessions,
+            isPageVisible() ? selected : null
+          ),
+          sessions
+        )
+
         // Only update exitingSessions if there are newly removed sessions
         if (removedSessions.length > 0) {
           const nextExitingSessions = new Map(exitingSessions)
@@ -172,12 +192,14 @@ export const useSessionStore = create<SessionState>()(
             hasLoaded: true,
             selectedSessionId: newSelectedId,
             exitingSessions: nextExitingSessions,
+            unreadSessionIds,
           })
         } else {
           set({
             sessions,
             hasLoaded: true,
             selectedSessionId: newSelectedId,
+            unreadSessionIds,
           })
         }
       },
@@ -215,12 +237,23 @@ export const useSessionStore = create<SessionState>()(
           sessions: state.sessions.map((existing) =>
             existing.id === session.id ? session : existing
           ),
+          unreadSessionIds: nextUnreadSessionIds(
+            state.unreadSessionIds,
+            state.sessions,
+            [session],
+            isPageVisible() ? state.selectedSessionId : null
+          ),
         })),
       setSelectedSessionId: (sessionId) =>
-        set({
+        set((state) => ({
           selectedSessionId: sessionId,
+          unreadSessionIds: withoutUnreadSessionId(state.unreadSessionIds, sessionId),
           ...(sessionId !== null ? { selectedHibernatingSessionId: null } : {}),
-        }),
+        })),
+      markSessionRead: (sessionId) =>
+        set((state) => ({
+          unreadSessionIds: withoutUnreadSessionId(state.unreadSessionIds, sessionId),
+        })),
       setSelectedHibernatingSessionId: (sessionId) =>
         set({
           selectedHibernatingSessionId: sessionId,
@@ -253,6 +286,7 @@ export const useSessionStore = create<SessionState>()(
       partialize: (state) => ({
         selectedSessionId: state.selectedSessionId,
         selectedHibernatingSessionId: state.selectedHibernatingSessionId,
+        unreadSessionIds: state.unreadSessionIds,
       }),
       merge: (persistedState, currentState) => {
         const state = persistedState as
@@ -266,6 +300,9 @@ export const useSessionStore = create<SessionState>()(
           selectedHibernatingSessionId: normalizePersistedSelectedId(
             persistedHibernatingSelection
           ),
+          unreadSessionIds: Array.isArray(state?.unreadSessionIds)
+            ? state.unreadSessionIds.filter((id): id is string => typeof id === 'string')
+            : [],
         }
       },
     }

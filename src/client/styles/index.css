@@ -528,6 +528,16 @@ body {
   background: var(--bg-hover);
 }
 
+/* Finished a task the user has not opened yet */
+.session-row.unread {
+  background: color-mix(in srgb, var(--waiting) 14%, transparent);
+  box-shadow: inset 3px 0 var(--waiting);
+}
+
+.session-row.unread:hover {
+  background: color-mix(in srgb, var(--waiting) 20%, transparent);
+}
+
 .shortcut-badge {
   align-items: center;
   background: var(--bg-base);

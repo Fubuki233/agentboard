@@ -209,6 +209,46 @@ describe('SessionList component', () => {
     })
   })
 
+  test('highlights sessions that finished unseen', () => {
+    useSessionStore.setState({ unreadSessionIds: ['done'] })
+    let renderer!: TestRenderer.ReactTestRenderer
+    // Inside act so the store subscription is attached before it changes
+    act(() => {
+      renderer = TestRenderer.create(
+        <SessionList
+          sessions={[
+            makeSession({ id: 'done', status: 'waiting' }),
+            makeSession({ id: 'seen', status: 'waiting' }),
+          ]}
+          selectedSessionId={null}
+          loading={false}
+          error={null}
+          onSelect={() => {}}
+          onRename={() => {}}
+        />
+      )
+    })
+    const unreadRows = () =>
+      renderer.root
+        .findAll((node) => typeof node.type === 'string' && node.props['data-testid'] === 'session-card')
+        .filter((card) =>
+          card.findAll(
+            (node) =>
+              typeof node.props.className === 'string' &&
+              node.props.className.split(/\s+/).includes('session-row') &&
+              node.props.className.split(/\s+/).includes('unread')
+          ).length > 0
+        )
+        .map((card) => card.props['data-session-id'])
+
+    expect(unreadRows()).toEqual(['done'])
+    act(() => {
+      useSessionStore.getState().markSessionRead('done')
+    })
+    expect(unreadRows()).toEqual([])
+    act(() => renderer.unmount())
+  })
+
   test('shows context menu on long press and renames via menu', () => {
     globalAny.setTimeout = ((callback: () => void, delay?: number) => {
       if (delay === 500) {

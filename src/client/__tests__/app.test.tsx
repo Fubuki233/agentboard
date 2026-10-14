@@ -120,6 +120,9 @@ function setupDom() {
       setAttribute: () => {},
     },
     querySelector: () => null,
+    visibilityState: 'visible',
+    addEventListener: () => {},
+    removeEventListener: () => {},
   } as unknown as Document
 
   globalAny.window = {

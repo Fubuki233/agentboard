@@ -228,6 +228,19 @@ export default function App({
     }
   }, [soundOnPermission, soundOnIdle])
 
+  // A task that finished while the tab was hidden counts as read once the
+  // user is back on that session
+  useEffect(() => {
+    if (typeof document === 'undefined') return
+    const markSelectedRead = () => {
+      if (document.visibilityState !== 'visible') return
+      const { selectedSessionId, markSessionRead } = useSessionStore.getState()
+      markSessionRead(selectedSessionId)
+    }
+    document.addEventListener('visibilitychange', markSelectedRead)
+    return () => document.removeEventListener('visibilitychange', markSelectedRead)
+  }, [])
+
   // Sidebar resize handling
   const isResizing = useRef(false)
   const handleResizeStart = useCallback((e: React.MouseEvent) => {

@@ -1116,6 +1116,7 @@ function SessionRow({
   const directoryLeaf = getPathLeaf(session.projectPath)
   const hostLabel = session.host?.trim()
   const needsInput = session.status === 'permission'
+  const isUnread = useSessionStore((state) => state.unreadSessionIds.includes(session.id))
   const agentSessionId = session.agentSessionId?.trim()
   const sessionIdPrefix =
     showSessionIdPrefix && agentSessionId
@@ -1232,7 +1233,7 @@ function SessionRow({
 
   return (
     <div
-      className={`session-row group cursor-pointer select-none px-3 py-2 ${isSelected ? 'selected' : ''} ${isDragging ? 'cursor-grabbing shadow-lg ring-1 ring-accent/30 bg-elevated' : isSortable ? 'cursor-grab' : ''}`}
+      className={`session-row group cursor-pointer select-none px-3 py-2 ${isSelected ? 'selected' : ''} ${isUnread ? 'unread' : ''} ${isDragging ? 'cursor-grabbing shadow-lg ring-1 ring-accent/30 bg-elevated' : isSortable ? 'cursor-grab' : ''}`}
       role="button"
       tabIndex={0}
       data-testid="session-card"
@@ -1268,8 +1269,9 @@ function SessionRow({
               className="min-w-0 flex-1 rounded border border-border bg-surface px-1.5 py-0.5 text-sm font-medium text-primary outline-none focus:border-accent"
             />
           ) : (
-            <span className="min-w-0 flex-1 truncate text-sm font-medium text-primary">
+            <span className={`min-w-0 flex-1 truncate text-sm text-primary ${isUnread ? 'font-semibold' : 'font-medium'}`}>
               {displayName}
+              {isUnread && <span className="sr-only"> ({t('session.unread')})</span>}
             </span>
           )}
           {isPinned && (
