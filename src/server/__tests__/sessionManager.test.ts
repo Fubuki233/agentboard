@@ -2235,7 +2235,7 @@ describe('SessionManager', () => {
       rememberTmuxServerPid: (pid) => rememberedPids.push(pid),
     })
 
-    expect(manager.ensureSession()).toEqual({ canPruneWsSessions: true })
+    expect(manager.ensureSession()).toEqual({ canPruneWsSessions: true, createdBaseSession: false })
     expect(calls.filter((call) => call[0] === 'has-session')).toHaveLength(2)
     expect(calls.some((call) => call[0] === 'new-session')).toBe(false)
     expect(rememberedPids).toEqual([4242])
@@ -2261,7 +2261,7 @@ describe('SessionManager', () => {
       },
     })
 
-    expect(manager.ensureSession()).toEqual({ canPruneWsSessions: true })
+    expect(manager.ensureSession()).toEqual({ canPruneWsSessions: true, createdBaseSession: true })
     expect(recoveryAttempts).toBe(0)
     expect(calls.some((call) => call[0] === 'new-session')).toBe(true)
   })

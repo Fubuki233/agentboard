@@ -258,6 +258,9 @@ export const config = {
   // process under tmux `automatic-rename on`. Enable when each window has a stable,
   // user-chosen name (e.g. one window per project in a shared session).
   preferWindowName: process.env.AGENTBOARD_PREFER_WINDOW_NAME === 'true',
+  // After a reboot (tmux server gone), resume the agent sessions that were
+  // running when it died instead of leaving them in the Hibernating rail.
+  autoResumeAfterTmuxRestart: process.env.AGENTBOARD_AUTO_RESUME_AFTER_TMUX_RESTART !== 'false',
   // Preserve ANSI terminal colors by default. The persisted server setting can
   // override this at startup, including ambient NO_COLOR inherited by Agentboard.
   terminalColorsEnabled: true,

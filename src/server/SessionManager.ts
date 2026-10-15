@@ -67,6 +67,9 @@ type GroupLookupResult =
 
 interface EnsureSessionResult {
   canPruneWsSessions: boolean
+  /** True when the base session had to be built from scratch with the
+   * bootstrap window, i.e. no prior agentboard tmux session survived. */
+  createdBaseSession: boolean
 }
 
 interface PaneCapture {
@@ -192,7 +195,7 @@ export class SessionManager {
   async ensureSessionAsync(): Promise<EnsureSessionResult> {
     const probed = await this.probeSessionFingerprint()
     if (probed !== null && probed === this.ensuredFingerprint) {
-      return { canPruneWsSessions: true }
+      return { canPruneWsSessions: true, createdBaseSession: false }
     }
     const generation = ++this.configGeneration
     this.ensuredFingerprint = null
@@ -233,6 +236,7 @@ export class SessionManager {
 
   ensureSession(): EnsureSessionResult {
     let canPruneWsSessions = true
+    let createdBaseSession = false
     try {
       // Use exact-match (`=` prefix) so a session group with the same name
       // (e.g. created by per-connection `agentboard-ws-*` sessions joined via
@@ -255,7 +259,7 @@ export class SessionManager {
           this.runTmux(['has-session', '-t', `=${this.sessionName}`])
           this.configureSession()
           this.recordTmuxServerPid()
-          return { canPruneWsSessions }
+          return { canPruneWsSessions, createdBaseSession }
         } catch (retryError) {
           if (retryError instanceof TmuxTimeoutError) {
             throw retryError
@@ -305,11 +309,12 @@ export class SessionManager {
           '-n', BOOTSTRAP_WINDOW_NAME,
           BOOTSTRAP_WINDOW_COMMAND,
         ])
+        createdBaseSession = true
       }
     }
     this.configureSession()
     this.recordTmuxServerPid()
-    return { canPruneWsSessions }
+    return { canPruneWsSessions, createdBaseSession }
   }
 
   private recordTmuxServerPid(): void {

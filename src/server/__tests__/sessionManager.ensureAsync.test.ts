@@ -67,7 +67,7 @@ describe('SessionManager.ensureSessionAsync', () => {
     const tmux = createFakeTmux()
     const result = await tmux.manager.ensureSessionAsync()
 
-    expect(result).toEqual({ canPruneWsSessions: true })
+    expect(result).toEqual({ canPruneWsSessions: true, createdBaseSession: false })
     expect(commandsOf(tmux.syncCalls)).toContain('has-session')
     expect(commandsOf(tmux.asyncCalls)).toEqual(['display-message', 'display-message'])
     const probe = tmux.asyncCalls[0]
@@ -84,7 +84,7 @@ describe('SessionManager.ensureSessionAsync', () => {
 
     for (let i = 0; i < 3; i++) {
       const result = await tmux.manager.ensureSessionAsync()
-      expect(result).toEqual({ canPruneWsSessions: true })
+      expect(result).toEqual({ canPruneWsSessions: true, createdBaseSession: false })
     }
 
     expect(tmux.syncCalls).toHaveLength(0)

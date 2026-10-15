@@ -104,6 +104,7 @@ import {
   SLOT_WINDOW_OPTION,
   slotWindowOptionArgs,
 } from './workspaceSlots'
+import { selectSessionsKilledByTmuxRestart } from './tmuxRestartRecovery'
 import { DEFAULT_SLOT_ID, getSessionSlotId, isValidSlotId, resolveSlotId } from '../shared/slots'
 import { WindowsNotificationService } from './windowsNotification'
 import { CompletionEventBroker } from './completionEventBroker'
@@ -624,8 +625,10 @@ const sessionManager = new SessionManager(undefined, {
 // Ensure the base tmux session exists so listing/orphan logic has a real
 // session to read from. SessionManager creates it with a placeholder window
 // (filtered out of listings) when missing.
+let tmuxServerRestartedAtStartup = false
 try {
   const ensureResult = sessionManager.ensureSession()
+  tmuxServerRestartedAtStartup = ensureResult.createdBaseSession
   // One-time: if an older agentboard booted the tmux daemon with leaked
   // launch env (NODE_ENV=production etc.), scrub it so new windows are clean.
   // Startup only — never per refresh tick (each unset is a tmux spawn).
@@ -1603,7 +1606,8 @@ async function captureLastUserMessage(tmuxWindow: string) {
 // Log startup state for debugging orphan issues
 const startupActiveSessions = db.getActiveSessions()
 seedRefreshWindowCountEstimate(startupActiveSessions.length)
-const startupWindows = listWindowsSyncOrNull('startup_state') ?? []
+const startupWindowsOrNull = listWindowsSyncOrNull('startup_state')
+const startupWindows = startupWindowsOrNull ?? []
 logger.info('startup_state', {
   activeSessionCount: startupActiveSessions.length,
   windowCount: startupWindows.length,
@@ -1619,6 +1623,8 @@ logger.info('startup_state', {
 })
 
 refreshSessionsSync() // hydrate from persisted associations without verification
+// Deferred so every module-level binding the wake path touches is initialized.
+setTimeout(resumeSessionsKilledByTmuxRestart, 0)
 setInterval(refreshSessions, config.refreshIntervalMs) // Async for periodic
 setInterval(pollTurnLogs, TURN_LOG_POLL_MS)
 
@@ -3168,7 +3174,7 @@ function handleMessage(
       fireAndForget(handleCaptureText(message.sessionId, ws), 'handleCaptureText')
       return
     case 'session-wake':
-      handleSessionWake(message, ws)
+      handleSessionWake(message, (reply) => send(ws, reply))
       return
     case 'session-hibernate':
       handleSessionHibernate(message.sessionId, ws)
@@ -4405,7 +4411,7 @@ function tryRematchDormantSession(
 
 function handleSessionWake(
   message: Extract<ClientMessage, { type: 'session-wake' }>,
-  ws: ServerWebSocket<WSData>
+  reply: (result: Extract<ServerMessage, { type: 'session-wake-result' }>) => void
 ) {
   const sessionId = message.sessionId
   if (!isValidSessionId(sessionId)) {
@@ -4414,7 +4420,7 @@ function handleSessionWake(
       code: 'NOT_FOUND',
       message: 'Invalid session id',
     }
-    send(ws, { type: 'session-wake-result', sessionId, ok: false, error })
+    reply({ type: 'session-wake-result', sessionId, ok: false, error })
     return
   }
 
@@ -4422,7 +4428,7 @@ function handleSessionWake(
   if (!record) {
     logger.warn('session_wake_failed', { sessionId, reason: 'not_found' })
     const error: WakeError = { code: 'NOT_FOUND', message: 'Session not found' }
-    send(ws, { type: 'session-wake-result', sessionId, ok: false, error })
+    reply({ type: 'session-wake-result', sessionId, ok: false, error })
     return
   }
 
@@ -4454,7 +4460,7 @@ function handleSessionWake(
         agentType: record.agentType,
         displayName: record.displayName,
       })
-      send(ws, { type: 'session-wake-result', sessionId, ok: true, session: liveSession })
+      reply({ type: 'session-wake-result', sessionId, ok: true, session: liveSession })
       return
     }
     logger.warn('session_wake_failed', { sessionId, reason: 'already_active_stale_registry' })
@@ -4462,7 +4468,7 @@ function handleSessionWake(
       code: 'ALREADY_ACTIVE',
       message: 'Session is already active',
     }
-    send(ws, { type: 'session-wake-result', sessionId, ok: false, error })
+    reply({ type: 'session-wake-result', sessionId, ok: false, error })
     return
   }
 
@@ -4477,7 +4483,7 @@ function handleSessionWake(
       code: 'WAKE_IN_PROGRESS',
       message: 'Wake already in progress for this session',
     }
-    send(ws, { type: 'session-wake-result', sessionId, ok: false, error })
+    reply({ type: 'session-wake-result', sessionId, ok: false, error })
     return
   }
 
@@ -4491,14 +4497,14 @@ function handleSessionWake(
         registry.get(latest.currentWindow) ??
         registry.getAll().find((session) => session.agentSessionId?.trim() === sessionId)
       if (liveSession) {
-        send(ws, { type: 'session-wake-result', sessionId, ok: true, session: liveSession })
+        reply({ type: 'session-wake-result', sessionId, ok: true, session: liveSession })
         return
       }
     }
 
     const rematched = tryRematchDormantSession(latest)
     if (rematched) {
-      send(ws, { type: 'session-wake-result', sessionId, ok: true, session: rematched.session })
+      reply({ type: 'session-wake-result', sessionId, ok: true, session: rematched.session })
       broadcast({
         type: 'session-activated',
         session: toSlottedAgentSession(rematched.record),
@@ -4515,7 +4521,7 @@ function handleSessionWake(
         agentType: latest.agentType,
       })
       recordWakeFailure(sessionId, templateError.message)
-      send(ws, { type: 'session-wake-result', sessionId, ok: false, error: templateError })
+      reply({ type: 'session-wake-result', sessionId, ok: false, error: templateError })
       return
     }
 
@@ -4576,7 +4582,7 @@ function handleSessionWake(
         registry.replaceSessions([hydrated, ...currentSessions])
         updateDormantAgentSessions()
         refreshSessions()
-        send(ws, { type: 'session-wake-result', sessionId, ok: true, session: hydrated })
+        reply({ type: 'session-wake-result', sessionId, ok: true, session: hydrated })
         broadcast({
           type: 'session-activated',
           session: toSlottedAgentSession(resolvedRecord),
@@ -4618,7 +4624,7 @@ function handleSessionWake(
           code: 'WAKE_IN_PROGRESS',
           message: 'Wake window was claimed by another session; retry shortly',
         }
-        send(ws, { type: 'session-wake-result', sessionId, ok: false, error: err })
+        reply({ type: 'session-wake-result', sessionId, ok: false, error: err })
         return
       }
 
@@ -4648,7 +4654,7 @@ function handleSessionWake(
         displayName: latest.displayName,
       })
       if (liveSession) {
-        send(ws, { type: 'session-wake-result', sessionId, ok: true, session: liveSession })
+        reply({ type: 'session-wake-result', sessionId, ok: true, session: liveSession })
       } else {
         // Claim was lost but we can't surface the racing session yet — return
         // an error so the client toasts and the user can retry instead of
@@ -4657,7 +4663,7 @@ function handleSessionWake(
           code: 'WAKE_IN_PROGRESS',
           message: 'Wake raced with another claim; retry shortly',
         }
-        send(ws, { type: 'session-wake-result', sessionId, ok: false, error: err })
+        reply({ type: 'session-wake-result', sessionId, ok: false, error: err })
       }
       return
     }
@@ -4670,7 +4676,7 @@ function handleSessionWake(
     registry.replaceSessions([hydrated, ...currentSessions])
     updateDormantAgentSessions()
     refreshSessions()
-    send(ws, { type: 'session-wake-result', sessionId, ok: true, session: hydrated })
+    reply({ type: 'session-wake-result', sessionId, ok: true, session: hydrated })
     broadcast({
       type: 'session-activated',
       session: toSlottedAgentSession(updatedRecord),
@@ -4711,9 +4717,41 @@ function handleSessionWake(
       error: message,
     })
     const err: WakeError = { code: 'WAKE_FAILED', message }
-    send(ws, { type: 'session-wake-result', sessionId, ok: false, error: err })
+    reply({ type: 'session-wake-result', sessionId, ok: false, error: err })
   } finally {
     wakeInFlight.delete(sessionId)
+  }
+}
+
+/**
+ * After a reboot the DB still lists the sessions that were running, but their
+ * tmux windows died with the old server. Resume each one through the normal
+ * wake path so the user gets back what they had open.
+ */
+function resumeSessionsKilledByTmuxRestart() {
+  const sessionIds = selectSessionsKilledByTmuxRestart({
+    tmuxServerRestarted: tmuxServerRestartedAtStartup,
+    activeSessions: startupActiveSessions,
+    liveWindows: startupWindowsOrNull?.map((window) => window.tmuxWindow) ?? null,
+  })
+  if (sessionIds.length === 0) {
+    return
+  }
+  if (!config.autoResumeAfterTmuxRestart) {
+    logger.info('tmux_restart_auto_resume_disabled', { sessionCount: sessionIds.length })
+    return
+  }
+  logger.info('tmux_restart_auto_resume', { sessionCount: sessionIds.length })
+  for (const sessionId of sessionIds) {
+    // Wake only acts on rows without a window; release the dead claim first.
+    db.orphanSession(sessionId)
+    handleSessionWake({ type: 'session-wake', sessionId }, (result) => {
+      logger.info('tmux_restart_auto_resume_result', {
+        sessionId,
+        ok: result.ok,
+        error: result.ok ? undefined : result.error?.message,
+      })
+    })
   }
 }
 
