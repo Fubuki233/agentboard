@@ -26,7 +26,7 @@ describe('classifyLogLine', () => {
     expect(classifyLogLine(claudePrompt)).toBe('open')
     expect(classifyLogLine(line({ type: 'user', isMeta: true }))).toBeNull()
     expect(classifyLogLine(claudeEnd)).toBe('end')
-    expect(classifyLogLine(line({ type: 'assistant', message: { stop_reason: 'tool_use' } }))).toBeNull()
+    expect(classifyLogLine(line({ type: 'assistant', message: { stop_reason: 'tool_use' } }))).toBe('open')
     expect(classifyLogLine(claudeDuration)).toBe('end')
     expect(classifyLogLine(line({ type: 'event_msg', payload: { type: 'task_started' } }))).toBe('open')
     expect(classifyLogLine(line({ type: 'event_msg', payload: { type: 'task_complete' } }))).toBe('end')

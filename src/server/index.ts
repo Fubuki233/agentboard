@@ -57,6 +57,7 @@ import {
 import {
   setForceWorkingUntil,
   applyForceWorkingOverrides,
+  hasForceWorking,
 } from './forceWorkingStatus'
 import { VIEW_INPUT_HOLD_MS } from './statusInference'
 import { getRecentViewInput, isMouseInput, noteViewInput } from './viewInput'
@@ -109,6 +110,7 @@ import { DEFAULT_SLOT_ID, getSessionSlotId, isValidSlotId, resolveSlotId } from 
 import { WindowsNotificationService } from './windowsNotification'
 import { CompletionEventBroker } from './completionEventBroker'
 import { TurnCompletionTracker } from './turnCompletionTracker'
+import { TurnLogStatus } from './turnLogStatus'
 import { parseScrollback, scrollbackCommands } from './terminal/scrollback'
 import { extractSessionModel } from './sessionModel'
 
@@ -688,6 +690,16 @@ function turnLogPath(session: Session): string | null {
     : null
 }
 
+const turnStatus = new TurnLogStatus({
+  logPath: turnLogPath,
+  turn: (logPath) => turnCompletions.turn(logPath),
+})
+
+/** Overlays log-based and Enter-forced status on freshly inferred sessions. */
+function applyStatusOverrides(sessions: Session[]): Session[] {
+  return applyForceWorkingOverrides(turnStatus.apply(sessions))
+}
+
 const completionEvents = new CompletionEventBroker({
   logProgress: (session) => {
     const logPath = turnLogPath(session)
@@ -710,6 +722,11 @@ function pollTurnLogs(): void {
         session,
         getSessionSystemUser(session, config.localSystemUser)
       )
+    }
+    // Push turn starts and ends now instead of on the next pane refresh
+    const status = turnStatus.resolve(session)
+    if (status !== session.status && !(status !== 'working' && hasForceWorking(session.id))) {
+      registry.updateSession(session.id, { status })
     }
   }
   turnCompletions.retain(liveLogs)
@@ -1470,7 +1487,7 @@ async function refreshSessionsAsync(): Promise<void> {
         const tHydrate = performance.now()
         recordSuccessfulRefreshWindowCount(countLocalSessions(sessions))
         const hydrated = hydrateSessionsWithAgentSessions(sessions)
-        const withOverrides = applyForceWorkingOverrides(hydrated)
+        const withOverrides = applyStatusOverrides(hydrated)
         registry.replaceSessions(mergeRemoteSessions(withOverrides))
         const hydrateMs = Math.round(performance.now() - tHydrate)
         if (hydrateMs > 50) {
@@ -1497,7 +1514,7 @@ async function refreshSessionsAsync(): Promise<void> {
         }
         recordSuccessfulRefreshWindowCount(countLocalSessions(sessions))
         const hydrated = hydrateSessionsWithAgentSessions(sessions)
-        const withOverrides = applyForceWorkingOverrides(hydrated)
+        const withOverrides = applyStatusOverrides(hydrated)
         registry.replaceSessions(mergeRemoteSessions(withOverrides))
         return
       }
@@ -1539,7 +1556,7 @@ function refreshSessionsSync({ verifyAssociations = false } = {}) {
   }
   recordSuccessfulRefreshWindowCount(countLocalSessions(sessions))
   const hydrated = hydrateSessionsWithAgentSessions(sessions, { verifyAssociations })
-  registry.replaceSessions(mergeRemoteSessions(hydrated))
+  registry.replaceSessions(mergeRemoteSessions(turnStatus.apply(hydrated)))
 }
 
 // Debounced refresh triggered by Enter key in terminal input
@@ -1677,7 +1694,7 @@ async function completeStartupVerification(): Promise<void> {
         verifyAssociations: true,
         precomputedVerifications: verifications,
       })
-      const withOverrides = applyForceWorkingOverrides(hydrated)
+      const withOverrides = applyStatusOverrides(hydrated)
       registry.replaceSessions(mergeRemoteSessions(withOverrides))
     }
   } catch (error) {
