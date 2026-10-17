@@ -62,6 +62,14 @@ mock.module('../components/SessionPreviewContent', () => ({
   default: () => <div data-testid="session-preview-content" />,
 }))
 
+let soundCalls: Array<'idle' | 'permission'> = []
+mock.module('../utils/sound', () => ({
+  playIdleSound: async () => { soundCalls.push('idle') },
+  playPermissionSound: async () => { soundCalls.push('permission') },
+  primeAudio: async () => {},
+  needsUserGesture: () => false,
+}))
+
 const actualWebSocket = await import('../hooks/useWebSocket')
 
 mock.module('../hooks/useWebSocket', () => ({
@@ -159,6 +167,7 @@ beforeEach(() => {
   sendCalls = []
   subscribeListener = null
   mockConnectionEpoch = 0
+  soundCalls = []
   setupDom()
   activeRenderer = null
 
@@ -1671,5 +1680,143 @@ describe('App', () => {
         body: 'Added language selection and Android APK packaging.',
       },
     })
+  })
+
+  test('plays idle sound for completion notifications when soundOnIdle is enabled', () => {
+    useSettingsStore.setState({ soundOnIdle: true, soundOnPermission: false })
+    useSessionStore.setState({
+      sessions: [baseSession],
+      selectedSessionId: baseSession.id,
+      hasLoaded: true,
+    })
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    act(() => {
+      renderer = TestRenderer.create(<App />)
+    })
+    activeRenderer = renderer
+
+    if (!subscribeListener) {
+      throw new Error('Expected websocket subscription')
+    }
+
+    act(() => {
+      subscribeListener?.({
+        type: 'agent-notification',
+        kind: 'completion',
+        sessionId: baseSession.id,
+        systemUser: '',
+        title: 'Task Complete',
+        body: 'The operation finished.',
+      })
+    })
+
+    expect(soundCalls).toContain('idle')
+    expect(soundCalls).not.toContain('permission')
+  })
+
+  test('plays permission sound for permission notifications when soundOnPermission is enabled', () => {
+    useSettingsStore.setState({ soundOnPermission: true, soundOnIdle: false })
+    useSessionStore.setState({
+      sessions: [baseSession],
+      selectedSessionId: baseSession.id,
+      hasLoaded: true,
+    })
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    act(() => {
+      renderer = TestRenderer.create(<App />)
+    })
+    activeRenderer = renderer
+
+    if (!subscribeListener) {
+      throw new Error('Expected websocket subscription')
+    }
+
+    act(() => {
+      subscribeListener?.({
+        type: 'agent-notification',
+        kind: 'permission',
+        sessionId: baseSession.id,
+        systemUser: '',
+        title: 'Permission Needed',
+        body: 'User input required.',
+      })
+    })
+
+    expect(soundCalls).toContain('permission')
+    expect(soundCalls).not.toContain('idle')
+  })
+
+  test('plays no sound for status transitions (only agent-notification triggers sounds)', () => {
+    useSettingsStore.setState({ soundOnIdle: true, soundOnPermission: true })
+    useSessionStore.setState({
+      sessions: [baseSession],
+      selectedSessionId: baseSession.id,
+      hasLoaded: true,
+    })
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    act(() => {
+      renderer = TestRenderer.create(<App />)
+    })
+    activeRenderer = renderer
+
+    if (!subscribeListener) {
+      throw new Error('Expected websocket subscription')
+    }
+
+    // Session transitions from working to waiting should not trigger sound
+    act(() => {
+      subscribeListener?.({
+        type: 'session-update',
+        session: { ...baseSession, status: 'waiting' },
+      })
+    })
+
+    expect(soundCalls).toHaveLength(0)
+  })
+
+  test('does not play sounds when they are disabled', () => {
+    useSettingsStore.setState({ soundOnIdle: false, soundOnPermission: false })
+    useSessionStore.setState({
+      sessions: [baseSession],
+      selectedSessionId: baseSession.id,
+      hasLoaded: true,
+    })
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    act(() => {
+      renderer = TestRenderer.create(<App />)
+    })
+    activeRenderer = renderer
+
+    if (!subscribeListener) {
+      throw new Error('Expected websocket subscription')
+    }
+
+    act(() => {
+      subscribeListener?.({
+        type: 'agent-notification',
+        kind: 'completion',
+        sessionId: baseSession.id,
+        systemUser: '',
+        title: 'Done',
+        body: 'Finished.',
+      })
+    })
+
+    act(() => {
+      subscribeListener?.({
+        type: 'agent-notification',
+        kind: 'permission',
+        sessionId: baseSession.id,
+        systemUser: '',
+        title: 'Input',
+        body: 'Waiting.',
+      })
+    })
+
+    expect(soundCalls).toHaveLength(0)
   })
 })
