@@ -8,8 +8,9 @@ import type { Session, SessionStatus } from '../shared/types'
 import type { TurnSnapshot } from './turnCompletionTracker'
 
 // An open turn with no log writes for this long may belong to an agent that
-// crashed or was killed mid-turn, so the pane decides again.
-export const STALE_TURN_MS = 2 * 60_000
+// crashed or was killed mid-turn, so the pane decides again. Quiet tool runs
+// leave the log untouched for 10 minutes or more, so this stays generous.
+export const STALE_TURN_MS = 30 * 60_000
 
 export function resolveTurnStatus(
   paneStatus: SessionStatus,
