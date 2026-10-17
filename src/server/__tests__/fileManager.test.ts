@@ -255,4 +255,284 @@ describe('session file manager routes', () => {
     expect(await Bun.file(link).exists()).toBe(false)
     expect(await Bun.file(target).text()).toBe('keep me')
   })
+
+  test('copy validates input: rejects invalid paths array and empty target', async () => {
+    const invalidPaths = await app.request('/api/files/copy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, systemUser, paths: [], target: tempRoot }),
+    })
+    expect(invalidPaths.status).toBe(400)
+    expect(await invalidPaths.json()).toMatchObject({ error: 'invalid_request' })
+
+    const emptyTarget = await app.request('/api/files/copy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, systemUser, paths: [path.join(tempRoot, 'a.txt')], target: '' }),
+    })
+    expect(emptyTarget.status).toBe(400)
+  })
+
+  test('copy requires existing target directory', async () => {
+    const source = path.join(tempRoot, 'source.txt')
+    await fs.writeFile(source, 'content')
+
+    const response = await app.request('/api/files/copy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, systemUser, paths: [source], target: path.join(tempRoot, 'missing') }),
+    })
+    expect(response.status).toBe(404)
+    expect(await response.json()).toMatchObject({ error: 'not_found' })
+  })
+
+  test('copy requires existing source files', async () => {
+    const target = path.join(tempRoot, 'target')
+    await fs.mkdir(target)
+
+    const response = await app.request('/api/files/copy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, systemUser, paths: [path.join(tempRoot, 'missing.txt')], target }),
+    })
+    expect(response.status).toBe(404)
+    expect(await response.json()).toMatchObject({ error: 'not_found' })
+  })
+
+  test('copy prevents copying into self or descendant', async () => {
+    const folder = path.join(tempRoot, 'src')
+    await fs.mkdir(folder)
+
+    const intoSelf = await app.request('/api/files/copy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, systemUser, paths: [folder], target: folder }),
+    })
+    expect(intoSelf.status).toBe(400)
+    expect(await intoSelf.json()).toMatchObject({ error: 'invalid_request' })
+
+    const descendant = path.join(folder, 'sub')
+    await fs.mkdir(descendant)
+    const intoDescendant = await app.request('/api/files/copy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, systemUser, paths: [folder], target: descendant }),
+    })
+    expect(intoDescendant.status).toBe(400)
+  })
+
+  test('copy generates sequence names when target exists', async () => {
+    const target = path.join(tempRoot, 'dest')
+    await fs.mkdir(target)
+    const file = path.join(tempRoot, 'report.txt')
+    await fs.writeFile(file, 'data')
+    await fs.writeFile(path.join(target, 'report.txt'), 'existing')
+
+    const response = await app.request('/api/files/copy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, systemUser, paths: [file], target }),
+    })
+    expect(response.status).toBe(200)
+    const payload = await response.json() as any
+    expect(payload.ok).toBe(true)
+    expect(payload.paths).toHaveLength(1)
+    expect(payload.paths[0]).toMatch(/report copy.*\.txt$/)
+    const copied = payload.paths[0]
+    expect(await Bun.file(copied).text()).toBe('data')
+
+    // Copy again to test copy 2
+    const response2 = await app.request('/api/files/copy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, systemUser, paths: [file], target }),
+    })
+    const payload2 = await response2.json() as any
+    expect(payload2.paths[0]).toMatch(/report copy 2.*\.txt$/)
+  })
+
+  test('copy preserves folder structure recursively', async () => {
+    const source = path.join(tempRoot, 'src')
+    const target = path.join(tempRoot, 'dest')
+    await fs.mkdir(source)
+    await fs.mkdir(path.join(source, 'sub'))
+    await fs.writeFile(path.join(source, 'file.txt'), 'content')
+    await fs.writeFile(path.join(source, 'sub', 'nested.txt'), 'nested')
+    await fs.mkdir(target)
+
+    const response = await app.request('/api/files/copy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, systemUser, paths: [source], target }),
+    })
+    expect(response.status).toBe(200)
+    const payload = await response.json() as any
+    const copiedFolder = payload.paths[0]
+    const realCopiedFolder = await fs.realpath(copiedFolder)
+    expect(await Bun.file(path.join(realCopiedFolder, 'file.txt')).text()).toBe('content')
+    expect(await Bun.file(path.join(realCopiedFolder, 'sub', 'nested.txt')).text()).toBe('nested')
+  })
+
+  test('copy handles symlinks as links not targets', async () => {
+    const target = path.join(tempRoot, 'target.txt')
+    const link = path.join(tempRoot, 'link.txt')
+    const destDir = path.join(tempRoot, 'dest')
+    await fs.writeFile(target, 'target data')
+    await fs.symlink(target, link)
+    await fs.mkdir(destDir)
+
+    const response = await app.request('/api/files/copy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, systemUser, paths: [link], target: destDir }),
+    })
+    expect(response.status).toBe(200)
+    const payload = await response.json() as any
+    const copiedLink = payload.paths[0]
+    const stat = await fs.lstat(copiedLink)
+    expect(stat.isSymbolicLink()).toBe(true)
+  })
+
+  test('move validates input and disallows moving session root or filesystem root', async () => {
+    const target = path.join(tempRoot, 'target')
+    await fs.mkdir(target)
+
+    const moveRoot = await app.request('/api/files/move', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, systemUser, paths: [tempRoot], target }),
+    })
+    expect(moveRoot.status).toBe(403)
+    expect(await moveRoot.json()).toMatchObject({ error: 'forbidden' })
+
+    const moveFilesystemRoot = await app.request('/api/files/move', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, systemUser, paths: ['/'], target }),
+    })
+    expect(moveFilesystemRoot.status).toBe(403)
+  })
+
+  test('move returns 409 conflict when target file exists', async () => {
+    const source = path.join(tempRoot, 'file.txt')
+    const target = path.join(tempRoot, 'dest')
+    await fs.writeFile(source, 'source')
+    await fs.mkdir(target)
+    await fs.writeFile(path.join(target, 'file.txt'), 'existing')
+
+    const response = await app.request('/api/files/move', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, systemUser, paths: [source], target }),
+    })
+    expect(response.status).toBe(409)
+    expect(await response.json()).toMatchObject({ error: 'conflict' })
+    expect(await Bun.file(source).text()).toBe('source')
+  })
+
+  test('move onto own folder is a no-op with success response', async () => {
+    const file = path.join(tempRoot, 'file.txt')
+    const parent = tempRoot
+    await fs.writeFile(file, 'content')
+
+    const response = await app.request('/api/files/move', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, systemUser, paths: [file], target: parent }),
+    })
+    expect(response.status).toBe(200)
+    const payload = await response.json() as any
+    expect(payload.ok).toBe(true)
+    expect(payload.paths[0]).toBe(file)
+    expect(await Bun.file(file).text()).toBe('content')
+  })
+
+  test('move handles symlinks as links not targets', async () => {
+    const target = path.join(tempRoot, 'target.txt')
+    const link = path.join(tempRoot, 'link.txt')
+    const destDir = path.join(tempRoot, 'dest')
+    await fs.writeFile(target, 'target')
+    await fs.symlink(target, link)
+    await fs.mkdir(destDir)
+
+    const response = await app.request('/api/files/move', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, systemUser, paths: [link], target: destDir }),
+    })
+    expect(response.status).toBe(200)
+    const payload = await response.json() as any
+    const movedLink = payload.paths[0]
+    const stat = await fs.lstat(movedLink)
+    expect(stat.isSymbolicLink()).toBe(true)
+    expect(await Bun.file(target).text()).toBe('target')
+  })
+
+  test('move and copy stop at first failure with earlier items done', async () => {
+    const file1 = path.join(tempRoot, 'file1.txt')
+    const file2 = path.join(tempRoot, 'file2.txt')
+    const file3 = path.join(tempRoot, 'file3.txt')
+    const target = path.join(tempRoot, 'dest')
+    await fs.writeFile(file1, 'one')
+    await fs.writeFile(file2, 'two')
+    await fs.writeFile(file3, 'three')
+    await fs.mkdir(target)
+    await fs.writeFile(path.join(target, 'file2.txt'), 'conflict')
+
+    const response = await app.request('/api/files/move', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, systemUser, paths: [file1, file2, file3], target }),
+    })
+    expect(response.status).toBe(409)
+    expect(await Bun.file(path.join(target, 'file1.txt')).text()).toBe('one')
+    expect(await Bun.file(file2).exists()).toBe(true)
+    expect(await Bun.file(file3).exists()).toBe(true)
+  })
+
+  test('copy and move preserve path order in response', async () => {
+    const file1 = path.join(tempRoot, 'z.txt')
+    const file2 = path.join(tempRoot, 'a.txt')
+    const target = path.join(tempRoot, 'dest')
+    await fs.writeFile(file1, 'z')
+    await fs.writeFile(file2, 'a')
+    await fs.mkdir(target)
+
+    const response = await app.request('/api/files/copy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, systemUser, paths: [file1, file2], target }),
+    })
+    expect(response.status).toBe(200)
+    const payload = await response.json() as any
+    expect(payload.paths).toHaveLength(2)
+    expect(payload.paths[0]).toMatch(/z\.txt$/)
+    expect(payload.paths[1]).toMatch(/a\.txt$/)
+  })
+
+  test('copy and move reject wrong systemUser', async () => {
+    const file = path.join(tempRoot, 'file.txt')
+    const target = path.join(tempRoot, 'dest')
+    await fs.writeFile(file, 'content')
+    await fs.mkdir(target)
+
+    const response = await app.request('/api/files/copy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: session.id, systemUser: 'other', paths: [file], target }),
+    })
+    expect(response.status).toBe(403)
+  })
+
+  test('copy and move reject unknown session', async () => {
+    const target = path.join(tempRoot, 'dest')
+    await fs.mkdir(target)
+
+    const response = await app.request('/api/files/copy', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ sessionId: 'unknown', systemUser, paths: [path.join(tempRoot, 'file.txt')], target }),
+    })
+    expect(response.status).toBe(404)
+  })
 })

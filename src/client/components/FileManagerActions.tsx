@@ -1,9 +1,26 @@
 // Touch-friendly action bar for the file manager. SVAR only exposes rename,
-// delete and download through right-click menus, which phones cannot reach.
+// delete, download and copy/cut/paste through right-click menus, which phones
+// cannot reach. Labels collapse to icons below the sm breakpoint so every
+// button fits at phone width without scrolling.
 import { useEffect, useRef, useState } from 'react'
 import type { IParsedEntity } from '@svar-ui/react-filemanager'
-import { DownloadIcon, EditIcon, FolderPlusIcon, TrashIcon, UploadIcon } from './LocalIcons'
+import {
+  ClipboardIcon,
+  CopyIcon,
+  DownloadIcon,
+  EditIcon,
+  FolderPlusIcon,
+  ScissorsIcon,
+  TrashIcon,
+  UploadIcon,
+  XCloseIcon,
+} from './LocalIcons'
 import { useAppTranslation } from '../i18n/useAppTranslation'
+
+export interface FileClipboard {
+  mode: 'copy' | 'move'
+  ids: string[]
+}
 
 export interface FileManagerActionHandlers {
   onUpload: (files: File[]) => void
@@ -11,10 +28,40 @@ export interface FileManagerActionHandlers {
   onRename: (entity: IParsedEntity, name: string) => Promise<boolean>
   onDelete: (entities: IParsedEntity[]) => Promise<boolean>
   onDownload: (entity: IParsedEntity) => void
+  onClipboard: (clipboard: FileClipboard | null) => void
+  onPaste: () => void
 }
 
 interface FileManagerActionsProps extends FileManagerActionHandlers {
   selection: IParsedEntity[]
+  clipboard: FileClipboard | null
+}
+
+interface ActionButtonProps {
+  icon: typeof UploadIcon
+  label: string
+  onClick: () => void
+  tone?: 'primary' | 'danger'
+}
+
+function ActionButton({ icon: Icon, label, onClick, tone }: ActionButtonProps) {
+  const toneClass = tone === 'primary'
+    ? 'btn-primary'
+    : tone === 'danger'
+      ? 'border-danger/40 text-danger hover:bg-danger/10'
+      : ''
+  return (
+    <button
+      type="button"
+      className={`btn flex h-9 min-w-9 shrink-0 items-center justify-center gap-1 px-2 ${toneClass}`}
+      onClick={onClick}
+      aria-label={label}
+      title={label}
+    >
+      <Icon width={14} height={14} aria-hidden="true" />
+      <span className="hidden sm:inline">{label}</span>
+    </button>
+  )
 }
 
 type ActionDialog =
@@ -25,11 +72,14 @@ type ActionDialog =
 
 export default function FileManagerActions({
   selection,
+  clipboard,
   onUpload,
   onCreateFolder,
   onRename,
   onDelete,
   onDownload,
+  onClipboard,
+  onPaste,
 }: FileManagerActionsProps) {
   const { t } = useAppTranslation()
   const [dialog, setDialog] = useState<ActionDialog>(null)
@@ -60,43 +110,43 @@ export default function FileManagerActions({
     }
   }
 
-  const button = 'btn flex h-9 shrink-0 items-center gap-1 px-2'
+  const selectedIds = selection.map((entity) => entity.id)
   return (
     <>
       <div
-        className="mobile-scroll-x flex shrink-0 items-center gap-1.5 overflow-x-auto border-t border-border px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
+        className="flex shrink-0 items-center gap-1 border-t border-border px-3 py-2 pb-[max(0.5rem,env(safe-area-inset-bottom))]"
         data-testid="file-manager-actions"
       >
-        <button type="button" className={`${button} btn-primary`} onClick={() => fileInputRef.current?.click()}>
-          <UploadIcon width={14} height={14} />
-          <span>{t('files.upload')}</span>
-        </button>
-        <button type="button" className={button} onClick={() => setDialog({ type: 'folder', value: '' })}>
-          <FolderPlusIcon width={14} height={14} />
-          <span>{t('files.newFolder')}</span>
-        </button>
-        {selection.length > 0 && <span className="h-6 w-px shrink-0 bg-border" aria-hidden="true" />}
+        <ActionButton icon={UploadIcon} label={t('files.upload')} tone="primary" onClick={() => fileInputRef.current?.click()} />
+        <ActionButton icon={FolderPlusIcon} label={t('files.newFolder')} onClick={() => setDialog({ type: 'folder', value: '' })} />
+        {clipboard && (
+          <>
+            <ActionButton icon={ClipboardIcon} label={t('files.pasteHere', { count: clipboard.ids.length })} onClick={onPaste} />
+            <ActionButton icon={XCloseIcon} label={t('files.clearClipboard')} onClick={() => onClipboard(null)} />
+          </>
+        )}
+        {selection.length > 0 && <span className="mx-0.5 h-6 w-px shrink-0 bg-border" aria-hidden="true" />}
         {single?.type === 'file' && (
-          <button type="button" className={button} onClick={() => onDownload(single)}>
-            <DownloadIcon width={14} height={14} />
-            <span>{t('files.download')}</span>
-          </button>
+          <ActionButton icon={DownloadIcon} label={t('files.download')} onClick={() => onDownload(single)} />
         )}
         {single && (
-          <button type="button" className={button} onClick={() => setDialog({ type: 'rename', entity: single, value: single.name })}>
-            <EditIcon width={14} height={14} />
-            <span>{t('files.rename')}</span>
-          </button>
+          <ActionButton
+            icon={EditIcon}
+            label={t('files.rename')}
+            onClick={() => setDialog({ type: 'rename', entity: single, value: single.name })}
+          />
         )}
         {selection.length > 0 && (
-          <button
-            type="button"
-            className={`${button} border-danger/40 text-danger hover:bg-danger/10`}
-            onClick={() => setDialog({ type: 'delete', entities: selection })}
-          >
-            <TrashIcon width={14} height={14} />
-            <span>{t('files.delete')}</span>
-          </button>
+          <>
+            <ActionButton icon={CopyIcon} label={t('files.copy')} onClick={() => onClipboard({ mode: 'copy', ids: selectedIds })} />
+            <ActionButton icon={ScissorsIcon} label={t('files.cut')} onClick={() => onClipboard({ mode: 'move', ids: selectedIds })} />
+            <ActionButton
+              icon={TrashIcon}
+              label={t('files.delete')}
+              tone="danger"
+              onClick={() => setDialog({ type: 'delete', entities: selection })}
+            />
+          </>
         )}
         <input
           ref={fileInputRef}

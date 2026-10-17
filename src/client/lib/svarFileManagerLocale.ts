@@ -99,8 +99,8 @@ export function fileManagerWords(language: string): { filemanager: Record<string
   return { filemanager: language.startsWith('zh') ? ZH : EN }
 }
 
-// The backend has no copy/move endpoints and no empty-file creation yet.
-const HIDDEN_ACTIONS = new Set(['copy', 'move', 'paste', 'add-file'])
+// The backend has no route for creating empty files.
+const HIDDEN_ACTIONS = new Set(['add-file'])
 
 // Upstream "add" options use Material Design Icons classes that are not bundled.
 const ICON_OVERRIDES: Record<string, string> = {

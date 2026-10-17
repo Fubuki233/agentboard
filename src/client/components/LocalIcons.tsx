@@ -1,11 +1,14 @@
 import { forwardRef, type CSSProperties, type HTMLAttributes } from 'react'
 import arrowLeftSvg from '../../../icons/arrow-left.svg?raw'
+import clipboardSvg from '../../../icons/clipboard.svg?raw'
+import copySvg from '../../../icons/copy.svg?raw'
 import downloadSvg from '../../../icons/download.svg?raw'
 import editSvg from '../../../icons/edit.svg?raw'
 import fileSvg from '../../../icons/file.svg?raw'
 import folderSvg from '../../../icons/folder.svg?raw'
 import folderPlusSvg from '../../../icons/folder-plus.svg?raw'
 import refreshSvg from '../../../icons/refresh.svg?raw'
+import scissorsSvg from '../../../icons/scissors.svg?raw'
 import trashSvg from '../../../icons/trash.svg?raw'
 import uploadSvg from '../../../icons/upload.svg?raw'
 import xCloseSvg from '../../../icons/x-close.svg?raw'
@@ -33,12 +36,15 @@ function createLocalIcon(svg: string) {
 }
 
 export const ArrowLeftIcon = createLocalIcon(arrowLeftSvg)
+export const ClipboardIcon = createLocalIcon(clipboardSvg)
+export const CopyIcon = createLocalIcon(copySvg)
 export const DownloadIcon = createLocalIcon(downloadSvg)
 export const EditIcon = createLocalIcon(editSvg)
 export const FileIcon = createLocalIcon(fileSvg)
 export const FolderIcon = createLocalIcon(folderSvg)
 export const FolderPlusIcon = createLocalIcon(folderPlusSvg)
 export const RefreshIcon = createLocalIcon(refreshSvg)
+export const ScissorsIcon = createLocalIcon(scissorsSvg)
 export const TrashIcon = createLocalIcon(trashSvg)
 export const UploadIcon = createLocalIcon(uploadSvg)
 export const XCloseIcon = createLocalIcon(xCloseSvg)

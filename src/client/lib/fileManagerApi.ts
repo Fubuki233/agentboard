@@ -13,19 +13,22 @@ function query(ctx: FileApiContext, path?: string): string {
   return params.toString()
 }
 
-async function ensureOk(response: Response, fallback: string): Promise<Response> {
-  if (response.ok) return response
-  let message = fallback
+function errorMessage(body: string, fallback: string): string {
   try {
-    const payload = await response.json() as { message?: string; error?: string }
-    message = payload.message || payload.error || fallback
+    const payload = JSON.parse(body) as { message?: string; error?: string }
+    return payload.message || payload.error || fallback
   } catch {
     // Non-JSON error bodies fall back to the generic message.
+    return fallback
   }
-  throw new Error(message)
 }
 
-function sendJson(method: string, body: Record<string, string>): RequestInit {
+async function ensureOk(response: Response, fallback: string): Promise<Response> {
+  if (response.ok) return response
+  throw new Error(errorMessage(await response.text().catch(() => ''), fallback))
+}
+
+function sendJson(method: string, body: Record<string, unknown>): RequestInit {
   return { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
 }
 
@@ -55,16 +58,52 @@ export async function deleteEntry(ctx: FileApiContext, path: string): Promise<vo
   )
 }
 
-export async function uploadFile(ctx: FileApiContext, parent: string, file: File): Promise<void> {
+async function transfer(
+  action: 'copy' | 'move',
+  ctx: FileApiContext,
+  paths: string[],
+  target: string
+): Promise<string[]> {
+  const response = await ensureOk(
+    await fetch(appPath(`/api/files/${action}`), sendJson('POST', { ...ctx, paths, target })),
+    action === 'copy' ? 'Failed to copy' : 'Failed to move'
+  )
+  return (await response.json() as { paths: string[] }).paths
+}
+
+export function copyEntries(ctx: FileApiContext, paths: string[], target: string): Promise<string[]> {
+  return transfer('copy', ctx, paths, target)
+}
+
+export function moveEntries(ctx: FileApiContext, paths: string[], target: string): Promise<string[]> {
+  return transfer('move', ctx, paths, target)
+}
+
+// XMLHttpRequest instead of fetch: fetch exposes no upload progress events.
+export function uploadFile(
+  ctx: FileApiContext,
+  parent: string,
+  file: File,
+  onProgress?: (loaded: number, total: number) => void
+): Promise<void> {
   const form = new FormData()
   form.set('sessionId', ctx.sessionId)
   form.set('systemUser', ctx.systemUser)
   form.set('path', parent)
   form.set('file', file)
-  await ensureOk(
-    await fetch(appPath('/api/files/upload'), { method: 'POST', body: form }),
-    'Failed to upload'
-  )
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest()
+    xhr.open('POST', appPath('/api/files/upload'))
+    xhr.upload.onprogress = (event) => {
+      if (event.lengthComputable) onProgress?.(event.loaded, event.total)
+    }
+    xhr.onload = () => {
+      if (xhr.status >= 200 && xhr.status < 300) resolve()
+      else reject(new Error(errorMessage(xhr.responseText, 'Failed to upload')))
+    }
+    xhr.onerror = () => reject(new Error('Failed to upload'))
+    xhr.send(form)
+  })
 }
 
 export function downloadUrl(ctx: FileApiContext, path: string): string {

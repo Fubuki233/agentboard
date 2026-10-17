@@ -6,8 +6,10 @@ import type { ManagedFileEntry, ManagedFileListing, Session } from '../shared/ty
 import { describeFilePreview } from '../shared/filePreview'
 import { shellQuote } from './shellQuote'
 import { REMOTE_REFERENCE_SEARCH_PY, searchFileReference } from './fileReferenceSearch'
+import { REMOTE_TRANSFER_PY, TransferError, transferLocal, type TransferMode } from './fileTransfer'
 
 const MAX_FILE_ENTRIES = 500
+const MAX_TRANSFER_ITEMS = 1000
 const MAX_FILE_BYTES = 200 * 1024 * 1024
 const MAX_TEXT_PREVIEW_BYTES = 1024 * 1024
 const MAX_BINARY_PREVIEW_BYTES = 20 * 1024 * 1024
@@ -75,6 +77,8 @@ def protected(candidate):
 
 ${REMOTE_REFERENCE_SEARCH_PY}
 
+${REMOTE_TRANSFER_PY}
+
 def valid_name(value):
     return bool(value) and value not in (".", "..") and "/" not in value and "\\" not in value and len(value.encode("utf-8")) <= 255
 
@@ -82,7 +86,7 @@ try:
     root = existing(root)
     if action == "resolve" and not os.path.lexists(os.path.join(root, os.path.expanduser(requested_path))):
         requested_path = search_reference(requested_path) or requested_path
-    target = existing(requested_path, action not in ("rename", "delete"))
+    target = existing(requested_path, action not in ("rename", "delete", "copy", "move"))
 
     if action == "list":
         if not os.path.isdir(target):
@@ -132,6 +136,9 @@ try:
         else:
             os.unlink(target)
         print(json.dumps({"ok": True}))
+    elif action in ("copy", "move"):
+        destination = existing(sys.argv[4] if len(sys.argv) > 4 else "")
+        print(json.dumps({"path": transfer(action, target, destination)}))
     elif action == "upload":
         name = sys.argv[4] if len(sys.argv) > 4 else ""
         if not os.path.isdir(target) or not valid_name(name):
@@ -403,6 +410,27 @@ async function localMutation(
   await fs.rm(resolved.path, { recursive: stats.isDirectory(), force: false })
 }
 
+async function localTransfer(
+  target: FileTarget,
+  mode: TransferMode,
+  requestedPath: string,
+  destinationPath: string
+): Promise<string> {
+  const destination = await localExisting(target.root, destinationPath)
+  if (!(await fs.stat(destination.path)).isDirectory()) {
+    throw new FileManagerError('not_found', 'Target is not a folder', 404)
+  }
+  const source = await localExisting(target.root, requestedPath, false)
+  try {
+    return await transferLocal(mode, source.path, destination.path, source.root)
+  } catch (error) {
+    if (error instanceof TransferError) {
+      throw new FileManagerError(error.code, error.message, statusForCode(error.code))
+    }
+    throw error
+  }
+}
+
 export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDependencies): void {
   const resolveTarget = (sessionId: string, requestedSystemUser: string): FileTarget => {
     const session = dependencies.getSession(sessionId)
@@ -487,6 +515,39 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
       return respondError(c, error)
     }
   })
+
+  const transferRoute = (mode: TransferMode) => async (c: Context) => {
+    try {
+      const body = await c.req.json<{ sessionId?: string; systemUser?: string; paths?: unknown; target?: unknown }>()
+      const target = resolveTarget(body.sessionId ?? '', body.systemUser ?? '')
+      const paths = body.paths
+      const destination = typeof body.target === 'string' ? body.target.trim() : ''
+      if (
+        !Array.isArray(paths) ||
+        paths.length === 0 ||
+        paths.length > MAX_TRANSFER_ITEMS ||
+        !paths.every((value) => typeof value === 'string' && value.trim()) ||
+        !destination
+      ) {
+        throw new FileManagerError('invalid_request', 'Invalid copy or move request', 400)
+      }
+      // Sequential on purpose: the first failure stops the batch, earlier items stay done.
+      const results: string[] = []
+      for (const source of paths as string[]) {
+        results.push(target.remote
+          ? parseRemoteJson<{ path: string }>(
+            await runRemote(target.remote, mode, target.root, source.trim(), destination)
+          ).path
+          : await localTransfer(target, mode, source.trim(), destination))
+      }
+      return c.json({ ok: true, paths: results })
+    } catch (error) {
+      return respondError(c, error)
+    }
+  }
+
+  app.post('/api/files/copy', transferRoute('copy'))
+  app.post('/api/files/move', transferRoute('move'))
 
   app.post('/api/files/upload', async (c) => {
     try {

@@ -331,32 +331,23 @@ describe('svarFileManagerLocale', () => {
   })
 
   describe('fileMenuOptions', () => {
-    test('removes copy, move, paste, add-file from file mode', async () => {
+    test('hides only add-file; copy/move/paste kept', async () => {
       const { fileMenuOptions } = await import('../lib/svarFileManagerLocale')
       const options = fileMenuOptions('file')
 
       const optionIds = (Array.isArray(options) ? options : []).map((opt: any) => opt.id).filter((id: any) => id)
-      expect(optionIds).not.toContain('copy')
-      expect(optionIds).not.toContain('move')
-      expect(optionIds).not.toContain('paste')
       expect(optionIds).not.toContain('add-file')
+      expect(optionIds).toContain('copy')
+      expect(optionIds).toContain('move')
+      expect(optionIds).toContain('paste')
     })
 
-    test('removes copy, move, paste, add-file from folder mode', async () => {
-      const { fileMenuOptions } = await import('../lib/svarFileManagerLocale')
-      const options = fileMenuOptions('folder')
-
-      const optionIds = (Array.isArray(options) ? options : []).map((opt: any) => opt.id).filter((id: any) => id)
-      expect(optionIds).not.toContain('copy')
-      expect(optionIds).not.toContain('move')
-      expect(optionIds).not.toContain('paste')
-      expect(optionIds).not.toContain('add-file')
-    })
-
-    test('body mode returns false', async () => {
+    test('body mode returns exactly ["paste"]', async () => {
       const { fileMenuOptions } = await import('../lib/svarFileManagerLocale')
       const options = fileMenuOptions('body')
-      expect(options).toBe(false)
+
+      const optionIds = (Array.isArray(options) ? options : []).map((opt: any) => opt.id).filter((id: any) => id)
+      expect(optionIds).toEqual(['paste'])
     })
 
     test('add mode contains exactly ["add-folder", "upload"] in order', async () => {
@@ -367,31 +358,39 @@ describe('svarFileManagerLocale', () => {
       expect(optionIds).toEqual(['add-folder', 'upload'])
     })
 
-    test('file mode keeps download, rename, delete', async () => {
+    test('file mode keeps download, copy, move, paste, rename, delete', async () => {
       const { fileMenuOptions } = await import('../lib/svarFileManagerLocale')
       const options = fileMenuOptions('file')
 
       const optionIds = (Array.isArray(options) ? options : []).map((opt: any) => opt.id).filter((id: any) => id)
       expect(optionIds).toContain('download')
+      expect(optionIds).toContain('copy')
+      expect(optionIds).toContain('move')
+      expect(optionIds).toContain('paste')
       expect(optionIds).toContain('rename')
       expect(optionIds).toContain('delete')
     })
 
-    test('folder mode keeps rename, delete but not download', async () => {
+    test('folder mode keeps copy, move, paste, rename, delete but not download', async () => {
       const { fileMenuOptions } = await import('../lib/svarFileManagerLocale')
       const options = fileMenuOptions('folder')
 
       const optionIds = (Array.isArray(options) ? options : []).map((opt: any) => opt.id).filter((id: any) => id)
+      expect(optionIds).toContain('copy')
+      expect(optionIds).toContain('move')
+      expect(optionIds).toContain('paste')
       expect(optionIds).toContain('rename')
       expect(optionIds).toContain('delete')
       expect(optionIds).not.toContain('download')
     })
 
-    test('multiselect mode keeps delete', async () => {
+    test('multiselect mode keeps copy, move, delete with separator', async () => {
       const { fileMenuOptions } = await import('../lib/svarFileManagerLocale')
       const options = fileMenuOptions('multiselect')
 
       const optionIds = (Array.isArray(options) ? options : []).map((opt: any) => opt.id).filter((id: any) => id)
+      expect(optionIds).toContain('copy')
+      expect(optionIds).toContain('move')
       expect(optionIds).toContain('delete')
     })
 
@@ -620,47 +619,270 @@ describe('fileManagerApi', () => {
     })
   })
 
-  describe('uploadFile', () => {
-    test('calls POST /api/files/upload with FormData', async () => {
+  describe('copyEntries', () => {
+    test('calls POST /api/files/copy with correct parameters', async () => {
       let capturedUrl: string | undefined
       let capturedInit: RequestInit | undefined
-      let capturedFormData: FormData | undefined
 
       globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
         capturedUrl = String(input)
         capturedInit = init
-        if (init?.body instanceof FormData) {
-          capturedFormData = init.body
-        }
-        return Response.json({})
+        return Response.json({
+          ok: true,
+          paths: ['/dest/file.txt'],
+        })
       }) as unknown as typeof fetch
+
+      const { copyEntries } = await import('../lib/fileManagerApi')
+      const result = await copyEntries(ctx, ['/src/file.txt'], '/dest')
+
+      expect(capturedUrl).toBeDefined()
+      const url = new URL(capturedUrl!, 'http://x')
+      expect(url.pathname).toBe('/api/files/copy')
+      expect(capturedInit?.method).toBe('POST')
+
+      const body = JSON.parse(String(capturedInit?.body))
+      expect(body.sessionId).toBe('session-1')
+      expect(body.systemUser).toBe('tester')
+      expect(body.paths).toEqual(['/src/file.txt'])
+      expect(body.target).toBe('/dest')
+      expect(result).toEqual(['/dest/file.txt'])
+    })
+
+    test('throws error with message from JSON payload', async () => {
+      globalThis.fetch = (async () =>
+        Response.json({ message: 'Copy failed' }, { status: 400 })) as unknown as typeof fetch
+
+      const { copyEntries } = await import('../lib/fileManagerApi')
+      await expect(copyEntries(ctx, ['/src/file.txt'], '/dest')).rejects.toThrow('Copy failed')
+    })
+  })
+
+  describe('moveEntries', () => {
+    test('calls POST /api/files/move with correct parameters', async () => {
+      let capturedUrl: string | undefined
+      let capturedInit: RequestInit | undefined
+
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        capturedUrl = String(input)
+        capturedInit = init
+        return Response.json({
+          ok: true,
+          paths: ['/dest/file.txt'],
+        })
+      }) as unknown as typeof fetch
+
+      const { moveEntries } = await import('../lib/fileManagerApi')
+      const result = await moveEntries(ctx, ['/src/file.txt'], '/dest')
+
+      expect(capturedUrl).toBeDefined()
+      const url = new URL(capturedUrl!, 'http://x')
+      expect(url.pathname).toBe('/api/files/move')
+      expect(capturedInit?.method).toBe('POST')
+
+      const body = JSON.parse(String(capturedInit?.body))
+      expect(body.sessionId).toBe('session-1')
+      expect(body.systemUser).toBe('tester')
+      expect(body.paths).toEqual(['/src/file.txt'])
+      expect(body.target).toBe('/dest')
+      expect(result).toEqual(['/dest/file.txt'])
+    })
+
+    test('throws error with error field when message is missing', async () => {
+      globalThis.fetch = (async () =>
+        Response.json({ error: 'Move failed' }, { status: 409 })) as unknown as typeof fetch
+
+      const { moveEntries } = await import('../lib/fileManagerApi')
+      await expect(moveEntries(ctx, ['/src/file.txt'], '/dest')).rejects.toThrow('Move failed')
+    })
+  })
+
+  describe('uploadFile', () => {
+    const originalXHR = globalThis.XMLHttpRequest
+
+    afterEach(() => {
+      globalThis.XMLHttpRequest = originalXHR
+    })
+
+    test('calls POST /api/files/upload with FormData', async () => {
+      let capturedUrl: string | undefined
+      let capturedMethod: string | undefined
+      let capturedFormData: FormData | undefined
+
+      class MockXHR {
+        url: string = ''
+        method: string = ''
+        upload = {
+          onprogress: null as any,
+        }
+        onload: (() => void) | null = null
+        onerror: (() => void) | null = null
+        status = 200
+        responseText = '{}'
+
+        open(method: string, url: string) {
+          this.method = method
+          this.url = url
+          capturedMethod = method
+          capturedUrl = url
+        }
+
+        send(data: any) {
+          capturedFormData = data
+          if (this.onload) {
+            this.onload()
+          }
+        }
+      }
+
+      globalThis.XMLHttpRequest = MockXHR as any
 
       const { uploadFile } = await import('../lib/fileManagerApi')
       const file = new File(['content'], 'test.txt', { type: 'text/plain' })
       await uploadFile(ctx, '/home/user/project', file)
 
+      expect(capturedMethod).toBe('POST')
       expect(capturedUrl).toBeDefined()
       const url = new URL(capturedUrl!, 'http://x')
       expect(url.pathname).toBe('/api/files/upload')
-      expect(capturedInit?.method).toBe('POST')
       expect(capturedFormData).toBeDefined()
       expect(capturedFormData?.get('sessionId')).toBe('session-1')
       expect(capturedFormData?.get('systemUser')).toBe('tester')
       expect(capturedFormData?.get('path')).toBe('/home/user/project')
-      // FormData re-wraps File values, so compare the uploaded content rather than identity.
       const uploaded = capturedFormData?.get('file')
       expect(uploaded).toBeInstanceOf(File)
       expect((uploaded as File).name).toBe('test.txt')
       expect(await (uploaded as File).text()).toBe('content')
     })
 
-    test('throws error from JSON error field', async () => {
-      globalThis.fetch = (async () =>
-        Response.json({ error: 'Upload failed' }, { status: 400 })) as unknown as typeof fetch
+    test('calls onProgress callback when lengthComputable', async () => {
+      const progressEvents: Array<{ loaded: number; total: number }> = []
+
+      class MockXHR {
+        upload = {
+          onprogress: null as any,
+        }
+        onload: (() => void) | null = null
+        status = 200
+        responseText = '{}'
+
+        open() {}
+        send() {
+          if (this.upload.onprogress) {
+            this.upload.onprogress({
+              lengthComputable: true,
+              loaded: 50,
+              total: 100,
+            })
+            this.upload.onprogress({
+              lengthComputable: true,
+              loaded: 100,
+              total: 100,
+            })
+          }
+          if (this.onload) {
+            this.onload()
+          }
+        }
+      }
+
+      globalThis.XMLHttpRequest = MockXHR as any
 
       const { uploadFile } = await import('../lib/fileManagerApi')
-      const file = new File(['content'], 'test.txt', { type: 'text/plain' })
+      const file = new File(['content'], 'test.txt')
+      await uploadFile(ctx, '/home/user', file, (loaded, total) => {
+        progressEvents.push({ loaded, total })
+      })
+
+      expect(progressEvents).toHaveLength(2)
+      expect(progressEvents[0]).toEqual({ loaded: 50, total: 100 })
+      expect(progressEvents[1]).toEqual({ loaded: 100, total: 100 })
+    })
+
+    test('throws error with message from JSON payload', async () => {
+      class MockXHR {
+        upload = { onprogress: null as any }
+        onload: (() => void) | null = null
+        status = 400
+        responseText = '{"message":"Upload failed"}'
+
+        open() {}
+        send() {
+          if (this.onload) {
+            this.onload()
+          }
+        }
+      }
+
+      globalThis.XMLHttpRequest = MockXHR as any
+
+      const { uploadFile } = await import('../lib/fileManagerApi')
+      const file = new File(['content'], 'test.txt')
       await expect(uploadFile(ctx, '/home/user', file)).rejects.toThrow('Upload failed')
+    })
+
+    test('throws error with error field when message is missing', async () => {
+      class MockXHR {
+        upload = { onprogress: null as any }
+        onload: (() => void) | null = null
+        status = 400
+        responseText = '{"error":"Bad request"}'
+
+        open() {}
+        send() {
+          if (this.onload) {
+            this.onload()
+          }
+        }
+      }
+
+      globalThis.XMLHttpRequest = MockXHR as any
+
+      const { uploadFile } = await import('../lib/fileManagerApi')
+      const file = new File(['content'], 'test.txt')
+      await expect(uploadFile(ctx, '/home/user', file)).rejects.toThrow('Bad request')
+    })
+
+    test('throws "Failed to upload" on network error', async () => {
+      class MockXHR {
+        upload = { onprogress: null as any }
+        onerror: (() => void) | null = null
+
+        open() {}
+        send() {
+          if (this.onerror) {
+            this.onerror()
+          }
+        }
+      }
+
+      globalThis.XMLHttpRequest = MockXHR as any
+
+      const { uploadFile } = await import('../lib/fileManagerApi')
+      const file = new File(['content'], 'test.txt')
+      await expect(uploadFile(ctx, '/home/user', file)).rejects.toThrow('Failed to upload')
+    })
+
+    test('uses fallback error message for non-JSON response', async () => {
+      class MockXHR {
+        upload = { onprogress: null as any }
+        onload: (() => void) | null = null
+        status = 500
+        responseText = 'Internal Server Error'
+
+        open() {}
+        send() {
+          if (this.onload) {
+            this.onload()
+          }
+        }
+      }
+
+      globalThis.XMLHttpRequest = MockXHR as any
+
+      const { uploadFile } = await import('../lib/fileManagerApi')
+      const file = new File(['content'], 'test.txt')
+      await expect(uploadFile(ctx, '/home/user', file)).rejects.toThrow('Failed to upload')
     })
   })
 

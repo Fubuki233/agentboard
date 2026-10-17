@@ -14,15 +14,18 @@ import { useThemeStore } from '../stores/themeStore'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import FilePreviewModal, { fileUrl, type FilePreviewTarget, type ResolvedFileReference } from './FilePreviewModal'
 import FilePathInput from './FilePathInput'
-import FileManagerActions from './FileManagerActions'
+import FileManagerActions, { type FileClipboard } from './FileManagerActions'
+import FileUploadProgress, { type UploadProgress } from './FileUploadProgress'
 import { resolveTypedFileReference } from '../lib/typedFileReference'
 import { ancestorPaths, listingsToEntities, withFolderChain } from '../lib/svarFileTree'
 import { fileManagerWords, fileMenuOptions } from '../lib/svarFileManagerLocale'
 import {
+  copyEntries,
   createFolder,
   deleteEntry,
   downloadUrl,
   listDirectory,
+  moveEntries,
   renameEntry,
   uploadFile,
   type FileApiContext,
@@ -75,6 +78,9 @@ export default function FileManagerModal({
   const [error, setError] = useState<string | null>(null)
   const [previewFile, setPreviewFile] = useState<FilePreviewTarget | null>(initialPreview)
   const [selection, setSelection] = useState<IParsedEntity[]>([])
+  const [clipboard, setClipboard] = useState<FileClipboard | null>(null)
+  const [uploads, setUploads] = useState<UploadProgress[]>([])
+  const uploadCounter = useRef(0)
   const apiRef = useRef<IApi | null>(null)
   const ctxRef = useRef(ctx)
   ctxRef.current = ctx
@@ -159,10 +165,21 @@ export default function FileManagerModal({
       link.click()
       return false
     })
+    const upload = async (parent: string, file: File) => {
+      const id = ++uploadCounter.current
+      const update = (loaded: number) => setUploads((previous) =>
+        previous.map((item) => item.id === id ? { ...item, loaded } : item))
+      setUploads((previous) => [...previous, { id, name: file.name, loaded: 0, total: file.size }])
+      try {
+        await uploadFile(ctxRef.current, parent, file, update)
+      } finally {
+        setUploads((previous) => previous.filter((item) => item.id !== id))
+      }
+    }
     api.intercept('create-file', async ({ file, parent }) => {
       setError(null)
       try {
-        if (file.file) await uploadFile(ctxRef.current, parent, file.file)
+        if (file.file) await upload(parent, file.file)
         else if (file.type === 'folder') await createFolder(ctxRef.current, parent, file.name)
         else return false
         return true
@@ -191,9 +208,24 @@ export default function FileManagerModal({
         return fail(t('files.deleteFailed'))(deleteError)
       }
     })
-    // No copy/move endpoints yet; this also blocks drag-and-drop moves.
-    api.intercept('copy-files', () => false)
-    api.intercept('move-files', () => false)
+    // The server picks copy names ("x copy 2"), so instead of letting SVAR apply
+    // its own guess, cancel the local change and reload the affected folders.
+    const transfer = async (mode: 'copy' | 'move', ids: string[], target: string) => {
+      setError(null)
+      const folders = new Set([target, ...(mode === 'move' ? ids.map((id) => api.getFile(id)?.parent) : [])])
+      try {
+        await (mode === 'copy' ? copyEntries : moveEntries)(ctxRef.current, ids, target)
+      } catch (transferError) {
+        setError(message(transferError, t('files.transferFailed')))
+      }
+      for (const folder of folders) {
+        const node = typeof folder === 'string' ? api.getFile(folder) : null
+        if (node && !node.lazy) await provideListing(node.id).catch(() => {})
+      }
+      return false
+    }
+    api.intercept('copy-files', ({ ids, target }) => transfer('copy', ids, target))
+    api.intercept('move-files', ({ ids, target }) => transfer('move', ids, target))
   }, [provideListing, t])
 
   // api.exec resolves to undefined when an intercept rejected the action.
@@ -218,7 +250,14 @@ export default function FileManagerModal({
     onRename: (entity: IParsedEntity, name: string) => run('rename-file', { id: entity.id, name }),
     onDelete: (entities: IParsedEntity[]) => run('delete-files', { ids: entities.map((entity) => entity.id) }),
     onDownload: (entity: IParsedEntity) => { void run('download-file', { id: entity.id }) },
-  }), [currentPath, run])
+    onClipboard: setClipboard,
+    onPaste: () => {
+      if (!clipboard) return
+      void run(clipboard.mode === 'copy' ? 'copy-files' : 'move-files', { ids: clipboard.ids, target: currentPath })
+      // Moved items no longer exist at their old paths; copies can be pasted again.
+      if (clipboard.mode === 'move') setClipboard(null)
+    },
+  }), [clipboard, currentPath, run])
 
   const resolveReference = useCallback(async (requestedPath: string): Promise<ResolvedFileReference> => {
     const response = await fetch(fileUrl('resolve', session.id, systemUser, requestedPath))
@@ -335,7 +374,8 @@ export default function FileManagerModal({
             <div className="flex h-full items-center justify-center text-sm text-muted">{t('files.loading')}</div>
           )}
         </div>
-        {initialTree && <FileManagerActions selection={selection} {...actionHandlers} />}
+        {uploads.length > 0 && <FileUploadProgress uploads={uploads} />}
+        {initialTree && <FileManagerActions selection={selection} clipboard={clipboard} {...actionHandlers} />}
         {truncatedPaths.has(currentPath) && (
           <p className="shrink-0 border-t border-border px-3 py-2 text-[10px] text-muted">{t('files.truncated')}</p>
         )}
