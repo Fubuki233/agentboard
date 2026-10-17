@@ -61,23 +61,17 @@ def fail(code, message, exit_code):
     print(json.dumps({"error": code, "message": message}), file=stream)
     raise SystemExit(exit_code)
 
-def inside(candidate):
-    try:
-        return os.path.commonpath([root, candidate]) == root
-    except ValueError:
-        return False
-
-def existing(value, follow=True, allow_outside=False):
+def existing(value, follow=True):
     expanded = os.path.expanduser(value)
     absolute = os.path.abspath(expanded if os.path.isabs(expanded) else os.path.join(root, expanded))
-    if not allow_outside and not inside(absolute):
-        fail("forbidden", "Path must stay within the session directory", 3)
     if not os.path.lexists(absolute):
         fail("not_found", "Path does not exist", 4)
-    checked = os.path.realpath(absolute if follow else os.path.dirname(absolute))
-    if not allow_outside and not inside(checked):
-        fail("forbidden", "Path must stay within the session directory", 3)
-    return checked if follow else absolute
+    if follow:
+        return os.path.realpath(absolute)
+    return os.path.join(os.path.realpath(os.path.dirname(absolute)), os.path.basename(absolute))
+
+def protected(candidate):
+    return candidate == root or os.path.dirname(candidate) == candidate
 
 ${REMOTE_REFERENCE_SEARCH_PY}
 
@@ -88,11 +82,7 @@ try:
     root = existing(root)
     if action == "resolve" and not os.path.lexists(os.path.join(root, os.path.expanduser(requested_path))):
         requested_path = search_reference(requested_path) or requested_path
-    target = existing(
-        requested_path,
-        action not in ("rename", "delete"),
-        action in ("resolve", "stat", "read", "preview"),
-    )
+    target = existing(requested_path, action not in ("rename", "delete"))
 
     if action == "list":
         if not os.path.isdir(target):
@@ -114,7 +104,7 @@ try:
                     pass
         rows.sort(key=lambda row: (row["kind"] != "directory", row["name"].startswith("."), row["name"].lower(), row["name"]))
         truncated = len(rows) > ${MAX_FILE_ENTRIES}
-        parent = None if target == root else os.path.dirname(target)
+        parent = None if os.path.dirname(target) == target else os.path.dirname(target)
         print(json.dumps({"root": root, "path": target, "parent": parent, "entries": rows[:${MAX_FILE_ENTRIES}], "truncated": truncated}))
     elif action == "mkdir":
         name = sys.argv[4] if len(sys.argv) > 4 else ""
@@ -127,7 +117,7 @@ try:
         print(json.dumps({"ok": True}))
     elif action == "rename":
         name = sys.argv[4] if len(sys.argv) > 4 else ""
-        if target == root or not valid_name(name):
+        if protected(target) or not valid_name(name):
             fail("invalid_request", "Invalid file name", 2)
         destination = os.path.join(os.path.dirname(target), name)
         if os.path.lexists(destination):
@@ -135,8 +125,8 @@ try:
         os.rename(target, destination)
         print(json.dumps({"ok": True}))
     elif action == "delete":
-        if target == root:
-            fail("forbidden", "The session directory cannot be deleted", 3)
+        if protected(target):
+            fail("forbidden", "The session or filesystem root cannot be deleted", 3)
         if os.path.isdir(target) and not os.path.islink(target):
             shutil.rmtree(target)
         else:
@@ -211,20 +201,17 @@ function validName(name: string): boolean {
     Buffer.byteLength(name, 'utf8') <= 255
 }
 
-function isInside(root: string, candidate: string): boolean {
-  const relative = path.relative(root, candidate)
-  return relative === '' || (
-    relative !== '..' &&
-    !relative.startsWith(`..${path.sep}`) &&
-    !path.isAbsolute(relative)
-  )
+function parentOf(value: string): string | null {
+  const parent = path.dirname(value)
+  return parent === value ? null : parent
 }
 
+// Paths may point anywhere the session's system user can reach; relative paths
+// resolve against the session directory, which is only the starting location.
 async function localExisting(
   rootValue: string,
   requestedValue: string,
-  followFinal = true,
-  allowOutsideRoot = false
+  followFinal = true
 ): Promise<{ root: string; path: string }> {
   try {
     const root = await fs.realpath(rootValue)
@@ -234,15 +221,11 @@ async function localExisting(
         ? path.join(os.homedir(), requestedValue.slice(2))
         : requestedValue
     const absolute = path.resolve(root, expanded)
-    if (!allowOutsideRoot && !isInside(root, absolute)) {
-      throw new FileManagerError('forbidden', 'Path must stay within the session directory', 403)
-    }
     await fs.lstat(absolute)
-    const checked = await fs.realpath(followFinal ? absolute : path.dirname(absolute))
-    if (!allowOutsideRoot && !isInside(root, checked)) {
-      throw new FileManagerError('forbidden', 'Path must stay within the session directory', 403)
-    }
-    return { root, path: followFinal ? checked : absolute }
+    const checked = followFinal
+      ? await fs.realpath(absolute)
+      : path.join(await fs.realpath(path.dirname(absolute)), path.basename(absolute))
+    return { root, path: checked }
   } catch (error) {
     if (error instanceof FileManagerError) throw error
     const code = (error as NodeJS.ErrnoException).code
@@ -285,7 +268,7 @@ async function listLocal(rootValue: string, requestedValue: string): Promise<Man
   return {
     root: resolved.root,
     path: resolved.path,
-    parent: resolved.path === resolved.root ? null : path.dirname(resolved.path),
+    parent: parentOf(resolved.path),
     entries: entries.slice(0, MAX_FILE_ENTRIES),
     truncated: entries.length > MAX_FILE_ENTRIES,
   }
@@ -393,8 +376,8 @@ async function localMutation(
     }
     return
   }
-  if (resolved.path === resolved.root) {
-    throw new FileManagerError('forbidden', 'The session directory cannot be changed', 403)
+  if (resolved.path === resolved.root || parentOf(resolved.path) === null) {
+    throw new FileManagerError('forbidden', 'The session or filesystem root cannot be changed', 403)
   }
   if (action === 'rename') {
     if (!validName(name ?? '')) throw new FileManagerError('invalid_request', 'Invalid file name', 400)
@@ -541,11 +524,11 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
         return c.json({ path: info.path, name: info.name, type: info.type ?? 'file' })
       }
 
-      const resolved = await localExisting(target.root, requestedPath, true, true).catch(async (error: unknown) => {
+      const resolved = await localExisting(target.root, requestedPath).catch(async (error: unknown) => {
         if (!(error instanceof FileManagerError) || error.code !== 'not_found') throw error
         const found = await searchFileReference(target.root, requestedPath)
         if (!found) throw error
-        return localExisting(target.root, found, true, true)
+        return localExisting(target.root, found)
       })
       const stats = await fs.stat(resolved.path)
       if (!stats.isFile() && !stats.isDirectory()) {
@@ -578,7 +561,7 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
           },
         })
       }
-      const resolved = await localExisting(target.root, requestedPath, true, true)
+      const resolved = await localExisting(target.root, requestedPath)
       const stats = await fs.stat(resolved.path)
       if (!stats.isFile()) throw new FileManagerError('not_found', 'Path is not a file', 404)
       if (stats.size > MAX_FILE_BYTES) throw new FileManagerError('too_large', 'File is too large to download', 413)
@@ -636,7 +619,7 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
         })
       }
 
-      const resolved = await localExisting(target.root, requestedPath, true, true)
+      const resolved = await localExisting(target.root, requestedPath)
       const stats = await fs.stat(resolved.path)
       if (!stats.isFile()) throw new FileManagerError('not_found', 'Path is not a file', 404)
       if (descriptor.kind !== 'text' && stats.size > previewLimit) {

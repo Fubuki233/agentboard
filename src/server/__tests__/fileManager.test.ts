@@ -53,7 +53,7 @@ describe('session file manager routes', () => {
     const payload = await response.json() as ManagedFileListing
     expect(payload.root).toBe(tempRoot)
     expect(payload.path).toBe(tempRoot)
-    expect(payload.parent).toBeNull()
+    expect(payload.parent).toBe(path.dirname(tempRoot))
     expect(payload.entries.map((entry) => [entry.name, entry.kind])).toEqual([
       ['src', 'directory'],
       ['README.md', 'file'],
@@ -174,17 +174,25 @@ describe('session file manager routes', () => {
     expect((await downloadResponse.bytes()).byteLength).toBe(size)
   })
 
-  test('allows read-only access outside the session directory but keeps file management confined', async () => {
+  test('browses and manages paths outside the session directory', async () => {
     const wrongUser = await app.request(`/api/files?sessionId=${session.id}&systemUser=other`)
     expect(wrongUser.status).toBe(403)
 
-    const sibling = await fs.mkdtemp(path.join(os.tmpdir(), 'agentboard-files-sibling-'))
+    const sibling = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), 'agentboard-files-sibling-')))
     try {
       const outsidePath = path.join(sibling, 'outside.txt')
       await fs.writeFile(outsidePath, 'outside')
-      const traversal = await app.request(`/api/files?${query(sibling)}`)
-      expect(traversal.status).toBe(403)
-      expect(await traversal.json()).toMatchObject({ error: 'forbidden' })
+      const listing = await app.request(`/api/files?${query(sibling)}`)
+      expect(listing.status).toBe(200)
+      const payload = await listing.json() as ManagedFileListing
+      expect(payload.path).toBe(sibling)
+      expect(payload.parent).toBe(path.dirname(sibling))
+      expect(payload.entries.map((entry) => entry.name)).toEqual(['outside.txt'])
+
+      const filesystemRoot = await app.request(`/api/files?${query('/')}`)
+      expect(filesystemRoot.status).toBe(200)
+      expect((await filesystemRoot.json() as ManagedFileListing).parent).toBeNull()
+
       const previewTraversal = await app.request(
         `/api/files/preview?${query(outsidePath)}`
       )
@@ -199,11 +207,22 @@ describe('session file manager routes', () => {
       expect(downloadTraversal.status).toBe(200)
       expect(await downloadTraversal.text()).toBe('outside')
 
+      const mkdirOutside = await app.request('/api/files/folders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ sessionId: session.id, systemUser, path: sibling, name: 'made' }),
+      })
+      expect(mkdirOutside.status).toBe(201)
+      expect((await fs.stat(path.join(sibling, 'made'))).isDirectory()).toBe(true)
+
       const deleteTraversal = await app.request(`/api/files?${query(outsidePath)}`, {
         method: 'DELETE',
       })
-      expect(deleteTraversal.status).toBe(403)
-      expect(await Bun.file(outsidePath).exists()).toBe(true)
+      expect(deleteTraversal.status).toBe(200)
+      expect(await Bun.file(outsidePath).exists()).toBe(false)
+
+      const deleteFilesystemRoot = await app.request(`/api/files?${query('/')}`, { method: 'DELETE' })
+      expect(deleteFilesystemRoot.status).toBe(403)
     } finally {
       await fs.rm(sibling, { recursive: true, force: true })
     }

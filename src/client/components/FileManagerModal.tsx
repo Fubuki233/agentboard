@@ -81,6 +81,7 @@ export default function FileManagerModal({
   const [previewFile, setPreviewFile] = useState<FilePreviewTarget | null>(initialPreview)
   const [mutating, setMutating] = useState(false)
   const dialogInputRef = useRef<HTMLInputElement>(null)
+  const breadcrumbsRef = useRef<HTMLDivElement>(null)
 
   const [uppy] = useState(() => new Uppy<UploadMeta, UploadResponse>({
     autoProceed: false,
@@ -189,17 +190,20 @@ export default function FileManagerModal({
 
   const breadcrumbs = useMemo(() => {
     if (!listing) return []
-    const relative = listing.path.slice(listing.root.length).replace(/^\/+/, '')
-    const names = relative ? relative.split('/').filter(Boolean) : []
-    let nextPath = listing.root
+    let nextPath = ''
     return [
-      { name: session.projectPath.split('/').filter(Boolean).at(-1) || listing.root, path: listing.root },
-      ...names.map((name) => {
-        nextPath = `${nextPath.replace(/\/$/, '')}/${name}`
+      { name: '/', path: '/' },
+      ...listing.path.split('/').filter(Boolean).map((name) => {
+        nextPath = `${nextPath}/${name}`
         return { name, path: nextPath }
       }),
     ]
-  }, [listing, session.projectPath])
+  }, [listing])
+
+  useEffect(() => {
+    const element = breadcrumbsRef.current
+    if (element) element.scrollLeft = element.scrollWidth
+  }, [breadcrumbs])
 
   const mutate = async (request: RequestInfo | URL, init: RequestInit, fallback: string) => {
     setMutating(true)
@@ -287,7 +291,7 @@ export default function FileManagerModal({
               <ArrowLeftIcon width={14} height={14} />
               <span className="hidden sm:inline">{t('files.up')}</span>
             </button>
-            <div className="mobile-scroll-x order-last flex min-w-0 basis-full items-center gap-1 overflow-x-auto whitespace-nowrap text-xs text-secondary sm:order-none sm:min-w-[8rem] sm:flex-1 sm:basis-auto">
+            <div ref={breadcrumbsRef} className="mobile-scroll-x order-last flex min-w-0 basis-full items-center gap-1 overflow-x-auto whitespace-nowrap text-xs text-secondary sm:order-none sm:min-w-[8rem] sm:flex-1 sm:basis-auto">
               {breadcrumbs.map((crumb, index) => (
                 <span key={crumb.path} className="flex items-center gap-1">
                   {index > 0 && <span className="text-muted">/</span>}
