@@ -329,7 +329,7 @@ export default function FileManagerModal({
         if (event.target === event.currentTarget) onClose()
       }}
     >
-      <div className="flex h-[100dvh] w-full max-w-5xl flex-col overflow-hidden border-0 bg-elevated shadow-2xl sm:h-[min(92dvh,860px)] sm:rounded-lg sm:border">
+      <div className="flex h-[100dvh] w-full max-w-[1600px] flex-col overflow-hidden border-0 bg-elevated shadow-2xl sm:h-[94dvh] sm:rounded-lg sm:border">
         <div className="flex shrink-0 items-center gap-3 border-b border-border px-3 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] md:px-4 md:py-3">
           <FolderIcon width={18} height={18} className="shrink-0 text-accent" aria-hidden="true" />
           <div className="min-w-0 flex-1">

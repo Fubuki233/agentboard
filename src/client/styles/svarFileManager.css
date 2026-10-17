@@ -21,3 +21,11 @@
 .agentboard-svar .wx-theme {
   height: 100%;
 }
+
+/* The toolbar title shares a flex row with the search box and otherwise wraps
+   one CJK character per line. */
+.agentboard-svar .wx-toolbar .wx-name {
+  flex-shrink: 0;
+  margin-right: 12px;
+  white-space: nowrap;
+}
