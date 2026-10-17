@@ -288,23 +288,7 @@ export default function App({
       }
 
       if (message.type === 'sessions') {
-        // Detect status transitions for sound notifications before updating
         const currentSessions = useSessionStore.getState().sessions
-        const { soundOnPermission, soundOnIdle } = useSettingsStore.getState()
-
-        if (soundOnPermission || soundOnIdle) {
-          for (const nextSession of message.sessions) {
-            const prevSession = currentSessions.find((s) => s.id === nextSession.id)
-            if (prevSession && prevSession.status !== nextSession.status) {
-              if (prevSession.status !== 'permission' && nextSession.status === 'permission' && soundOnPermission) {
-                void playPermissionSound()
-              }
-              if (prevSession.status === 'working' && nextSession.status === 'waiting' && soundOnIdle) {
-                void playIdleSound()
-              }
-            }
-          }
-        }
 
         // Discard pending kills from a previous connection — the first
         // snapshot after reconnect is authoritative.  Uses getConnectionEpoch()
@@ -396,29 +380,15 @@ export default function App({
         }
       }
       if (message.type === 'session-update') {
-        // Detect status transitions for sound notifications
-        // Capture previous status BEFORE updating to ensure we have the old value
-        const currentSessions = useSessionStore.getState().sessions
-        const prevSession = currentSessions.find((s) => s.id === message.session.id)
-        const prevStatus = prevSession?.status
-        const nextStatus = message.session.status
-
         updateSession(message.session)
-
-        // Only play sounds for known sessions (skip new/unknown sessions)
-        if (prevStatus) {
-          const { soundOnPermission, soundOnIdle } = useSettingsStore.getState()
-
-          if (prevStatus !== 'permission' && nextStatus === 'permission' && soundOnPermission) {
-            void playPermissionSound()
-          }
-          if (prevStatus === 'working' && nextStatus === 'waiting' && soundOnIdle) {
-            void playIdleSound()
-          }
-        }
       }
       if (message.type === 'agent-notification') {
-        if (useSettingsStore.getState().notifyOnCompletion) notifyAgentEvent(message)
+        // Sounds follow the same server events as notifications: a finished
+        // turn from the agent log or a new input request, not status flips
+        const { soundOnPermission, soundOnIdle, notifyOnCompletion } = useSettingsStore.getState()
+        if (message.kind === 'permission' && soundOnPermission) void playPermissionSound()
+        if (message.kind === 'completion' && soundOnIdle) void playIdleSound()
+        if (notifyOnCompletion) notifyAgentEvent(message)
         return
       }
       if (message.type === 'session-created') {
