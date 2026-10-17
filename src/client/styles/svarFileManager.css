@@ -1,0 +1,23 @@
+/* Maps SVAR's Willow theme variables onto Agentboard's light/dark tokens.
+   Applied to every Willow root because SVAR portals menus and dialogs out of
+   the file manager container; the overriding font family also keeps the
+   CDN-hosted Open Sans/Roboto faces (blocked by CSP) from ever loading. */
+.wx-theme:is(.wx-willow-theme, .wx-willow-dark-theme) {
+  --wx-font-family: inherit;
+  --wx-color-primary: var(--accent);
+  --wx-color-primary-selected: color-mix(in srgb, var(--accent) 22%, transparent);
+  --wx-color-secondary-hover: color-mix(in srgb, var(--accent) 12%, transparent);
+  --wx-color-danger: var(--danger);
+  --wx-color-font: var(--text-primary);
+  --wx-color-font-alt: var(--text-secondary);
+  --wx-color-font-disabled: var(--text-muted);
+  --wx-background: var(--bg-elevated);
+  --wx-background-alt: var(--bg-surface);
+  --wx-background-hover: var(--bg-hover);
+  --wx-border-color: var(--border);
+  --wx-icon-color: var(--text-secondary);
+}
+
+.agentboard-svar .wx-theme {
+  height: 100%;
+}

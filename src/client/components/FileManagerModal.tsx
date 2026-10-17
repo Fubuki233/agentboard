@@ -1,40 +1,34 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import Uppy from '@uppy/core'
-import XHRUpload from '@uppy/xhr-upload'
-import Dashboard from '@uppy/react/dashboard'
-import enUS from '@uppy/locales/lib/en_US'
-import zhCN from '@uppy/locales/lib/zh_CN'
-import {
-  ArrowLeftIcon,
-  FolderIcon,
-  FolderPlusIcon,
-  RefreshIcon,
-  UploadIcon,
-  XCloseIcon,
-} from './LocalIcons'
-import type { ManagedFileEntry, ManagedFileListing, Session } from '@shared/types'
+// Session file manager: SVAR file explorer wired to the /api/files routes, with
+// lazy directory loading from "/" and Agentboard's own preview and path input.
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
+import { Filemanager, Willow, WillowDark } from '@svar-ui/react-filemanager'
+import type { IApi, IEntity, IParsedEntity } from '@svar-ui/react-filemanager'
+import { Locale } from '@svar-ui/react-core'
+import { cn as coreZh } from '@svar-ui/core-locales'
+import '@svar-ui/react-filemanager/all.css'
+import '../vendor/wx-icons/wx-icons.css'
+import '../styles/svarFileManager.css'
+import { FolderIcon, XCloseIcon } from './LocalIcons'
+import type { Session } from '@shared/types'
 import { useThemeStore } from '../stores/themeStore'
 import { useAppTranslation } from '../i18n/useAppTranslation'
-import FileManagerEntries from './FileManagerEntries'
 import FilePreviewModal, { fileUrl, type FilePreviewTarget, type ResolvedFileReference } from './FilePreviewModal'
 import FilePathInput from './FilePathInput'
+import FileManagerActions from './FileManagerActions'
 import { resolveTypedFileReference } from '../lib/typedFileReference'
-import { appPath } from '../lib/basePath'
+import { ancestorPaths, listingsToEntities, withFolderChain } from '../lib/svarFileTree'
+import { fileManagerWords, fileMenuOptions } from '../lib/svarFileManagerLocale'
+import {
+  createFolder,
+  deleteEntry,
+  downloadUrl,
+  listDirectory,
+  renameEntry,
+  uploadFile,
+  type FileApiContext,
+} from '../lib/fileManagerApi'
 
 export { formatFileSize } from '../lib/fileManagerFormat'
-
-interface UploadMeta extends Record<string, unknown> {
-  sessionId: string
-  systemUser: string
-  path: string
-}
-
-interface UploadResponse extends Record<string, unknown> {
-  ok?: boolean
-  name?: string
-  error?: string
-  message?: string
-}
 
 interface FileManagerModalProps {
   session: Session
@@ -43,24 +37,26 @@ interface FileManagerModalProps {
   onClose: () => void
 }
 
-type FileDialog =
-  | { type: 'folder'; value: string }
-  | { type: 'rename'; entry: ManagedFileEntry; value: string }
-  | { type: 'delete'; entry: ManagedFileEntry }
-  | null
-
-function apiQuery(sessionId: string, systemUser: string, path?: string): string {
-  const params = new URLSearchParams({ sessionId, systemUser })
-  if (path) params.set('path', path)
-  return params.toString()
+interface InitialTree {
+  data: IEntity[]
+  panels: NonNullable<ComponentProps<typeof Filemanager>['panels']>
 }
 
-async function responseError(response: Response, fallback: string): Promise<Error> {
-  try {
-    const payload = await response.json() as { message?: string; error?: string }
-    return new Error(payload.message || payload.error || fallback)
-  } catch {
-    return new Error(fallback)
+function message(error: unknown, fallback: string): string {
+  return error instanceof Error ? error.message : fallback
+}
+
+// Lists `target` and every ancestor so the tree is connected from "/" down.
+// Unreadable ancestors are bridged with folder stubs instead of failing.
+async function loadChain(ctx: FileApiContext, target: string) {
+  const listing = await listDirectory(ctx, target)
+  const ancestors = ancestorPaths(listing.path).slice(0, -1)
+  const parents = await Promise.all(ancestors.map((path) => listDirectory(ctx, path).catch(() => null)))
+  const listings = [...parents.filter((entry) => entry !== null), listing]
+  return {
+    path: listing.path,
+    truncated: listing.truncated,
+    entities: withFolderChain(listingsToEntities(listings), ancestorPaths(listing.path)),
   }
 }
 
@@ -72,53 +68,164 @@ export default function FileManagerModal({
 }: FileManagerModalProps) {
   const { t, i18n } = useAppTranslation()
   const theme = useThemeStore((state) => state.theme)
-  const [listing, setListing] = useState<ManagedFileListing | null>(null)
+  const ctx = useMemo<FileApiContext>(() => ({ sessionId: session.id, systemUser }), [session.id, systemUser])
+  const [initialTree, setInitialTree] = useState<InitialTree | null>(null)
   const [currentPath, setCurrentPath] = useState(session.projectPath)
-  const [loading, setLoading] = useState(true)
+  const [truncatedPaths, setTruncatedPaths] = useState<ReadonlySet<string>>(new Set())
   const [error, setError] = useState<string | null>(null)
-  const [dialog, setDialog] = useState<FileDialog>(null)
-  const [showUploader, setShowUploader] = useState(false)
   const [previewFile, setPreviewFile] = useState<FilePreviewTarget | null>(initialPreview)
-  const [mutating, setMutating] = useState(false)
-  const dialogInputRef = useRef<HTMLInputElement>(null)
-  const breadcrumbsRef = useRef<HTMLDivElement>(null)
+  const [selection, setSelection] = useState<IParsedEntity[]>([])
+  const apiRef = useRef<IApi | null>(null)
+  const ctxRef = useRef(ctx)
+  ctxRef.current = ctx
 
-  const [uppy] = useState(() => new Uppy<UploadMeta, UploadResponse>({
-    autoProceed: false,
-    allowMultipleUploadBatches: true,
-    restrictions: { maxFileSize: 200 * 1024 * 1024 },
-    meta: { sessionId: session.id, systemUser, path: session.projectPath },
-  }).use(XHRUpload, {
-    endpoint: appPath('/api/files/upload'),
-    fieldName: 'file',
-    formData: true,
-    allowedMetaFields: ['sessionId', 'systemUser', 'path'],
-  }))
-
-  const loadFiles = useCallback(async (path?: string) => {
-    const requestedPath = path || session.projectPath
-    setLoading(true)
-    setError(null)
-    try {
-      const response = await fetch(`/api/files?${apiQuery(session.id, systemUser, requestedPath)}`)
-      if (!response.ok) throw await responseError(response, t('files.loadFailed'))
-      const data = await response.json() as ManagedFileListing
-      setListing(data)
-      setCurrentPath(data.path)
-    } catch (loadError) {
-      setError(loadError instanceof Error ? loadError.message : t('files.loadFailed'))
-    } finally {
-      setLoading(false)
-    }
-  }, [session.id, session.projectPath, systemUser, t])
+  const markTruncated = useCallback((path: string, truncated: boolean) => {
+    setTruncatedPaths((previous) => {
+      if (previous.has(path) === truncated) return previous
+      const next = new Set(previous)
+      if (truncated) next.add(path)
+      else next.delete(path)
+      return next
+    })
+  }, [])
 
   useEffect(() => {
-    void loadFiles(session.projectPath)
-  }, [loadFiles, session.projectPath])
+    let cancelled = false
+    setInitialTree(null)
+    loadChain(ctx, session.projectPath).then((chain) => {
+      if (cancelled) return
+      markTruncated(chain.path, chain.truncated)
+      setCurrentPath(chain.path)
+      setInitialTree({ data: chain.entities, panels: [{ path: chain.path }] })
+    }).catch((loadError: unknown) => {
+      if (!cancelled) setError(message(loadError, t('files.loadFailed')))
+    })
+    return () => { cancelled = true }
+  }, [ctx, markTruncated, session.projectPath, t])
+
+  const provideListing = useCallback(async (path: string) => {
+    const api = apiRef.current
+    if (!api) return
+    const listing = await listDirectory(ctxRef.current, path)
+    markTruncated(listing.path, listing.truncated)
+    await api.exec('provide-data', { id: path, data: listingsToEntities([listing]) })
+  }, [markTruncated])
+
+  const navigateTo = useCallback(async (path: string) => {
+    const api = apiRef.current
+    if (!api) return
+    setError(null)
+    try {
+      // Load lazy ancestors top-down until the target appears in the tree.
+      const parents = ancestorPaths(path).slice(0, -1)
+      for (const parent of parents) {
+        const node = api.getFile(parent)
+        if (!node) break
+        if (node.lazy) await provideListing(parent)
+      }
+      const parent = parents.at(-1)
+      if (!api.getFile(path) && parent && api.getFile(parent)) await provideListing(parent)
+      if (!api.getFile(path)) throw new Error(t('files.loadFailed'))
+      await api.exec('set-path', { id: path })
+    } catch (navigateError) {
+      setError(message(navigateError, t('files.loadFailed')))
+    }
+  }, [provideListing, t])
+
+  const init = useCallback((api: IApi) => {
+    apiRef.current = api
+    const fail = (fallback: string) => (actionError: unknown) => {
+      setError(message(actionError, fallback))
+      return false
+    }
+
+    api.on('set-path', ({ id }) => setCurrentPath(id))
+    api.getReactiveState().panels?.subscribe((panels) => {
+      const { activePanel } = api.getState()
+      setSelection(panels?.[activePanel ?? 0]?._selected ?? [])
+    })
+    api.on('request-data', ({ id }) => {
+      provideListing(id).catch(fail(t('files.loadFailed')))
+    })
+    api.intercept('open-file', ({ id }) => {
+      const file = api.getFile(id)
+      if (file?.type === 'file') setPreviewFile({ path: id, name: file.name })
+      return false
+    })
+    api.intercept('download-file', ({ id }) => {
+      const link = document.createElement('a')
+      link.href = downloadUrl(ctxRef.current, id)
+      link.download = api.getFile(id)?.name ?? ''
+      link.click()
+      return false
+    })
+    api.intercept('create-file', async ({ file, parent }) => {
+      setError(null)
+      try {
+        if (file.file) await uploadFile(ctxRef.current, parent, file.file)
+        else if (file.type === 'folder') await createFolder(ctxRef.current, parent, file.name)
+        else return false
+        return true
+      } catch (createError) {
+        return fail(t(file.file ? 'files.uploadFailed' : 'files.createFailed'))(createError)
+      }
+    })
+    api.intercept('rename-file', async ({ id, name }) => {
+      setError(null)
+      try {
+        await renameEntry(ctxRef.current, id, name)
+        return true
+      } catch (renameError) {
+        return fail(t('files.renameFailed'))(renameError)
+      }
+    })
+    api.intercept('delete-files', async ({ ids }) => {
+      setError(null)
+      try {
+        for (const id of ids) await deleteEntry(ctxRef.current, id)
+        return true
+      } catch (deleteError) {
+        // Some items may already be gone; resync the folder instead of applying a partial delete.
+        const folder = api.getFile(ids[0])?.parent
+        if (typeof folder === 'string') void provideListing(folder).catch(() => {})
+        return fail(t('files.deleteFailed'))(deleteError)
+      }
+    })
+    // No copy/move endpoints yet; this also blocks drag-and-drop moves.
+    api.intercept('copy-files', () => false)
+    api.intercept('move-files', () => false)
+  }, [provideListing, t])
+
+  // api.exec resolves to undefined when an intercept rejected the action.
+  const run = useCallback(async (action: string, params: object) => {
+    const api = apiRef.current
+    return api ? (await api.exec(action, params)) !== undefined : false
+  }, [])
+
+  const actionHandlers = useMemo(() => ({
+    onUpload: (files: File[]) => {
+      for (const file of files) {
+        void run('create-file', {
+          file: { name: file.name, size: file.size, date: new Date(), file },
+          parent: currentPath,
+        })
+      }
+    },
+    onCreateFolder: (name: string) => run('create-file', {
+      file: { name, type: 'folder', date: new Date() },
+      parent: currentPath,
+    }),
+    onRename: (entity: IParsedEntity, name: string) => run('rename-file', { id: entity.id, name }),
+    onDelete: (entities: IParsedEntity[]) => run('delete-files', { ids: entities.map((entity) => entity.id) }),
+    onDownload: (entity: IParsedEntity) => { void run('download-file', { id: entity.id }) },
+  }), [currentPath, run])
 
   const resolveReference = useCallback(async (requestedPath: string): Promise<ResolvedFileReference> => {
     const response = await fetch(fileUrl('resolve', session.id, systemUser, requestedPath))
-    if (!response.ok) throw await responseError(response, t('files.resolveFailed'))
+    if (!response.ok) {
+      const payload = await response.json().catch(() => ({})) as { message?: string }
+      throw new Error(payload.message || t('files.resolveFailed'))
+    }
     return await response.json() as ResolvedFileReference
   }, [session.id, systemUser, t])
 
@@ -128,7 +235,7 @@ export default function FileManagerModal({
       if (!typed) return null
       if (typed.resolved.type === 'directory') {
         setPreviewFile(null)
-        await loadFiles(typed.resolved.path)
+        await navigateTo(typed.resolved.path)
       } else {
         setPreviewFile({
           path: typed.resolved.path,
@@ -139,25 +246,9 @@ export default function FileManagerModal({
       }
       return null
     } catch (openError) {
-      return openError instanceof Error ? openError.message : t('files.resolveFailed')
+      return message(openError, t('files.resolveFailed'))
     }
-  }, [currentPath, loadFiles, resolveReference, t])
-
-  useEffect(() => {
-    uppy.setMeta({ sessionId: session.id, systemUser, path: currentPath })
-  }, [currentPath, session.id, systemUser, uppy])
-
-  useEffect(() => {
-    uppy.setOptions({ locale: i18n.language.startsWith('zh') ? zhCN : enUS })
-  }, [i18n.language, uppy])
-
-  useEffect(() => {
-    const handleComplete = () => { void loadFiles(currentPath) }
-    uppy.on('complete', handleComplete)
-    return () => { uppy.off('complete', handleComplete) }
-  }, [currentPath, loadFiles, uppy])
-
-  useEffect(() => () => { uppy.destroy() }, [uppy])
+  }, [currentPath, navigateTo, resolveReference, t])
 
   useEffect(() => {
     const textarea = document.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement | null
@@ -172,81 +263,21 @@ export default function FileManagerModal({
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape') return
+      // SVAR's own dialogs and menus handle Escape themselves.
+      if (document.querySelector('.wx-modal, .wx-menu, [data-file-action-dialog]')) return
       event.preventDefault()
       if (previewFile) setPreviewFile(null)
-      else if (showUploader) setShowUploader(false)
-      else if (dialog) setDialog(null)
       else onClose()
     }
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
-  }, [dialog, onClose, previewFile, showUploader])
+  }, [onClose, previewFile])
 
-  useEffect(() => {
-    if (dialog?.type === 'folder' || dialog?.type === 'rename') {
-      requestAnimationFrame(() => dialogInputRef.current?.focus())
-    }
-  }, [dialog])
-
-  const breadcrumbs = useMemo(() => {
-    if (!listing) return []
-    let nextPath = ''
-    return [
-      { name: '/', path: '/' },
-      ...listing.path.split('/').filter(Boolean).map((name) => {
-        nextPath = `${nextPath}/${name}`
-        return { name, path: nextPath }
-      }),
-    ]
-  }, [listing])
-
-  useEffect(() => {
-    const element = breadcrumbsRef.current
-    if (element) element.scrollLeft = element.scrollWidth
-  }, [breadcrumbs])
-
-  const mutate = async (request: RequestInfo | URL, init: RequestInit, fallback: string) => {
-    setMutating(true)
-    setError(null)
-    try {
-      const response = await fetch(request, init)
-      if (!response.ok) throw await responseError(response, fallback)
-      setDialog(null)
-      await loadFiles(currentPath)
-    } catch (mutationError) {
-      setError(mutationError instanceof Error ? mutationError.message : fallback)
-    } finally {
-      setMutating(false)
-    }
-  }
-
-  const submitDialog = (event: React.FormEvent) => {
-    event.preventDefault()
-    if (!dialog) return
-    if (dialog.type === 'folder') {
-      const name = dialog.value.trim()
-      if (!name) return
-      void mutate('/api/files/folders', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId: session.id, systemUser, path: currentPath, name }),
-      }, t('files.createFailed'))
-      return
-    }
-    if (dialog.type === 'rename') {
-      const name = dialog.value.trim()
-      if (!name) return
-      void mutate('/api/files', {
-        method: 'PATCH',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sessionId: session.id, systemUser, path: dialog.entry.path, name }),
-      }, t('files.renameFailed'))
-      return
-    }
-    void mutate(`/api/files?${apiQuery(session.id, systemUser, dialog.entry.path)}`, {
-      method: 'DELETE',
-    }, t('files.deleteFailed'))
-  }
+  const words = useMemo(() => {
+    const fileManager = fileManagerWords(i18n.language)
+    return i18n.language.startsWith('zh') ? { ...coreZh, ...fileManager } : fileManager
+  }, [i18n.language])
+  const Theme = theme === 'dark' ? WillowDark : Willow
 
   return (
     <div
@@ -279,172 +310,36 @@ export default function FileManagerModal({
           </button>
         </div>
 
-        <div className="flex min-h-0 flex-1 flex-col">
-          <div className="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-2">
-            <button
-              type="button"
-              className="btn flex h-9 items-center gap-1.5 px-2"
-              onClick={() => listing?.parent && void loadFiles(listing.parent)}
-              disabled={!listing?.parent || loading}
-              title={t('files.up')}
-            >
-              <ArrowLeftIcon width={14} height={14} />
-              <span className="hidden sm:inline">{t('files.up')}</span>
-            </button>
-            <div ref={breadcrumbsRef} className="mobile-scroll-x order-last flex min-w-0 basis-full items-center gap-1 overflow-x-auto whitespace-nowrap text-xs text-secondary sm:order-none sm:min-w-[8rem] sm:flex-1 sm:basis-auto">
-              {breadcrumbs.map((crumb, index) => (
-                <span key={crumb.path} className="flex items-center gap-1">
-                  {index > 0 && <span className="text-muted">/</span>}
-                  <button
-                    type="button"
-                    className="max-w-[10rem] truncate rounded px-1.5 py-1 hover:bg-hover hover:text-primary"
-                    onClick={() => void loadFiles(crumb.path)}
-                    title={crumb.path}
-                  >
-                    {crumb.name}
-                  </button>
-                </span>
-              ))}
-            </div>
-            <button
-              type="button"
-              className="btn btn-primary flex h-9 items-center gap-1.5 px-2.5"
-              onClick={() => setShowUploader(true)}
-              disabled={loading || mutating}
-            >
-              <UploadIcon width={14} height={14} />
-              <span>{t('files.upload')}</span>
-            </button>
-            <button
-              type="button"
-              className="btn flex h-9 items-center gap-1.5 px-2"
-              onClick={() => setDialog({ type: 'folder', value: '' })}
-              disabled={loading || mutating}
-            >
-              <FolderPlusIcon width={14} height={14} />
-              <span className="hidden sm:inline">{t('files.newFolder')}</span>
-            </button>
-            <button
-              type="button"
-              className="btn h-9 w-9 p-0"
-              onClick={() => void loadFiles(currentPath)}
-              disabled={loading}
-              title={t('files.refresh')}
-              aria-label={t('files.refresh')}
-            >
-              <RefreshIcon width={14} height={14} className={loading ? 'animate-spin' : ''} />
-            </button>
+        {error && (
+          <div className="mx-3 mt-3 flex shrink-0 items-center justify-between gap-3 rounded border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger" role="alert">
+            <span>{error}</span>
+            <button type="button" className="underline" onClick={() => setError(null)}>{t('common.close')}</button>
           </div>
+        )}
 
-          {error && (
-            <div className="mx-3 mt-3 flex shrink-0 items-center justify-between gap-3 rounded border border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger" role="alert">
-              <span>{error}</span>
-              <button type="button" className="underline" onClick={() => setError(null)}>{t('common.close')}</button>
-            </div>
-          )}
-
-          <div className="mobile-scroll-y min-h-0 min-w-0 flex-1 overflow-y-auto overflow-x-hidden">
-            {loading && !listing ? (
-              <div className="flex h-full items-center justify-center text-sm text-muted">{t('files.loading')}</div>
-            ) : listing?.entries.length === 0 ? (
-              <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center text-sm text-muted">
-                <FolderIcon width={28} height={28} aria-hidden="true" />
-                {t('files.empty')}
-              </div>
-            ) : (
-              <FileManagerEntries
-                entries={listing?.entries ?? []}
-                sessionId={session.id}
-                systemUser={systemUser}
-                onOpenDirectory={(path) => void loadFiles(path)}
-                onPreview={(entry) => setPreviewFile({ path: entry.path, name: entry.name })}
-                onRename={(entry) => setDialog({ type: 'rename', entry, value: entry.name })}
-                onDelete={(entry) => setDialog({ type: 'delete', entry })}
-              />
-            )}
-          </div>
-          {listing?.truncated && (
-            <p className="shrink-0 border-t border-border px-3 py-2 text-[10px] text-muted">{t('files.truncated')}</p>
+        <div className="agentboard-svar min-h-0 min-w-0 flex-1" data-testid="svar-file-manager">
+          {initialTree ? (
+            <Theme fonts={false}>
+              <Locale words={words}>
+                <Filemanager
+                  data={initialTree.data}
+                  panels={initialTree.panels}
+                  mode="table"
+                  icons="simple"
+                  menuOptions={fileMenuOptions}
+                  init={init}
+                />
+              </Locale>
+            </Theme>
+          ) : !error && (
+            <div className="flex h-full items-center justify-center text-sm text-muted">{t('files.loading')}</div>
           )}
         </div>
+        {initialTree && <FileManagerActions selection={selection} {...actionHandlers} />}
+        {truncatedPaths.has(currentPath) && (
+          <p className="shrink-0 border-t border-border px-3 py-2 text-[10px] text-muted">{t('files.truncated')}</p>
+        )}
       </div>
-
-      {showUploader && (
-        <div
-          className="fixed inset-0 z-[80] flex items-center justify-center bg-black/55 p-3"
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="file-upload-title"
-          data-testid="file-upload-modal"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setShowUploader(false)
-          }}
-        >
-          <div className="w-full max-w-2xl overflow-hidden rounded-lg border border-border bg-elevated shadow-2xl">
-            <div className="flex items-center gap-3 border-b border-border px-4 py-3">
-              <UploadIcon width={17} height={17} className="text-accent" />
-              <h3 id="file-upload-title" className="flex-1 text-sm font-semibold text-primary">
-                {t('files.uploadTitle')}
-              </h3>
-              <button
-                type="button"
-                className="btn h-9 w-9 p-0"
-                onClick={() => setShowUploader(false)}
-                aria-label={t('common.close')}
-              >
-                <XCloseIcon width={16} height={16} />
-              </button>
-            </div>
-            <div className="bg-surface/50 p-2 md:p-3">
-              <Dashboard
-                uppy={uppy}
-                height={300}
-                width="100%"
-                theme={theme}
-                hidePauseResumeButton
-                proudlyDisplayPoweredByUppy
-                note={t('files.uploadNote')}
-              />
-            </div>
-          </div>
-        </div>
-      )}
-
-      {dialog && (
-        <div className="fixed inset-0 z-[80] flex items-center justify-center bg-black/50 p-4" role="presentation">
-          <form
-            className="w-full max-w-sm rounded-lg border border-border bg-elevated p-5 shadow-2xl"
-            onSubmit={submitDialog}
-            onMouseDown={(event) => event.stopPropagation()}
-          >
-            <h3 className="text-sm font-semibold text-primary">
-              {dialog.type === 'folder' ? t('files.newFolder') : dialog.type === 'rename' ? t('files.rename') : t('files.deleteTitle')}
-            </h3>
-            {dialog.type === 'delete' ? (
-              <p className="mt-3 text-sm text-secondary">{t('files.deleteConfirm', { name: dialog.entry.name })}</p>
-            ) : (
-              <input
-                ref={dialogInputRef}
-                className="mt-3 w-full rounded border border-border bg-surface px-3 py-2 text-sm text-primary outline-none focus:border-accent"
-                value={dialog.value}
-                onChange={(event) => setDialog({ ...dialog, value: event.target.value })}
-                aria-label={t('files.name')}
-                maxLength={255}
-              />
-            )}
-            <div className="mt-5 flex justify-end gap-2">
-              <button type="button" className="btn" onClick={() => setDialog(null)} disabled={mutating}>{t('common.cancel')}</button>
-              <button
-                type="submit"
-                className={dialog.type === 'delete' ? 'btn border-danger/40 bg-danger/10 text-danger hover:bg-danger/20' : 'btn btn-primary'}
-                disabled={mutating || (dialog.type !== 'delete' && !dialog.value.trim())}
-              >
-                {mutating ? t('common.loading') : dialog.type === 'delete' ? t('files.delete') : t('common.save')}
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
 
       {previewFile && (
         <FilePreviewModal
@@ -458,7 +353,7 @@ export default function FileManagerModal({
           onOpenPath={openTypedPath}
           onOpenDirectory={(directory) => {
             setPreviewFile(null)
-            void loadFiles(directory)
+            void navigateTo(directory)
           }}
         />
       )}
