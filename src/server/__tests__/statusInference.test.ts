@@ -311,6 +311,17 @@ describe('resize settle', () => {
     const prompt = `${screen({ cols: 78 })}\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No\nEsc to cancel`
     expect(poll(resized.nextCache, prompt, MEDIUM, 11_000).status).toBe('permission')
   })
+
+  test('a visible prompt redrawn at a new width stays permission', () => {
+    const menu = '\n\nDo you want to proceed?\n❯ 1. Yes\n  2. No\nEsc to cancel'
+    const first = poll(undefined, `${baseline}${menu}`, WIDE, 0)
+    const waiting = poll(first.nextCache, `${baseline}${menu}`, WIDE, 6_000)
+    expect(waiting.status).toBe('permission')
+    // Switching to the session resizes it; the agent rewraps everything above the menu
+    const command = ['⏺ Bash(python3 -c "import csv; rows = list(csv.DictReader(open(sales.csv)))")', '  This command requires approval']
+    const redrawn = `${screen({ cols: 40, paragraphs: command })}${menu}`
+    expect(poll(waiting.nextCache, redrawn, NARROW, 7_000).status).toBe('permission')
+  })
 })
 
 describe('view input hold', () => {

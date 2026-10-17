@@ -195,6 +195,8 @@ export function inferSessionStatus(args: InferSessionStatusArgs): InferSessionSt
   const { prev, next, now, workingGracePeriodMs, viewInputAt } = args
   const { content, width, height } = next
 
+  const hasPermissionPrompt = detectsPermissionPrompt(paneOutput(content))
+
   // Determine if content has meaningfully changed
   let contentChanged = false
   let resizeSettle: PaneCacheState['resizeSettle']
@@ -204,12 +206,12 @@ export function inferSessionStatus(args: InferSessionStatusArgs): InferSessionSt
       prev.resizeSettle && now < prev.resizeSettle.until ? prev.resizeSettle : undefined
     if (dimensionsChanged || activeSettle) {
       // Compare redraw frames against the content from before the first resize,
-      // so a blank mid-redraw capture cannot become the next poll's baseline
+      // so a blank mid-redraw capture cannot become the next poll's baseline.
+      // A prompt rewrapped to the new width is still the same prompt.
       const baseline = activeSettle?.baseline ?? prev.content
-      contentChanged = isMeaningfulResizeChange(
-        normalizeContent(baseline),
-        normalizeContent(content)
-      ).changed
+      contentChanged =
+        !hasPermissionPrompt &&
+        isMeaningfulResizeChange(normalizeContent(baseline), normalizeContent(content)).changed
       if (!contentChanged) {
         resizeSettle = dimensionsChanged
           ? { baseline, until: now + RESIZE_SETTLE_MS }
@@ -232,7 +234,7 @@ export function inferSessionStatus(args: InferSessionStatusArgs): InferSessionSt
   const lastChanged = contentChanged ? now : (prev?.lastChanged ?? now)
   const status = pickStatus({
     contentChanged,
-    hasPermissionPrompt: detectsPermissionPrompt(paneOutput(content)),
+    hasPermissionPrompt,
     firstSight: prev === undefined,
     inGracePeriod: hasEverChanged && now - lastChanged < workingGracePeriodMs,
     holdWorking,
