@@ -59,6 +59,8 @@
     "@dnd-kit/sortable": "^10.0.0",
     "@dnd-kit/utilities": "^3.2.2",
     "@fontsource-variable/jetbrains-mono": "^5.2.8",
+    "@svar-ui/filemanager-locales": "2.6.0",
+    "@svar-ui/react-core": "2.6.0",
     "@svar-ui/react-filemanager": "2.6.0",
     "@untitledui-icons/react": "^1.0.3",
     "@uppy/core": "^5.2.0",
