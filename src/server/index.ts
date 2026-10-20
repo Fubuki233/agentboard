@@ -113,6 +113,7 @@ import { TurnCompletionTracker } from './turnCompletionTracker'
 import { TurnLogStatus } from './turnLogStatus'
 import { parseScrollback, scrollbackCommands } from './terminal/scrollback'
 import { extractSessionModel } from './sessionModel'
+import { MAX_UPLOAD_REQUEST_BYTES } from '../shared/fileLimits'
 
 function checkPortAvailable(port: number): void {
   let result: ReturnType<typeof Bun.spawnSync>
@@ -2681,6 +2682,12 @@ function serverFetch(req: Request, server: Server<WSData>) {
     typeof server.requestIP === 'function' ? server.requestIP(req) : null
   requestClientKeys.set(req, requestIp?.address ?? 'unknown')
 
+  // Uploads go quiet while the server writes the file (over SSH for remote
+  // sessions), which can outlast Bun's default 10s idle timeout.
+  if (url.pathname === '/api/files/upload' && typeof server.timeout === 'function') {
+    server.timeout(req, 0)
+  }
+
   if (url.pathname === '/ws') {
     if (!auth.isOriginAllowed(req)) {
       return securityError('WebSocket origin is not allowed', 403)
@@ -2728,6 +2735,10 @@ function serverFetch(req: Request, server: Server<WSData>) {
 
   return app.fetch(req)
 }
+
+// Bun rejects larger bodies before routing (default 128 MB), so the cap must
+// cover the biggest upload any route accepts.
+const maxRequestBodySize = Math.max(MAX_UPLOAD_REQUEST_BYTES, config.pasteImageMaxBytes + 1024 * 1024)
 
 const websocketHandlers = {
   idleTimeout: 40,
@@ -2790,6 +2801,7 @@ Bun.serve<WSData>({
   port: config.port,
   hostname: config.hostname,
   ...tlsOptions,
+  maxRequestBodySize,
   fetch: serverFetch,
   websocket: websocketHandlers,
 })
@@ -2811,6 +2823,7 @@ if (config.hostname === '127.0.0.1') {
         port: config.port,
         hostname: detectedIp,
         ...tlsOptions,
+        maxRequestBodySize,
         fetch: serverFetch,
         websocket: websocketHandlers,
       })

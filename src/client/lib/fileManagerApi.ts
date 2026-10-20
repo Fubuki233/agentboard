@@ -1,10 +1,20 @@
 // Thin client for the session-scoped /api/files routes used by the file manager.
 import type { ManagedFileListing } from '@shared/types'
+import { MAX_FILE_TRANSFER_BYTES } from '@shared/fileLimits'
 import { appPath } from './basePath'
 
 export interface FileApiContext {
   sessionId: string
   systemUser: string
+}
+
+// Raised for files over the upload cap, whether caught locally or rejected
+// with 413 by the server or a proxy in front of it (whose body is not JSON).
+export class UploadTooLargeError extends Error {
+  constructor() {
+    super('File is too large')
+    this.name = 'UploadTooLargeError'
+  }
 }
 
 function query(ctx: FileApiContext, path?: string): string {
@@ -86,6 +96,7 @@ export function uploadFile(
   file: File,
   onProgress?: (loaded: number, total: number) => void
 ): Promise<void> {
+  if (file.size > MAX_FILE_TRANSFER_BYTES) return Promise.reject(new UploadTooLargeError())
   const form = new FormData()
   form.set('sessionId', ctx.sessionId)
   form.set('systemUser', ctx.systemUser)
@@ -99,6 +110,7 @@ export function uploadFile(
     }
     xhr.onload = () => {
       if (xhr.status >= 200 && xhr.status < 300) resolve()
+      else if (xhr.status === 413) reject(new UploadTooLargeError())
       else reject(new Error(errorMessage(xhr.responseText, 'Failed to upload')))
     }
     xhr.onerror = () => reject(new Error('Failed to upload'))

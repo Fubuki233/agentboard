@@ -28,6 +28,7 @@ import {
   moveEntries,
   renameEntry,
   uploadFile,
+  UploadTooLargeError,
   type FileApiContext,
 } from '../lib/fileManagerApi'
 
@@ -184,6 +185,10 @@ export default function FileManagerModal({
         else return false
         return true
       } catch (createError) {
+        if (createError instanceof UploadTooLargeError) {
+          setError(t('files.uploadTooLarge', { name: file.file?.name ?? file.name }))
+          return false
+        }
         return fail(t(file.file ? 'files.uploadFailed' : 'files.createFailed'))(createError)
       }
     })

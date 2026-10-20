@@ -4,13 +4,14 @@ import os from 'node:os'
 import type { Context, Hono } from 'hono'
 import type { ManagedFileEntry, ManagedFileListing, Session } from '../shared/types'
 import { describeFilePreview } from '../shared/filePreview'
+import { MAX_FILE_TRANSFER_BYTES, MAX_UPLOAD_REQUEST_BYTES } from '../shared/fileLimits'
 import { shellQuote } from './shellQuote'
 import { REMOTE_REFERENCE_SEARCH_PY, searchFileReference } from './fileReferenceSearch'
 import { REMOTE_TRANSFER_PY, TransferError, transferLocal, type TransferMode } from './fileTransfer'
 
 const MAX_FILE_ENTRIES = 500
 const MAX_TRANSFER_ITEMS = 1000
-const MAX_FILE_BYTES = 200 * 1024 * 1024
+const MAX_FILE_BYTES = MAX_FILE_TRANSFER_BYTES
 const MAX_TEXT_PREVIEW_BYTES = 1024 * 1024
 const MAX_BINARY_PREVIEW_BYTES = 20 * 1024 * 1024
 const REMOTE_TIMEOUT_MS = 120_000
@@ -552,7 +553,7 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
   app.post('/api/files/upload', async (c) => {
     try {
       const contentLength = Number(c.req.header('content-length'))
-      if (Number.isFinite(contentLength) && contentLength > MAX_FILE_BYTES + 1024 * 1024) {
+      if (Number.isFinite(contentLength) && contentLength > MAX_UPLOAD_REQUEST_BYTES) {
         throw new FileManagerError('too_large', 'File is too large', 413)
       }
       const form = await c.req.formData()
