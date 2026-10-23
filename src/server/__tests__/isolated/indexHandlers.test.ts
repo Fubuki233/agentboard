@@ -4746,6 +4746,67 @@ describe('server fetch handlers', () => {
     expect(sshCalls.some((command) => command.includes('sr@127.0.0.1'))).toBe(true)
   })
 
+  test('creates folders for a routed system user over ssh', async () => {
+    configState.systemUsers = ['test-user', 'sr']
+    const sshCalls: string[][] = []
+    let sshResponse: { exitCode: number; stdout: string; stderr: string } = {
+      exitCode: 0,
+      stdout: JSON.stringify({ path: '/home/sr/work/fresh' }),
+      stderr: '',
+    }
+    spawnSyncImpl = ((...args: Parameters<typeof Bun.spawnSync>) => {
+      const command = Array.isArray(args[0]) ? args[0] : [String(args[0])]
+      if (command[0] === 'ssh') {
+        sshCalls.push(command as string[])
+        return {
+          exitCode: sshResponse.exitCode,
+          stdout: Buffer.from(sshResponse.stdout),
+          stderr: Buffer.from(sshResponse.stderr),
+        } as ReturnType<typeof Bun.spawnSync>
+      }
+      return {
+        exitCode: 0,
+        stdout: Buffer.from(''),
+        stderr: Buffer.from(''),
+      } as ReturnType<typeof Bun.spawnSync>
+    }) as typeof Bun.spawnSync
+    const { serveOptions } = await loadIndex()
+    const fetchHandler = serveOptions.fetch
+    if (!fetchHandler) throw new Error('Fetch handler not configured')
+    const server = {} as Bun.Server<unknown>
+    const post = () => fetchHandler.call(
+      server,
+      new Request('http://localhost/api/directories', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ systemUser: 'sr', path: '/home/sr/work', name: 'fresh' }),
+      }),
+      server
+    )
+
+    const created = await post()
+    expect(created?.status).toBe(201)
+    expect(await created?.json()).toEqual({ path: '/home/sr/work/fresh' })
+    const sshCommand = sshCalls.at(-1) ?? []
+    expect(sshCommand).toContain('sr@127.0.0.1')
+    expect(sshCommand.at(-1)?.endsWith(' /home/sr/work fresh')).toBe(true)
+
+    sshResponse = {
+      exitCode: 0,
+      stdout: JSON.stringify({ error: 'forbidden', message: 'Path must stay within your home directory' }),
+      stderr: '',
+    }
+    expect((await post())?.status).toBe(403)
+
+    sshResponse = { exitCode: 255, stdout: '', stderr: 'ssh: connect failed' }
+    const failed = await post()
+    expect(failed?.status).toBe(500)
+    expect(await failed?.json()).toMatchObject({ message: 'ssh: connect failed' })
+
+    sshResponse = { exitCode: 0, stdout: 'garbage', stderr: '' }
+    expect(await (await post())?.json()).toMatchObject({ message: 'Invalid directory response' })
+  })
+
   test('protects API routes and issues a usable login session', async () => {
     configState.authPasswordHash = await Bun.password.hash('correct horse battery staple', {
       algorithm: 'argon2id',

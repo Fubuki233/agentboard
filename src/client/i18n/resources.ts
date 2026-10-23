@@ -148,6 +148,9 @@ export const resources = {
         truncated: 'Showing first 200 directories.',
         recent: 'Recent',
         noRecent: 'No recent paths yet.',
+        newFolder: 'New folder',
+        newFolderPlaceholder: 'Folder name',
+        createFailed: 'Failed to create folder',
       },
       files: {
         title: 'File manager',
@@ -526,6 +529,9 @@ export const resources = {
         truncated: '仅显示前 200 个目录。',
         recent: '最近使用',
         noRecent: '还没有最近使用的路径。',
+        newFolder: '新建文件夹',
+        newFolderPlaceholder: '文件夹名称',
+        createFailed: '创建文件夹失败',
       },
       files: {
         title: '文件管理',

@@ -94,8 +94,12 @@ export interface DirectoryListing {
 }
 
 export interface DirectoryErrorResponse {
-  error: 'invalid_path' | 'forbidden' | 'not_found' | 'internal_error'
+  error: 'invalid_path' | 'forbidden' | 'not_found' | 'conflict' | 'internal_error'
   message: string
+}
+
+export interface DirectoryCreateResponse {
+  path: string
 }
 
 export type ManagedFileKind = 'file' | 'directory'

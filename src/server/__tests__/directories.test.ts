@@ -25,6 +25,14 @@ const originalConsoleError = console.error
 const originalProcessOn = processAny.on
 const originalProcessExit = processAny.exit
 const originalDbPath = process.env.AGENTBOARD_DB_PATH
+// A developer shell may export deployment settings (auth, allowed hosts,
+// system users); these tests expect a default local, unauthenticated server.
+const isolatedEnvKeys = Object.keys(process.env).filter((key) =>
+  key.startsWith('AGENTBOARD_') && key !== 'AGENTBOARD_DB_PATH'
+)
+const originalIsolatedEnv = Object.fromEntries(
+  isolatedEnvKeys.map((key) => [key, process.env[key]])
+)
 
 let tempDbPath: string | null = null
 
@@ -76,6 +84,9 @@ beforeAll(() => {
     .slice(2, 8)}`
   tempDbPath = path.join(os.tmpdir(), `agentboard-${suffix}.db`)
   process.env.AGENTBOARD_DB_PATH = tempDbPath
+  for (const key of isolatedEnvKeys) {
+    delete process.env[key]
+  }
 })
 
 beforeEach(() => {
@@ -102,6 +113,7 @@ beforeEach(() => {
 })
 
 afterAll(async () => {
+  Object.assign(process.env, originalIsolatedEnv)
   if (originalDbPath === undefined) {
     delete process.env.AGENTBOARD_DB_PATH
   } else {
@@ -228,5 +240,72 @@ describe('GET /api/directories', () => {
     expect(response.status).toBe(400)
     const payload = (await response.json()) as DirectoryErrorResponse
     expect(payload.error).toBe('invalid_path')
+  })
+})
+
+async function postDirectory(body: unknown) {
+  const { fetch } = await loadIndex()
+  if (!fetch) {
+    throw new Error('Fetch handler not configured')
+  }
+  const server = {} as Bun.Server<unknown>
+  const response = await fetch.call(
+    server,
+    new Request('http://localhost/api/directories', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: typeof body === 'string' ? body : JSON.stringify(body),
+    }),
+    server
+  )
+  if (!response) {
+    throw new Error('Expected response from directory handler')
+  }
+  return response
+}
+
+describe('POST /api/directories', () => {
+  test('creates a folder and returns its path', async () => {
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'agentboard-dir-'))
+    try {
+      const response = await postDirectory({ path: tempRoot, name: ' fresh ' })
+      expect(response.status).toBe(201)
+      expect(await response.json()).toEqual({ path: path.join(tempRoot, 'fresh') })
+      expect((await fs.stat(path.join(tempRoot, 'fresh'))).isDirectory()).toBe(true)
+    } finally {
+      await fs.rm(tempRoot, { recursive: true, force: true })
+    }
+  })
+
+  test('returns 409 when the name is taken', async () => {
+    const tempRoot = await fs.mkdtemp(path.join(os.tmpdir(), 'agentboard-dir-'))
+    try {
+      await fs.mkdir(path.join(tempRoot, 'taken'))
+      const response = await postDirectory({ path: tempRoot, name: 'taken' })
+      expect(response.status).toBe(409)
+      expect(((await response.json()) as DirectoryErrorResponse).error).toBe('conflict')
+    } finally {
+      await fs.rm(tempRoot, { recursive: true, force: true })
+    }
+  })
+
+  test('rejects invalid bodies, paths and names with 400', async () => {
+    expect((await postDirectory('not json')).status).toBe(400)
+    expect((await postDirectory({ name: 'x' })).status).toBe(400)
+    expect((await postDirectory({ path: 'a'.repeat(5000), name: 'x' })).status).toBe(400)
+    expect((await postDirectory({ path: os.tmpdir(), name: '../x' })).status).toBe(400)
+  })
+
+  test('returns 404 for a missing parent', async () => {
+    const response = await postDirectory({
+      path: path.join(os.tmpdir(), 'agentboard-missing-dir'),
+      name: 'x',
+    })
+    expect(response.status).toBe(404)
+  })
+
+  test('returns 403 for a system user that is not allowed', async () => {
+    const response = await postDirectory({ path: os.tmpdir(), name: 'x', systemUser: 'root' })
+    expect(response.status).toBe(403)
   })
 })

@@ -98,6 +98,12 @@ import {
   parseResolvedSystemUserPath,
   REMOTE_SYSTEM_USER_PATH_RESOLVE_SCRIPT,
 } from './systemUserPaths'
+import {
+  createLocalDirectory,
+  directoryErrorStatus,
+  REMOTE_DIRECTORY_CREATE_SCRIPT,
+  type DirectoryCreateResult,
+} from './directoryCreate'
 import { registerFileManagerRoutes } from './fileManager'
 import { registerSlotRoutes } from './slotRoutes'
 import {
@@ -2303,6 +2309,71 @@ app.get('/api/directories', async (c) => {
 
   return c.json(response)
 })
+async function createDirectoryForSystemUser(
+  username: string,
+  parentPath: string,
+  name: string
+): Promise<DirectoryCreateResult> {
+  const result = await runRemoteSsh(
+    getSystemUserSshTarget(username),
+    `python3 -c ${shellQuote(REMOTE_DIRECTORY_CREATE_SCRIPT)} ${shellQuote(parentPath)} ${shellQuote(name)}`,
+    username
+  )
+  if (result.exitCode !== 0) {
+    return {
+      error: 'internal_error',
+      message: result.stderr.trim() || 'Unable to create folder',
+    }
+  }
+  try {
+    return JSON.parse(result.stdout) as DirectoryCreateResult
+  } catch {
+    return { error: 'internal_error', message: 'Invalid directory response' }
+  }
+}
+
+app.post('/api/directories', async (c) => {
+  let body: { path?: unknown; name?: unknown; systemUser?: unknown }
+  try {
+    body = await c.req.json()
+  } catch {
+    const payload: DirectoryErrorResponse = {
+      error: 'invalid_path',
+      message: 'Invalid request body',
+    }
+    return c.json(payload, 400)
+  }
+  const systemUser = resolveAllowedSystemUser(
+    typeof body.systemUser === 'string' ? body.systemUser : undefined
+  )
+  if (!systemUser) {
+    const payload: DirectoryErrorResponse = {
+      error: 'forbidden',
+      message: 'System user is not allowed',
+    }
+    return c.json(payload, 403)
+  }
+
+  const parentPath = typeof body.path === 'string' ? body.path.trim() : ''
+  const name = typeof body.name === 'string' ? body.name.trim() : ''
+  if (!parentPath || parentPath.length > MAX_FIELD_LENGTH) {
+    const payload: DirectoryErrorResponse = {
+      error: 'invalid_path',
+      message: parentPath ? 'Path too long' : 'Path is required',
+    }
+    return c.json(payload, 400)
+  }
+
+  const result = systemUser === config.localSystemUser
+    ? await createLocalDirectory(parentPath, name)
+    : await createDirectoryForSystemUser(systemUser, parentPath, name)
+  if ('error' in result) {
+    return c.json(result, directoryErrorStatus(result.error))
+  }
+  logger.info('directory_created', { path: result.path, systemUser })
+  return c.json(result, 201)
+})
+
 
 registerFileManagerRoutes(app, {
   getSession: (sessionId) => registry.get(sessionId),

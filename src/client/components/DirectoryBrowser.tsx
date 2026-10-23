@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import type { DirectoryListing } from '@shared/types'
+import type { DirectoryCreateResponse, DirectoryListing } from '@shared/types'
 import { FolderIcon } from '@untitledui-icons/react/line'
+import { FolderPlusIcon } from './LocalIcons'
 import {
   resolveSystemUserPathPreferences,
   useSettingsStore,
@@ -24,6 +25,10 @@ export function DirectoryBrowser({
   const [error, setError] = useState<string | null>(null)
   const [loading, setLoading] = useState(true)
   const [highlightIndex, setHighlightIndex] = useState(-1)
+  // null = not creating; otherwise the folder name being typed.
+  const [newFolderName, setNewFolderName] = useState<string | null>(null)
+  const [newFolderError, setNewFolderError] = useState<string | null>(null)
+  const [creatingFolder, setCreatingFolder] = useState(false)
   const abortRef = useRef<AbortController | null>(null)
   const legacyRecentPaths = useSettingsStore((state) => state.recentPaths)
   const systemUserPaths = useSettingsStore((state) => state.systemUserPaths)
@@ -93,9 +98,54 @@ export function DirectoryBrowser({
   const directories = listing?.directories ?? []
   const displayPath = listing?.path || currentPath
   const parentPath = listing?.parent
+  const isNamingFolder = newFolderName !== null
+
+  const cancelNewFolder = useCallback(() => {
+    setNewFolderName(null)
+    setNewFolderError(null)
+  }, [])
+
+  const submitNewFolder = useCallback(async () => {
+    const name = newFolderName?.trim() ?? ''
+    if (!name || !listing || creatingFolder) return
+    setCreatingFolder(true)
+    setNewFolderError(null)
+    try {
+      const response = await fetch('/api/directories', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          path: listing.path,
+          name,
+          ...(selectedSystemUser ? { systemUser: selectedSystemUser } : {}),
+        }),
+      })
+      const payload = (await response.json().catch(() => ({}))) as
+        Partial<DirectoryCreateResponse> & { message?: string }
+      if (!response.ok || !payload.path) {
+        throw new Error(payload.message || t('directory.createFailed'))
+      }
+      setNewFolderName(null)
+      fetchListing(payload.path)
+    } catch (createError) {
+      setNewFolderError((createError as Error).message || t('directory.createFailed'))
+    } finally {
+      setCreatingFolder(false)
+    }
+  }, [creatingFolder, fetchListing, listing, newFolderName, selectedSystemUser, t])
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {
+      // While naming a folder, Escape only closes the name form and the other
+      // keys belong to the input (Backspace/Enter must not navigate).
+      if (isNamingFolder) {
+        if (event.key === 'Escape') {
+          event.preventDefault()
+          cancelNewFolder()
+        }
+        return
+      }
+
       if (event.key === 'Escape') {
         event.preventDefault()
         onCancel()
@@ -146,10 +196,12 @@ export function DirectoryBrowser({
     window.addEventListener('keydown', handleKeyDown)
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [
+    cancelNewFolder,
     directories,
     displayPath,
     fetchListing,
     highlightIndex,
+    isNamingFolder,
     loading,
     onCancel,
     onSelect,
@@ -188,7 +240,67 @@ export function DirectoryBrowser({
           >
             {displayPath}
           </div>
+          <button
+            type="button"
+            className="btn flex items-center gap-1"
+            onClick={() => {
+              setNewFolderName('')
+              setNewFolderError(null)
+            }}
+            disabled={loading || !listing || isNamingFolder}
+            data-testid="directory-new-folder"
+          >
+            <FolderPlusIcon width={14} height={14} aria-hidden="true" />
+            {t('directory.newFolder')}
+          </button>
         </div>
+
+        {isNamingFolder ? (
+          <form
+            className="mt-3"
+            onSubmit={(event) => {
+              event.preventDefault()
+              void submitNewFolder()
+            }}
+            data-testid="directory-new-folder-form"
+          >
+            <div className="flex gap-2">
+              <input
+                autoFocus
+                value={newFolderName}
+                onChange={(event) => {
+                  setNewFolderName(event.target.value)
+                  setNewFolderError(null)
+                }}
+                placeholder={t('directory.newFolderPlaceholder')}
+                aria-label={t('directory.newFolderPlaceholder')}
+                className="input min-w-0 flex-1 text-xs"
+                disabled={creatingFolder}
+                data-testid="directory-new-folder-input"
+              />
+              <button
+                type="submit"
+                className="btn btn-primary"
+                disabled={creatingFolder || !newFolderName.trim()}
+              >
+                {t('common.create')}
+              </button>
+              <button
+                type="button"
+                className="btn"
+                onClick={cancelNewFolder}
+                disabled={creatingFolder}
+              >
+                {t('common.cancel')}
+              </button>
+            </div>
+            {newFolderError ? (
+              <p className="mt-2 text-xs text-danger" data-testid="directory-new-folder-error">
+                {newFolderError}
+              </p>
+            ) : null}
+          </form>
+        ) : null}
 
         <div className="mt-3 max-h-60 overflow-y-auto border border-border bg-surface">
           {loading ? (
