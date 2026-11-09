@@ -136,7 +136,7 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
   const containerRef = useRef<HTMLDivElement>(null)
   const [compass] = useState(createDockCompass)
   const theme = useMemo<DockviewTheme>(
-    () => ({ name: 'agentboard', className: 'dockview-theme-agentboard', colorScheme, gap: 6 }),
+    () => ({ name: 'agentboard', className: 'dockview-theme-agentboard', colorScheme, gap: 8 }),
     [colorScheme]
   )
 

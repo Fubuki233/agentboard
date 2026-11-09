@@ -753,9 +753,41 @@ body {
   --dv-paneview-header-border-color: var(--border);
   --dv-drag-over-background-color: color-mix(in srgb, var(--accent) 26%, transparent);
   --dv-drag-over-border-color: var(--accent);
-  --dv-active-sash-color: var(--accent);
+  --dv-active-sash-color: transparent;
   --dv-sash-color: transparent;
   --dv-background-color: var(--bg-base);
+}
+
+/* The handles reach past the gap, so a near miss still grabs. Only the middle lights up. */
+.dockview-theme-agentboard .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash {
+  transform: translateX(-5px);
+  width: 14px;
+}
+
+.dockview-theme-agentboard .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash {
+  height: 14px;
+  transform: translateY(-5px);
+}
+
+.dockview-theme-agentboard .dv-split-view-container > .dv-sash-container > .dv-sash::after {
+  background: var(--accent);
+  content: "";
+  opacity: 0;
+  position: absolute;
+  transition: opacity 0.1s;
+}
+
+.dockview-theme-agentboard .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash::after {
+  inset: 0 5px;
+}
+
+.dockview-theme-agentboard .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash::after {
+  inset: 5px 0;
+}
+
+.dockview-theme-agentboard .dv-split-view-container > .dv-sash-container > .dv-sash:hover::after,
+.dockview-theme-agentboard .dv-split-view-container > .dv-sash-container > .dv-sash:active::after {
+  opacity: 1;
 }
 
 .dockview-theme-agentboard .dv-groupview {
