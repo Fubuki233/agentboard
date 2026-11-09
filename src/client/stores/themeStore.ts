@@ -28,11 +28,11 @@ export const useThemeStore = create<ThemeState>()(
 // Terminal theme configurations for xterm.js
 export const terminalThemes = {
   dark: {
-    background: '#2d2d2d',
-    foreground: '#d4d4d4',
-    cursor: '#3b82f6',
-    cursorAccent: '#2d2d2d',
-    selectionBackground: 'rgba(59, 130, 246, 0.35)',
+    background: '#0b0b0f',
+    foreground: '#e6e6e6',
+    cursor: '#d6d876',
+    cursorAccent: '#0b0b0f',
+    selectionBackground: 'rgba(214, 216, 118, 0.3)',
     selectionForeground: '#ffffff',
     black: '#808080',
     red: '#f87171',

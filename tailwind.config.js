@@ -21,6 +21,8 @@ export default {
         waiting: 'var(--waiting)',
         danger: 'var(--danger)',
         accent: 'var(--accent)',
+        'accent-foreground': 'var(--accent-foreground)',
+        sidebar: 'var(--sidebar)',
       },
     },
   },

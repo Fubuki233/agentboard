@@ -1,0 +1,52 @@
+/**
+ * sessionBoard.ts - Pure rules that place sessions into kanban columns.
+ * Columns follow live session status, so cards are never dragged between them.
+ */
+import type { Session } from '@shared/types'
+import { isApprovalPromptText, quickReplyKey } from '@shared/quickReply'
+
+export type BoardColumn = 'attention' | 'running' | 'review' | 'idle'
+
+export const BOARD_COLUMNS: BoardColumn[] = ['attention', 'running', 'review', 'idle']
+
+export function getBoardColumn(status: Session['status'], isUnread: boolean): BoardColumn {
+  if (status === 'permission') return 'attention'
+  if (status === 'working') return 'running'
+  return isUnread ? 'review' : 'idle'
+}
+
+export function groupSessionsByColumn(
+  sessions: Session[],
+  unreadIds: readonly string[]
+): Record<BoardColumn, Session[]> {
+  const unread = new Set(unreadIds)
+  const groups: Record<BoardColumn, Session[]> = { attention: [], running: [], review: [], idle: [] }
+  for (const session of sessions) {
+    groups[getBoardColumn(session.status, unread.has(session.id))].push(session)
+  }
+  for (const column of BOARD_COLUMNS) {
+    groups[column].sort((a, b) => Date.parse(b.lastActivity) - Date.parse(a.lastActivity))
+  }
+  return groups
+}
+
+/** True only for unambiguous yes/no approvals the server can answer safely. */
+export function canQuickReply(session: Session): boolean {
+  return (
+    session.status === 'permission' &&
+    session.remote !== true &&
+    quickReplyKey(session.agentType, 'allow') !== null &&
+    isApprovalPromptText(session.activitySummary)
+  )
+}
+
+/** Sidebar and board grouping: project folder name, keeping first-seen order. */
+export function groupSessionsByProject(sessions: Session[]): Array<{ project: string; sessions: Session[] }> {
+  const groups = new Map<string, Session[]>()
+  for (const session of sessions) {
+    const list = groups.get(session.projectPath)
+    if (list) list.push(session)
+    else groups.set(session.projectPath, [session])
+  }
+  return Array.from(groups, ([project, items]) => ({ project, sessions: items }))
+}

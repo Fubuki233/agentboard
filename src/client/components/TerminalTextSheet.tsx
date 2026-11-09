@@ -61,7 +61,7 @@ export default function TerminalTextSheet({ text, fontFamily, onClose }: Termina
         <button
           type="button"
           onClick={handleCopyAll}
-          className="flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-accent px-3 text-sm font-medium text-white active:scale-95 transition-transform"
+          className="flex h-9 shrink-0 items-center gap-1.5 rounded-md bg-accent px-3 text-sm font-medium text-accent-foreground active:scale-95 transition-transform"
         >
           <Copy01Icon width={16} height={16} />
           {copied ? t('header.copied') : t('terminal.copyAll')}

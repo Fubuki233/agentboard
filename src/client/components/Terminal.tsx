@@ -1363,7 +1363,7 @@ export default function Terminal({
           {/* New session button - mobile only (desktop has it in header) */}
           <button
             onClick={onNewSession}
-            className="flex size-[44px] items-center justify-center rounded bg-accent text-white transition-all hover:bg-accent/90 active:scale-95 md:hidden"
+            className="flex size-[44px] items-center justify-center rounded bg-accent text-accent-foreground transition-all hover:bg-accent/90 active:scale-95 md:hidden"
             title={`${t('terminal.newSession')} (${modDisplay}N)`}
             aria-label={t('terminal.newSession')}
           >
@@ -1554,7 +1554,7 @@ export default function Terminal({
             <button
               type="button"
               onClick={copyPendingClipboardOffer}
-              className="flex h-8 shrink-0 items-center justify-center gap-1.5 rounded bg-accent px-2.5 text-xs font-medium text-white hover:bg-accent/90 active:scale-95 transition-all"
+              className="flex h-8 shrink-0 items-center justify-center gap-1.5 rounded bg-accent px-2.5 text-xs font-medium text-accent-foreground hover:bg-accent/90 active:scale-95 transition-all"
               title={t('terminal.copySelection')}
               aria-label={t('terminal.copySelection')}
             >

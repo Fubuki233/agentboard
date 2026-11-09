@@ -102,7 +102,7 @@ export default function Header({
         )}
         <button
           onClick={onNewSession}
-          className="flex h-7 w-7 items-center justify-center rounded bg-accent text-white hover:bg-accent/90 active:scale-95 transition-all"
+          className="flex h-7 w-7 items-center justify-center rounded bg-accent text-accent-foreground hover:bg-accent/90 active:scale-95 transition-all"
           title={t('header.newSessionShortcut', { shortcut: `${modDisplay}N` })}
           aria-label={t('header.newSession')}
         >

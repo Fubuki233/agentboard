@@ -69,28 +69,30 @@
   color-scheme: dark;
 
   /* Base surfaces */
-  --bg-base: #0a0a0a;
-  --bg-elevated: #111111;
-  --bg-surface: #161616;
-  --bg-hover: #1c1c1c;
+  --bg-base: #0b0b0f;
+  --bg-elevated: #121216;
+  --bg-surface: #1a1a1f;
+  --bg-hover: #2a2a1f;
 
   /* Text */
-  --text-primary: #e5e5e5;
-  --text-secondary: #a3a3a3;
-  --text-muted: #737373;
+  --text-primary: #e6e6e6;
+  --text-secondary: #868f97;
+  --text-muted: #868f97;
 
   /* Borders */
-  --border: #262626;
-  --border-subtle: #1a1a1a;
+  --border: #232323;
+  --border-subtle: #1a1a1f;
 
   /* Status colors */
-  --working: #22c55e;
-  --approval: #f59e0b;
-  --waiting: #3b82f6;
-  --danger: #ef4444;
+  --working: #479ffa;
+  --approval: #a855f7;
+  --waiting: #4ebe96;
+  --danger: #ff5c5c;
 
   /* Accent */
-  --accent: #3b82f6;
+  --accent: #d6d876;
+  --accent-foreground: #0b0b0f;
+  --sidebar: #0e0e12;
 
   /* Markdown syntax highlighting */
   --syntax-comment: #8b949e;
@@ -107,28 +109,30 @@
   color-scheme: light;
 
   /* Base surfaces */
-  --bg-base: #fafafa;
+  --bg-base: #f2f2ed;
   --bg-elevated: #ffffff;
-  --bg-surface: #f5f5f5;
-  --bg-hover: #e5e5e5;
+  --bg-surface: #edede8;
+  --bg-hover: #efefe0;
 
   /* Text */
-  --text-primary: #171717;
-  --text-secondary: #525252;
-  --text-muted: #737373;
+  --text-primary: #0b0b0f;
+  --text-secondary: #5c6974;
+  --text-muted: #5c6974;
 
   /* Borders */
-  --border: #e5e5e5;
-  --border-subtle: #f0f0f0;
+  --border: #deded9;
+  --border-subtle: #e8e8e3;
 
   /* Status colors - slightly darker for light bg */
-  --working: #16a34a;
-  --approval: #d97706;
-  --waiting: #2563eb;
-  --danger: #dc2626;
+  --working: #479ffa;
+  --approval: #a855f7;
+  --waiting: #4ebe96;
+  --danger: #d84f68;
 
   /* Accent */
-  --accent: #2563eb;
+  --accent: #a5a66a;
+  --accent-foreground: #0b0b0f;
+  --sidebar: #ffffff;
 
   /* Markdown syntax highlighting */
   --syntax-comment: #6e7781;

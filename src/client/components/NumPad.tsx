@@ -273,7 +273,7 @@ export default function NumPad({
                         select-none
                         transition-all duration-75
                         ${activeNum === num
-                          ? 'bg-accent text-white scale-110'
+                          ? 'bg-accent text-accent-foreground scale-110'
                           : 'bg-white/90 text-gray-800'}
                       `}
                       style={{

@@ -721,7 +721,7 @@ export default function TerminalControls({
                 type="button"
                 onClick={handlePasteSubmit}
                 disabled={isUploading}
-                className="px-4 py-2 text-sm font-medium bg-accent text-white rounded-md active:scale-95 transition-transform disabled:opacity-50"
+                className="px-4 py-2 text-sm font-medium bg-accent text-accent-foreground rounded-md active:scale-95 transition-transform disabled:opacity-50"
               >
                 {t('terminal.send')}
               </button>

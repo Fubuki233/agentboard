@@ -280,7 +280,7 @@ export default function FilePreviewModal({
             <div className="flex rounded-md border border-border bg-base p-0.5">
               <button
                 type="button"
-                className={`rounded px-3 py-1 text-xs transition-colors ${markdownView === 'reader' ? 'bg-accent text-white' : 'text-muted hover:text-primary'}`}
+                className={`rounded px-3 py-1 text-xs transition-colors ${markdownView === 'reader' ? 'bg-accent text-accent-foreground' : 'text-muted hover:text-primary'}`}
                 onClick={() => setMarkdownView('reader')}
                 aria-pressed={markdownView === 'reader'}
               >
@@ -288,7 +288,7 @@ export default function FilePreviewModal({
               </button>
               <button
                 type="button"
-                className={`rounded px-3 py-1 text-xs transition-colors ${markdownView === 'source' ? 'bg-accent text-white' : 'text-muted hover:text-primary'}`}
+                className={`rounded px-3 py-1 text-xs transition-colors ${markdownView === 'source' ? 'bg-accent text-accent-foreground' : 'text-muted hover:text-primary'}`}
                 onClick={() => setMarkdownView('source')}
                 aria-pressed={markdownView === 'source'}
               >

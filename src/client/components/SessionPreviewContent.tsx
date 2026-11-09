@@ -794,7 +794,7 @@ export default function SessionPreviewContent({
             onClick={() => setViewMode('messages')}
             className={`rounded px-2.5 py-1 text-xs transition-colors ${
               viewMode === 'messages'
-                ? 'bg-accent text-white'
+                ? 'bg-accent text-accent-foreground'
                 : 'text-muted hover:text-primary'
             }`}
             aria-pressed={viewMode === 'messages'}
@@ -806,7 +806,7 @@ export default function SessionPreviewContent({
             onClick={() => setViewMode('events')}
             className={`rounded px-2.5 py-1 text-xs transition-colors ${
               viewMode === 'events'
-                ? 'bg-accent text-white'
+                ? 'bg-accent text-accent-foreground'
                 : 'text-muted hover:text-primary'
             }`}
             aria-pressed={viewMode === 'events'}
