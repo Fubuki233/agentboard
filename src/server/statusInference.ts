@@ -34,6 +34,27 @@ export const PERMISSION_PATTERNS: RegExp[] = [
   /\?\s*\[?[yY](es)?\/[nN](o)?\]?\s*$/m,
 ]
 
+// Agent footers report work left running after a turn. Claude Code shows
+// "· 2 shells ·" and one row per live subagent ("◯ reviewer  Checking… 1m 2s");
+// Codex shows "1 background terminal running".
+const BACKGROUND_WORK_PATTERN =
+  /(?:^|·)\s*\d+\s+(?:shells?|bash(?:es)?)\s*(?:·|$)|\b\d+\s+background\s+(?:terminals?|tasks?)\b/im
+const SUBAGENT_ROW_PATTERN = /^\s*[◯○◉●]\s+(?!main\s*$)\S+\s+\S.*\d+[smh]\b/m
+const INPUT_BOX_RULE = /^\s*─{3,}\s*$/
+
+/** Footer lines: below the agent's input box, or the last few without one. */
+function footerText(content: string): string {
+  const lines = stripAnsi(content).split('\n').filter((line) => line.trim() !== '')
+  const rule = lines.findLastIndex((line) => INPUT_BOX_RULE.test(line))
+  return (rule === -1 ? lines.slice(-4) : lines.slice(rule + 1)).join('\n')
+}
+
+/** True when the agent's footer reports background commands or subagents. */
+export function detectsBackgroundWork(content: string): boolean {
+  const footer = footerText(content)
+  return BACKGROUND_WORK_PATTERN.test(footer) || SUBAGENT_ROW_PATTERN.test(footer)
+}
+
 // Detects if terminal content shows a permission prompt
 export function detectsPermissionPrompt(content: string): boolean {
   const cleaned = stripAnsi(content)

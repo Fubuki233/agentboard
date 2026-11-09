@@ -20,6 +20,8 @@ interface HeaderProps {
   onSignOut?: () => void
   /** The sidebar has its own new-session button on desktop. */
   hideNewSession?: boolean
+  /** The sidebar footer has its own settings button on desktop. */
+  hideSettings?: boolean
 }
 
 const statusDot: Record<ConnectionStatus, string> = {
@@ -40,6 +42,7 @@ export default function Header({
   onSwitchSlot,
   onSignOut,
   hideNewSession = false,
+  hideSettings = false,
 }: HeaderProps) {
   const { t } = useAppTranslation()
   const [copied, setCopied] = useState(false)
@@ -111,14 +114,14 @@ export default function Header({
         >
           <PlusIcon width={16} height={16} />
         </button>}
-        <button
+        {!hideSettings && <button
           onClick={onOpenSettings}
           className="flex h-7 w-7 items-center justify-center rounded border border-border text-secondary hover:bg-hover hover:text-primary active:scale-95 transition-all"
           title={t('header.settings')}
           aria-label={t('header.settings')}
         >
           <Settings02Icon width={14} height={14} />
-        </button>
+        </button>}
       </div>
     </header>
   )

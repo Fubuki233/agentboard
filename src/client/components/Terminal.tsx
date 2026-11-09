@@ -1379,6 +1379,22 @@ export default function Terminal({
             </button>
           )}
 
+          {session && (
+            <button
+              type="button"
+              onClick={() => {
+                setInitialPreview(null)
+                setShowFileManager(true)
+              }}
+              className="flex size-[44px] items-center justify-center rounded border border-border bg-surface text-secondary transition-all hover:bg-hover hover:text-primary active:scale-95 md:size-7"
+              title={t('files.title')}
+              aria-label={t('files.title')}
+              data-testid="open-file-manager"
+            >
+              <FolderIcon width={16} height={16} />
+            </button>
+          )}
+
           <button
             type="button"
             onClick={toggleTheme}
@@ -1420,19 +1436,6 @@ export default function Terminal({
                     >
                       <ArchiveIcon width={14} height={14} />
                       {t('session.hibernate')}
-                    </button>
-                  )}
-                  {session && (
-                    <button
-                      onClick={() => {
-                        setShowMoreMenu(false)
-                        setInitialPreview(null)
-                        setShowFileManager(true)
-                      }}
-                      className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary"
-                    >
-                      <FolderIcon width={14} height={14} />
-                      {t('files.title')}
                     </button>
                   )}
                   <button

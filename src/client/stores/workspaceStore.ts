@@ -1,83 +1,93 @@
 /**
- * workspaceStore.ts - Desktop workspace view and the multi-terminal grid.
- * The grid is fixed-size slots, so an empty slot keeps its position.
+ * workspaceStore.ts - Desktop workspace view, sidebar state and terminal panes.
+ * `panes` holds only placed sessions; the layout is derived from its length.
  */
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import { safeStorage } from '../utils/storage'
+import { MAX_PANES } from '../lib/tiling'
 
 export type WorkspaceView = 'board' | 'multi' | 'single'
-export type GridLayout = '1x2' | '2x2' | '3x2'
-
-export const GRID_LAYOUTS: Record<GridLayout, { columns: number; rows: number }> = {
-  '1x2': { columns: 2, rows: 1 },
-  '2x2': { columns: 2, rows: 2 },
-  '3x2': { columns: 3, rows: 2 },
-}
-
-export const gridCapacity = (layout: GridLayout) =>
-  GRID_LAYOUTS[layout].columns * GRID_LAYOUTS[layout].rows
 
 interface WorkspaceState {
   view: WorkspaceView
-  layout: GridLayout
-  slots: Array<string | null>
+  panes: string[]
+  sidebarCollapsed: boolean
   mobileBoardOpen: boolean
   setView: (view: WorkspaceView) => void
-  setLayout: (layout: GridLayout) => void
-  /** Without a slot, uses the first empty one. Returns false when the grid is full. */
-  placeSession: (sessionId: string, slot?: number) => boolean
+  toggleSidebar: () => void
+  /** Appends a pane. Returns false when the grid is full. */
+  addSession: (sessionId: string) => boolean
+  /** Inserts next to a pane, moving the session if it is already placed. */
+  insertSession: (sessionId: string, targetId: string, side: 'before' | 'after') => boolean
+  /** Takes a pane's place; a session already placed swaps with it. */
+  replaceSession: (sessionId: string, targetId: string) => boolean
   removeSession: (sessionId: string) => void
   pruneSessions: (validIds: ReadonlySet<string>) => void
   setMobileBoardOpen: (open: boolean) => void
 }
 
-const emptySlots = (layout: GridLayout) => Array<string | null>(gridCapacity(layout)).fill(null)
-
 export const useWorkspaceStore = create<WorkspaceState>()(
   persist(
     (set, get) => ({
       view: 'single',
-      layout: '2x2',
-      slots: emptySlots('2x2'),
+      panes: [],
+      sidebarCollapsed: false,
       mobileBoardOpen: false,
       setView: (view) => set({ view }),
-      setLayout: (layout) =>
-        set((state) => {
-          const kept = state.slots.filter((id): id is string => id !== null).slice(0, gridCapacity(layout))
-          return { layout, slots: [...kept, ...emptySlots(layout)].slice(0, gridCapacity(layout)) }
-        }),
-      placeSession: (sessionId, slot) => {
-        const slots = [...get().slots]
-        const current = slots.indexOf(sessionId)
-        if (slot === undefined) {
-          if (current !== -1) return true
-          const empty = slots.indexOf(null)
-          if (empty === -1) return false
-          slots[empty] = sessionId
-          set({ slots })
-          return true
-        }
-        if (slot < 0 || slot >= slots.length) return false
-        // Moving onto an occupied slot swaps, so a drag never loses a pane.
-        if (current !== -1) slots[current] = slots[slot]
-        slots[slot] = sessionId
-        set({ slots })
+      toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
+      addSession: (sessionId) => {
+        const { panes } = get()
+        if (panes.includes(sessionId)) return true
+        if (panes.length >= MAX_PANES) return false
+        set({ panes: [...panes, sessionId] })
+        return true
+      },
+      insertSession: (sessionId, targetId, side) => {
+        const { panes } = get()
+        if (sessionId === targetId || !panes.includes(targetId)) return false
+        if (!panes.includes(sessionId) && panes.length >= MAX_PANES) return false
+        const next = panes.filter((id) => id !== sessionId)
+        next.splice(next.indexOf(targetId) + (side === 'after' ? 1 : 0), 0, sessionId)
+        set({ panes: next })
+        return true
+      },
+      replaceSession: (sessionId, targetId) => {
+        const { panes } = get()
+        const target = panes.indexOf(targetId)
+        if (sessionId === targetId || target === -1) return false
+        const next = [...panes]
+        const current = next.indexOf(sessionId)
+        if (current !== -1) next[current] = targetId
+        next[target] = sessionId
+        set({ panes: next })
         return true
       },
       removeSession: (sessionId) =>
-        set((state) => ({ slots: state.slots.map((id) => (id === sessionId ? null : id)) })),
+        set((state) => ({ panes: state.panes.filter((id) => id !== sessionId) })),
       pruneSessions: (validIds) =>
-        set((state) => {
-          if (state.slots.every((id) => id === null || validIds.has(id))) return state
-          return { slots: state.slots.map((id) => (id && validIds.has(id) ? id : null)) }
-        }),
+        set((state) =>
+          state.panes.every((id) => validIds.has(id))
+            ? state
+            : { panes: state.panes.filter((id) => validIds.has(id)) }
+        ),
       setMobileBoardOpen: (mobileBoardOpen) => set({ mobileBoardOpen }),
     }),
     {
       name: 'agentboard-workspace',
+      version: 1,
       storage: createJSONStorage(() => safeStorage),
-      partialize: ({ view, layout, slots }) => ({ view, layout, slots }),
+      partialize: ({ view, panes, sidebarCollapsed }) => ({ view, panes, sidebarCollapsed }),
+      // v0 stored fixed slots with nulls for the empty ones.
+      migrate: (persisted, version) => {
+        if (version >= 1) return persisted
+        const old = persisted as { view?: WorkspaceView; slots?: Array<string | null> }
+        return {
+          view: old.view ?? 'single',
+          panes: (old.slots ?? []).filter((id): id is string => Boolean(id)).slice(0, MAX_PANES),
+          sidebarCollapsed: false,
+        }
+      },
     }
   )
 )

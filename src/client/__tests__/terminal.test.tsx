@@ -352,13 +352,20 @@ describe('Terminal', () => {
 
     expect(renderer.root.findAllByProps({ title: 'Exit tmux copy mode and return to live output' })).toHaveLength(0)
 
+    // File manager is a header button now, reachable without the More menu.
+    const fileManagerButton = renderer.root.findAll(
+      (node) => node.type === 'button' && node.props['data-testid'] === 'open-file-manager'
+    )[0]
+    expect(fileManagerButton).toBeDefined()
+    expect(fileManagerButton?.props['aria-label']).toBe('File manager')
+
     const moreButton = renderer.root.findByProps({ title: 'More options' })
 
     act(() => {
       moreButton.props.onClick()
     })
 
-    const fileManagerButton = renderer.root.findAllByType('button').find(
+    const moreMenuFileButtons = renderer.root.findAllByType('button').filter(
       (button) => {
         const children = button.props.children
         return Array.isArray(children)
@@ -366,7 +373,7 @@ describe('Terminal', () => {
           : children === 'File manager'
       }
     )
-    expect(fileManagerButton).toBeDefined()
+    expect(moreMenuFileButtons).toHaveLength(0)
 
     // Find settings button (now has icon + text as children)
     const settingsButton = renderer.root.findAllByType('button').find(

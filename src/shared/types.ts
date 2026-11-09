@@ -53,6 +53,8 @@ export interface Session {
   lastUserMessage?: string
   /** Sanitized tail of the latest pane output, used for completion notifications. */
   activitySummary?: string
+  /** The agent's footer reports commands still running in the background. */
+  backgroundWork?: boolean
   isPinned?: boolean
 }
 

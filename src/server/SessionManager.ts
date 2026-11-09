@@ -25,6 +25,7 @@ import {
 } from './tmuxFormat'
 import {
   inferCachedSessionStatus,
+  detectsBackgroundWork,
   detectsPermissionPrompt,
   inferSessionStatus,
   type PaneCacheState,
@@ -907,6 +908,7 @@ export class SessionManager {
           : window.name
         const normalizedPath = normalizeProjectPath(window.path)
         const agentType = inferAgentType(window.command)
+        const backgroundWork = Boolean(agentType && content && detectsBackgroundWork(content))
         const tuiMetadata = agentType === 'codex'
           ? parseCodexTuiMetadata(content)
           : null
@@ -915,7 +917,7 @@ export class SessionManager {
           name: displayName,
           tmuxWindow,
           projectPath: normalizedPath || window.path,
-          status,
+          status: backgroundWork && status === 'waiting' ? 'working' : status,
           lastActivity: new Date(lastChanged).toISOString(),
           createdAt: new Date(creationTimestamp).toISOString(),
           agentType,
@@ -926,6 +928,7 @@ export class SessionManager {
           reasoningEffort: tuiMetadata?.reasoningEffort,
           serviceTier: tuiMetadata?.serviceTier,
           activitySummary,
+          backgroundWork,
         }
       })
   }

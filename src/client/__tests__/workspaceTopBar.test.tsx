@@ -7,127 +7,101 @@ const { default: i18n } = await import('i18next')
 const { default: WorkspaceTopBar } = await import('../components/WorkspaceTopBar')
 const { useWorkspaceStore } = await import('../stores/workspaceStore')
 const { useSessionStore } = await import('../stores/sessionStore')
-const { SESSION_DRAG_TYPE } = await import('../lib/sessionDrag')
 
-const session: Session = {
-  id: 's1',
-  name: 's1',
-  tmuxWindow: 'agentboard:s1',
-  projectPath: '/tmp/project',
-  status: 'permission',
-  lastActivity: '2026-11-09T10:00:00.000Z',
-  createdAt: '2026-11-09T09:00:00.000Z',
-  source: 'managed',
+function makeSession(id: string, status: Session['status']): Session {
+  return {
+    id,
+    name: id,
+    tmuxWindow: `agentboard:${id}`,
+    projectPath: '/tmp/project',
+    status,
+    lastActivity: '2026-11-09T10:00:00.000Z',
+    createdAt: '2026-11-09T09:00:00.000Z',
+    source: 'managed',
+  }
 }
+
+const ATTENTION = makeSession('s1', 'permission')
+const WORKING = makeSession('s2', 'working')
 
 beforeAll(async () => {
   await i18n.changeLanguage('en')
 })
 
 beforeEach(() => {
-  useWorkspaceStore.setState({
-    view: 'single',
-    layout: '2x2',
-    slots: [null, null, null, null],
-    mobileBoardOpen: false,
-  })
+  useWorkspaceStore.setState({ view: 'single', panes: [], sidebarCollapsed: false, mobileBoardOpen: false })
   useSessionStore.setState({ unreadSessionIds: [] })
 })
 
-function renderBar(sessions: Session[] = [session]) {
+function renderBar(sessions: Session[], selectedSessionId: string | null = null) {
   const onOpen = mock((_id: string) => {})
   let renderer: TestRenderer.ReactTestRenderer | undefined
   act(() => {
     renderer = TestRenderer.create(
-      <WorkspaceTopBar sessions={sessions} selectedSessionId={null} shortcutPrefix="Alt+" onOpen={onOpen} />
+      <WorkspaceTopBar sessions={sessions} selectedSessionId={selectedSessionId} onOpen={onOpen} />
     )
   })
-  return { root: renderer!.root }
+  return { root: renderer!.root, onOpen }
 }
 
-function tab(root: ReactTestInstance, view: 'board' | 'multi' | 'single'): ReactTestInstance {
-  return root.findByProps({ 'data-testid': `view-tab-${view}` })
+/** Text children only; composite children such as StatusGlyph are skipped. */
+function textOf(node: ReactTestInstance): string {
+  return node.children.filter((child): child is string => typeof child === 'string').join('')
 }
 
-function fakeDropEvent(payload: string | null) {
-  return {
-    preventDefault: () => {},
-    dataTransfer: {
-      types: [SESSION_DRAG_TYPE],
-      getData: (type: string) => (type === SESSION_DRAG_TYPE && payload ? payload : ''),
-    },
-  }
+function countSpans(root: ReactTestInstance): string[] {
+  return root.findAllByType('span').map(textOf).filter((text) => /^(Needs you|Running|To review|Idle) /.test(text))
 }
 
-describe('WorkspaceTopBar view tabs', () => {
-  test('board, multi and single tabs are rendered', () => {
-    const { root } = renderBar()
+describe('WorkspaceTopBar', () => {
+  test('shows the four status counts', () => {
+    const { root } = renderBar([ATTENTION, WORKING, WORKING])
+    expect(countSpans(root)).toEqual(['Needs you 1', 'Running 2', 'To review 0', 'Idle 0'])
+  })
+
+  test('has no view tabs', () => {
+    const { root } = renderBar([ATTENTION])
+    expect(root.findAll((node) => typeof node.props['data-testid'] === 'string' && node.props['data-testid'].startsWith('view-tab-'))).toHaveLength(0)
+  })
+
+  test('has no grid layout buttons in any view', () => {
     for (const view of ['board', 'multi', 'single'] as const) {
-      expect(tab(root, view)).toBeDefined()
+      useWorkspaceStore.setState({ view })
+      const { root } = renderBar([ATTENTION])
+      expect(root.findAll((node) => node.props['aria-label'] === 'Grid layout')).toHaveLength(0)
     }
   })
 
-  test.each(['board', 'multi', 'single'] as const)('clicking the %s tab sets the workspace view', (view) => {
-    const { root } = renderBar()
+  test('single view offers the next attention session', () => {
+    const { root, onOpen } = renderBar([ATTENTION])
+    const next = root.findAllByType('button').find((button) => textOf(button).startsWith('Next waiting on you'))
+    expect(next).toBeDefined()
+    expect(textOf(next!)).toBe('Next waiting on you: s1')
     act(() => {
-      tab(root, view).props.onClick()
+      next!.props.onClick()
     })
-    expect(useWorkspaceStore.getState().view).toBe(view)
-    expect(tab(root, view).props['aria-selected']).toBe(true)
+    expect(onOpen.mock.calls[0]?.[0]).toBe('s1')
   })
 
-  test('multi tab shows the placed count when above zero', () => {
-    useWorkspaceStore.setState({ slots: ['a', null, 'b', null] })
-    const { root } = renderBar()
-    expect(tab(root, 'multi').children.join('')).toBe('Multi-terminal 2')
+  test('the selected session is not offered as the next attention session', () => {
+    const second = makeSession('s3', 'permission')
+    const { root } = renderBar([ATTENTION, second], 's1')
+    const next = root.findAllByType('button').find((button) => textOf(button).startsWith('Next waiting on you'))
+    expect(textOf(next!)).toBe('Next waiting on you: s3')
   })
 
-  test('multi tab shows no count when nothing is placed', () => {
-    const { root } = renderBar()
-    expect(tab(root, 'multi').children.join('')).toBe('Multi-terminal')
+  test('no next-attention button when nothing needs attention', () => {
+    const { root } = renderBar([WORKING])
+    const next = root.findAllByType('button').find((button) => textOf(button).startsWith('Next waiting on you'))
+    expect(next).toBeUndefined()
   })
 
-  test('dropping a session on the multi tab places it in the first empty slot', () => {
-    useWorkspaceStore.setState({ slots: ['existing', null, null, null] })
-    const { root } = renderBar()
-    act(() => {
-      tab(root, 'multi').props.onDrop(fakeDropEvent('s1'))
-    })
-    expect(useWorkspaceStore.getState().slots).toEqual(['existing', 's1', null, null])
-  })
-
-  test('dropping on a non-multi tab does not place the session', () => {
-    const { root } = renderBar()
-    act(() => {
-      tab(root, 'single').props.onDrop(fakeDropEvent('s1'))
-    })
-    expect(useWorkspaceStore.getState().slots).toEqual([null, null, null, null])
-  })
-
-  test('a drop with no session payload places nothing', () => {
-    const { root } = renderBar()
-    act(() => {
-      tab(root, 'multi').props.onDrop(fakeDropEvent(null))
-    })
-    expect(useWorkspaceStore.getState().slots).toEqual([null, null, null, null])
-  })
-})
-
-describe('WorkspaceTopBar layout buttons', () => {
-  function layoutGroup(root: ReactTestInstance): ReactTestInstance[] {
-    return root.findAllByProps({ role: 'group' }).filter((node) => node.props['aria-label'] === 'Grid layout')
-  }
-
-  test('layout buttons are shown only in the multi view', () => {
-    const { root } = renderBar()
-    expect(layoutGroup(root)).toHaveLength(0)
-    act(() => {
-      tab(root, 'multi').props.onClick()
-    })
-    expect(layoutGroup(root)).toHaveLength(1)
-    act(() => {
-      tab(root, 'board').props.onClick()
-    })
-    expect(layoutGroup(root)).toHaveLength(0)
+  test('multi view shows the pane count hint instead of the next-attention button', () => {
+    useWorkspaceStore.setState({ view: 'multi', panes: ['s2'] })
+    const { root } = renderBar([ATTENTION, WORKING])
+    expect(root.findAllByType('button').find((button) => textOf(button).startsWith('Next waiting'))).toBeUndefined()
+    const hint = root.findAllByType('div').find((node) => textOf(node).includes('open. Drag a session'))
+    expect(hint).toBeDefined()
+    expect(textOf(hint!)).toBe('1 open. Drag a session onto a pane edge to place it beside, or the center to swap.')
   })
 })

@@ -127,7 +127,7 @@ export default function SessionList({
   const isSidebar = variant === 'sidebar'
   const [searchQuery, setSearchQuery] = useState('')
   const workspaceView = useWorkspaceStore((state) => state.view)
-  const gridSlots = useWorkspaceStore((state) => state.slots)
+  const gridPanes = useWorkspaceStore((state) => state.panes)
   // Native drag and dnd-kit sorting cannot share a row, so sorting pauses here.
   const terminalDrag = isSidebar && workspaceView === 'multi'
   useTimestampRefresh()
@@ -570,17 +570,6 @@ export default function SessionList({
     <aside className={`flex min-h-0 flex-1 flex-col border-r border-border ${isSidebar ? 'bg-sidebar' : 'bg-elevated'}`}>
       {isSidebar && (
         <div className="flex shrink-0 flex-col gap-2 px-3 pt-3">
-          {onNewSession && (
-            <button
-              type="button"
-              onClick={onNewSession}
-              data-testid="sidebar-new-session"
-              className="flex items-center gap-2 rounded-lg bg-accent px-2.5 py-2 text-sm font-medium text-accent-foreground hover:bg-accent/90"
-            >
-              <PlusIcon className="h-4 w-4" />
-              {t('header.newSession')}
-            </button>
-          )}
           <input
             type="search"
             value={searchQuery}
@@ -693,7 +682,7 @@ export default function SessionList({
                             session={session}
                             compact={isSidebar}
                             terminalDrag={terminalDrag}
-                            inGrid={isSidebar && gridSlots.includes(session.id)}
+                            inGrid={isSidebar && gridPanes.includes(session.id)}
                             groupLabel={
                               isSidebar && displaySessions[index - 1]?.projectPath !== session.projectPath
                                 ? getPathLeaf(session.projectPath) ?? session.projectPath
@@ -1082,6 +1071,8 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
             }
       }
       {...attributes}
+      // Sorting is paused for grid dragging; the row itself stays usable.
+      aria-disabled={terminalDrag ? undefined : attributes['aria-disabled']}
       {...listeners}
     >
       {/* Drop indicator line */}

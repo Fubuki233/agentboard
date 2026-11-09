@@ -1,163 +1,214 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { useWorkspaceStore } from '../stores/workspaceStore'
 
+const MAX = 9
+
 beforeEach(() => {
   useWorkspaceStore.setState({
     view: 'single',
-    layout: '2x2',
-    slots: [null, null, null, null],
+    panes: [],
+    sidebarCollapsed: false,
     mobileBoardOpen: false,
   })
 })
 
-const slots = () => useWorkspaceStore.getState().slots
+const panes = () => useWorkspaceStore.getState().panes
+const fill = (count: number, prefix = 'p') => {
+  useWorkspaceStore.setState({ panes: Array.from({ length: count }, (_, i) => `${prefix}${i}`) })
+}
 
 describe('workspaceStore defaults', () => {
-  test('starts in single view with a 2x2 layout and 4 empty slots', () => {
+  test('starts in single view with no panes and the sidebar expanded', () => {
     // getInitialState, not a module-load snapshot: other test files may mutate
     // the shared store before this file's tests run.
-    const initialState = useWorkspaceStore.getInitialState()
-    expect(initialState.view).toBe('single')
-    expect(initialState.layout).toBe('2x2')
-    expect(initialState.slots).toHaveLength(4)
-    expect(initialState.slots.every((id) => id === null)).toBe(true)
+    const initial = useWorkspaceStore.getInitialState()
+    expect(initial.view).toBe('single')
+    expect(initial.panes).toEqual([])
+    expect(initial.sidebarCollapsed).toBe(false)
+  })
+
+  test('has no layout or slot fields', () => {
+    const state = useWorkspaceStore.getState() as unknown as Record<string, unknown>
+    expect('layout' in state).toBe(false)
+    expect('slots' in state).toBe(false)
   })
 })
 
-describe('placeSession without a slot', () => {
-  test('fills the first empty slot and returns true', () => {
-    expect(useWorkspaceStore.getState().placeSession('a')).toBe(true)
-    expect(slots()).toEqual(['a', null, null, null])
-    expect(useWorkspaceStore.getState().placeSession('b')).toBe(true)
-    expect(slots()).toEqual(['a', 'b', null, null])
+describe('addSession', () => {
+  test('appends a session and returns true', () => {
+    expect(useWorkspaceStore.getState().addSession('a')).toBe(true)
+    expect(useWorkspaceStore.getState().addSession('b')).toBe(true)
+    expect(panes()).toEqual(['a', 'b'])
   })
 
-  test('returns true without duplicating an already placed session', () => {
-    useWorkspaceStore.getState().placeSession('a')
-    useWorkspaceStore.getState().placeSession('b')
-    expect(useWorkspaceStore.getState().placeSession('a')).toBe(true)
-    expect(slots()).toEqual(['a', 'b', null, null])
+  test('an already placed session returns true without duplicating', () => {
+    useWorkspaceStore.getState().addSession('a')
+    useWorkspaceStore.getState().addSession('b')
+    expect(useWorkspaceStore.getState().addSession('a')).toBe(true)
+    expect(panes()).toEqual(['a', 'b'])
   })
 
-  test('returns false and changes nothing when the grid is full', () => {
-    for (const id of ['a', 'b', 'c', 'd']) useWorkspaceStore.getState().placeSession(id)
-    const before = slots()
-    expect(useWorkspaceStore.getState().placeSession('e')).toBe(false)
-    expect(slots()).toEqual(before)
-    expect(slots()).toEqual(['a', 'b', 'c', 'd'])
+  test('an already placed session returns true even when the grid is full', () => {
+    fill(MAX)
+    expect(useWorkspaceStore.getState().addSession('p3')).toBe(true)
+    expect(panes()).toHaveLength(MAX)
   })
 
-  test('a full grid still returns true for an already placed session', () => {
-    for (const id of ['a', 'b', 'c', 'd']) useWorkspaceStore.getState().placeSession(id)
-    expect(useWorkspaceStore.getState().placeSession('c')).toBe(true)
-    expect(slots()).toEqual(['a', 'b', 'c', 'd'])
-  })
-})
-
-describe('placeSession with a slot', () => {
-  test('returns false for out-of-range slots and changes nothing', () => {
-    useWorkspaceStore.getState().placeSession('a')
-    expect(useWorkspaceStore.getState().placeSession('b', -1)).toBe(false)
-    expect(useWorkspaceStore.getState().placeSession('b', 4)).toBe(false)
-    expect(useWorkspaceStore.getState().placeSession('b', 99)).toBe(false)
-    expect(slots()).toEqual(['a', null, null, null])
+  test('at nine panes returns false and leaves the panes unchanged', () => {
+    fill(MAX)
+    const before = panes()
+    expect(useWorkspaceStore.getState().addSession('extra')).toBe(false)
+    expect(panes()).toEqual(before)
   })
 
-  test('onto an empty slot moves an already-placed session and nulls its old slot', () => {
-    useWorkspaceStore.getState().placeSession('a')
-    expect(useWorkspaceStore.getState().placeSession('a', 2)).toBe(true)
-    expect(slots()).toEqual([null, null, 'a', null])
-  })
-
-  test('onto an empty slot places a session not on the grid', () => {
-    expect(useWorkspaceStore.getState().placeSession('x', 3)).toBe(true)
-    expect(slots()).toEqual([null, null, null, 'x'])
-  })
-
-  test('onto an occupied slot by a placed session swaps them', () => {
-    useWorkspaceStore.getState().placeSession('a')
-    useWorkspaceStore.getState().placeSession('b')
-    expect(useWorkspaceStore.getState().placeSession('a', 1)).toBe(true)
-    expect(slots()).toEqual(['b', 'a', null, null])
-  })
-
-  test('onto an occupied slot by a session not on the grid replaces the occupant', () => {
-    useWorkspaceStore.getState().placeSession('a')
-    expect(useWorkspaceStore.getState().placeSession('x', 0)).toBe(true)
-    expect(slots()).toEqual(['x', null, null, null])
-  })
-
-  test('placing at slot 0 with a placed session at slot 0 keeps it in place', () => {
-    useWorkspaceStore.getState().placeSession('a')
-    expect(useWorkspaceStore.getState().placeSession('a', 0)).toBe(true)
-    expect(slots()).toEqual(['a', null, null, null])
+  test('the ninth pane is accepted', () => {
+    fill(MAX - 1)
+    expect(useWorkspaceStore.getState().addSession('last')).toBe(true)
+    expect(panes()).toHaveLength(MAX)
   })
 })
 
-describe('setLayout', () => {
-  test('capacities: 1x2 is 2, 2x2 is 4, 3x2 is 6', () => {
-    useWorkspaceStore.getState().setLayout('1x2')
-    expect(useWorkspaceStore.getState().slots).toHaveLength(2)
-    useWorkspaceStore.getState().setLayout('2x2')
-    expect(useWorkspaceStore.getState().slots).toHaveLength(4)
-    useWorkspaceStore.getState().setLayout('3x2')
-    expect(useWorkspaceStore.getState().slots).toHaveLength(6)
+describe('insertSession', () => {
+  test('inserts after the target', () => {
+    useWorkspaceStore.setState({ panes: ['a', 'b', 'c'] })
+    expect(useWorkspaceStore.getState().insertSession('x', 'a', 'after')).toBe(true)
+    expect(panes()).toEqual(['a', 'x', 'b', 'c'])
   })
 
-  test('records the new layout', () => {
-    useWorkspaceStore.getState().setLayout('3x2')
-    expect(useWorkspaceStore.getState().layout).toBe('3x2')
+  test('inserts before the target', () => {
+    useWorkspaceStore.setState({ panes: ['a', 'b', 'c'] })
+    expect(useWorkspaceStore.getState().insertSession('x', 'b', 'before')).toBe(true)
+    expect(panes()).toEqual(['a', 'x', 'b', 'c'])
   })
 
-  test('compacts occupied sessions to the front, preserving order', () => {
-    useWorkspaceStore.setState({ slots: [null, 'a', null, 'b'] })
-    useWorkspaceStore.getState().setLayout('3x2')
-    expect(slots()).toEqual(['a', 'b', null, null, null, null])
+  test('moves an already placed session next to the target', () => {
+    useWorkspaceStore.setState({ panes: ['a', 'b', 'c'] })
+    expect(useWorkspaceStore.getState().insertSession('a', 'c', 'after')).toBe(true)
+    expect(panes()).toEqual(['b', 'c', 'a'])
   })
 
-  test('drops overflow when shrinking', () => {
-    useWorkspaceStore.setState({ slots: ['a', null, 'b', 'c'] })
-    useWorkspaceStore.getState().setLayout('1x2')
-    expect(slots()).toEqual(['a', 'b'])
+  test('moving a placed session works even when the grid is full', () => {
+    fill(MAX)
+    expect(useWorkspaceStore.getState().insertSession('p0', 'p8', 'after')).toBe(true)
+    expect(panes()).toHaveLength(MAX)
+    expect(panes()[MAX - 1]).toBe('p0')
   })
 
-  test('growing keeps all sessions and adds empty slots', () => {
-    useWorkspaceStore.setState({ slots: ['a', 'b', 'c', 'd'] })
-    useWorkspaceStore.getState().setLayout('3x2')
-    expect(slots()).toEqual(['a', 'b', 'c', 'd', null, null])
+  test('returns false when the id equals the target', () => {
+    useWorkspaceStore.setState({ panes: ['a', 'b'] })
+    expect(useWorkspaceStore.getState().insertSession('a', 'a', 'before')).toBe(false)
+    expect(panes()).toEqual(['a', 'b'])
+  })
+
+  test('returns false when the target is absent', () => {
+    useWorkspaceStore.setState({ panes: ['a', 'b'] })
+    expect(useWorkspaceStore.getState().insertSession('x', 'missing', 'after')).toBe(false)
+    expect(panes()).toEqual(['a', 'b'])
+  })
+
+  test('returns false for a new session when the grid is full', () => {
+    fill(MAX)
+    const before = panes()
+    expect(useWorkspaceStore.getState().insertSession('extra', 'p0', 'before')).toBe(false)
+    expect(panes()).toEqual(before)
+  })
+})
+
+describe('replaceSession', () => {
+  test('a new session takes the target index and the target leaves', () => {
+    useWorkspaceStore.setState({ panes: ['a', 'b', 'c'] })
+    expect(useWorkspaceStore.getState().replaceSession('x', 'b')).toBe(true)
+    expect(panes()).toEqual(['a', 'x', 'c'])
+  })
+
+  test('a placed session swaps with the target', () => {
+    useWorkspaceStore.setState({ panes: ['a', 'b', 'c'] })
+    expect(useWorkspaceStore.getState().replaceSession('c', 'a')).toBe(true)
+    expect(panes()).toEqual(['c', 'b', 'a'])
+  })
+
+  test('returns false when the id equals the target', () => {
+    useWorkspaceStore.setState({ panes: ['a', 'b'] })
+    expect(useWorkspaceStore.getState().replaceSession('a', 'a')).toBe(false)
+    expect(panes()).toEqual(['a', 'b'])
+  })
+
+  test('returns false when the target is absent', () => {
+    useWorkspaceStore.setState({ panes: ['a', 'b'] })
+    expect(useWorkspaceStore.getState().replaceSession('x', 'missing')).toBe(false)
+    expect(panes()).toEqual(['a', 'b'])
   })
 })
 
 describe('removeSession', () => {
-  test('nulls the slot without shifting other sessions', () => {
-    useWorkspaceStore.setState({ slots: ['a', 'b', 'c', null] })
+  test('removes the session and shrinks the array', () => {
+    useWorkspaceStore.setState({ panes: ['a', 'b', 'c'] })
     useWorkspaceStore.getState().removeSession('b')
-    expect(slots()).toEqual(['a', null, 'c', null])
+    expect(panes()).toEqual(['a', 'c'])
   })
 
-  test('is a no-op for a session not on the grid', () => {
-    useWorkspaceStore.setState({ slots: ['a', null, null, null] })
+  test('is a no-op for a session not placed', () => {
+    useWorkspaceStore.setState({ panes: ['a', 'b'] })
     useWorkspaceStore.getState().removeSession('zzz')
-    expect(slots()).toEqual(['a', null, null, null])
+    expect(panes()).toEqual(['a', 'b'])
   })
 })
 
 describe('pruneSessions', () => {
-  test('nulls ids that are not in the valid set and keeps the others in place', () => {
-    useWorkspaceStore.setState({ slots: ['a', 'b', 'c', 'd'] })
+  test('filters out ids that are not in the valid set, keeping order', () => {
+    useWorkspaceStore.setState({ panes: ['a', 'b', 'c', 'd'] })
     useWorkspaceStore.getState().pruneSessions(new Set(['a', 'c']))
-    expect(slots()).toEqual(['a', null, 'c', null])
+    expect(panes()).toEqual(['a', 'c'])
   })
 
-  test('an empty valid set clears every slot', () => {
-    useWorkspaceStore.setState({ slots: ['a', 'b', null, 'd'] })
+  test('an empty valid set clears every pane', () => {
+    useWorkspaceStore.setState({ panes: ['a', 'b'] })
     useWorkspaceStore.getState().pruneSessions(new Set())
-    expect(slots()).toEqual([null, null, null, null])
+    expect(panes()).toEqual([])
   })
 
   test('keeps everything when all ids are valid', () => {
-    useWorkspaceStore.setState({ slots: ['a', null, 'b', null] })
+    useWorkspaceStore.setState({ panes: ['a', 'b'] })
     useWorkspaceStore.getState().pruneSessions(new Set(['a', 'b']))
-    expect(slots()).toEqual(['a', null, 'b', null])
+    expect(panes()).toEqual(['a', 'b'])
+  })
+})
+
+describe('view and sidebar state', () => {
+  test('setView changes the view', () => {
+    useWorkspaceStore.getState().setView('multi')
+    expect(useWorkspaceStore.getState().view).toBe('multi')
+  })
+
+  test('toggleSidebar flips the collapsed flag each time', () => {
+    useWorkspaceStore.getState().toggleSidebar()
+    expect(useWorkspaceStore.getState().sidebarCollapsed).toBe(true)
+    useWorkspaceStore.getState().toggleSidebar()
+    expect(useWorkspaceStore.getState().sidebarCollapsed).toBe(false)
+  })
+})
+
+describe('persisted state migration', () => {
+  // The persist options are typed loosely; this is the documented migrate hook.
+  const migrate = useWorkspaceStore.persist.getOptions().migrate as (
+    persisted: unknown,
+    version: number
+  ) => { view: string; panes: string[]; sidebarCollapsed: boolean }
+
+  test('version 0 slots become a compact panes list', () => {
+    const migrated = migrate({ view: 'multi', slots: ['a', null, 'b'] }, 0)
+    expect(migrated.view).toBe('multi')
+    expect(migrated.panes).toEqual(['a', 'b'])
+    expect(migrated.sidebarCollapsed).toBe(false)
+  })
+
+  test('version 0 without slots migrates to no panes', () => {
+    const migrated = migrate({ view: 'board' }, 0)
+    expect(migrated.panes).toEqual([])
+  })
+
+  test('the current version passes persisted state through unchanged', () => {
+    const persisted = { view: 'board', panes: ['x'], sidebarCollapsed: true }
+    expect(migrate(persisted, 1)).toEqual(persisted)
   })
 })

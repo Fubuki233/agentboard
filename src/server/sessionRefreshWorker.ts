@@ -16,6 +16,7 @@ import {
   withTmuxUtf8Flag,
 } from './tmuxFormat'
 import {
+  detectsBackgroundWork,
   inferCachedSessionStatus,
   inferSessionStatus,
   type PaneCacheState,
@@ -373,12 +374,13 @@ function listAllWindows(
       ? parseCodexTuiMetadata(content)
       : null
 
+    const backgroundWork = Boolean(agentType && content && detectsBackgroundWork(content))
     sessions.push({
       id: tmuxWindow,
       name: displayName,
       tmuxWindow,
       projectPath: normalizedPath || window.path,
-      status,
+      status: backgroundWork && status === 'waiting' ? 'working' : status,
       lastActivity: new Date(lastChanged).toISOString(),
       createdAt: new Date(creationTimestamp).toISOString(),
       agentType,
@@ -389,6 +391,7 @@ function listAllWindows(
       reasoningEffort: tuiMetadata?.reasoningEffort,
       serviceTier: tuiMetadata?.serviceTier,
       activitySummary: summarizeCompletionOutput(content),
+      backgroundWork,
     })
   }
 

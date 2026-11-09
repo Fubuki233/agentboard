@@ -118,6 +118,7 @@ import { WindowsNotificationService } from './windowsNotification'
 import { CompletionEventBroker } from './completionEventBroker'
 import { TurnCompletionTracker } from './turnCompletionTracker'
 import { TurnLogStatus } from './turnLogStatus'
+import { AgentRuntimeState } from './agentRuntimeState'
 import { parseScrollback, scrollbackCommands } from './terminal/scrollback'
 import { extractSessionModel } from './sessionModel'
 import { MAX_UPLOAD_REQUEST_BYTES } from '../shared/fileLimits'
@@ -689,6 +690,7 @@ async function ensureBaseSessionForRefreshAsync(context: string): Promise<boolea
 const registry = new SessionRegistry()
 const turnCompletions = new TurnCompletionTracker()
 const TURN_LOG_POLL_MS = 2000
+const AGENT_RUNTIME_POLL_MS = 3000
 
 /** Local agent log whose turn markers drive completion notifications. */
 function turnLogPath(session: Session): string | null {
@@ -705,7 +707,33 @@ const turnStatus = new TurnLogStatus({
 
 /** Overlays log-based and Enter-forced status on freshly inferred sessions. */
 function applyStatusOverrides(sessions: Session[]): Session[] {
-  return applyForceWorkingOverrides(turnStatus.apply(sessions))
+  return applyForceWorkingOverrides(turnStatus.apply(sessions.map(withAgentRuntimeState)))
+}
+
+const agentRuntime = new AgentRuntimeState({
+  claudeConfigDir: config.claudeConfigDir,
+  codexHomeDir: config.codexHomeDir,
+})
+
+/** Prefers what the agent itself reports over the footer parsed from its pane. */
+function withAgentRuntimeState(session: Session): Session {
+  const backgroundWork = agentRuntime.backgroundWork(session)
+  if (backgroundWork === undefined) return session
+  return {
+    ...session,
+    backgroundWork,
+    status: backgroundWork && session.status === 'waiting' ? 'working' : session.status,
+  }
+}
+
+async function refreshAgentRuntime(): Promise<void> {
+  await agentRuntime.refresh(registry.getAll())
+  for (const session of registry.getAll()) {
+    const backgroundWork = agentRuntime.backgroundWork(session)
+    if (backgroundWork !== undefined && backgroundWork !== Boolean(session.backgroundWork)) {
+      registry.updateSession(session.id, { backgroundWork })
+    }
+  }
 }
 
 const completionEvents = new CompletionEventBroker({
@@ -719,13 +747,26 @@ const completionEvents = new CompletionEventBroker({
   },
 })
 
+const completionsAwaitingBackground = new Set<string>()
+
 function pollTurnLogs(): void {
   const liveLogs = new Set<string>()
   for (const session of registry.getAll()) {
     const logPath = turnLogPath(session)
     if (!logPath) continue
     liveLogs.add(logPath)
-    if (turnCompletions.poll(logPath) > 0) {
+    const turnEnded = turnCompletions.poll(logPath) > 0
+    // A turn that leaves commands running isn't finished until they are. If the
+    // agent reopens a turn once they exit, that turn's own end reports instead.
+    if (turnEnded && session.backgroundWork) {
+      completionsAwaitingBackground.add(session.id)
+    } else if (
+      turnEnded ||
+      (completionsAwaitingBackground.has(session.id) &&
+        !session.backgroundWork &&
+        !turnCompletions.turn(logPath)?.open)
+    ) {
+      completionsAwaitingBackground.delete(session.id)
       completionEvents.recordCompletion(
         session,
         getSessionSystemUser(session, config.localSystemUser)
@@ -1652,6 +1693,7 @@ refreshSessionsSync() // hydrate from persisted associations without verificatio
 setTimeout(resumeSessionsKilledByTmuxRestart, 0)
 setInterval(refreshSessions, config.refreshIntervalMs) // Async for periodic
 setInterval(pollTurnLogs, TURN_LOG_POLL_MS)
+setInterval(() => void refreshAgentRuntime(), AGENT_RUNTIME_POLL_MS)
 
 // Event loop lag monitor — detects when spawnSync or other blocking work
 // starves the event loop, causing typing lag and slow WebSocket delivery.

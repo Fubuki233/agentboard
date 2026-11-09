@@ -15,11 +15,12 @@ export const STALE_TURN_MS = 30 * 60_000
 export function resolveTurnStatus(
   paneStatus: SessionStatus,
   turn: TurnSnapshot | null,
-  now: number
+  now: number,
+  backgroundWork = false
 ): SessionStatus {
   if (!turn) return paneStatus
   // Prompts only appear mid-turn; after a turn they are quoted transcript text
-  if (!turn.open) return 'waiting'
+  if (!turn.open) return backgroundWork ? 'working' : 'waiting'
   if (paneStatus === 'permission') return 'permission'
   return now - turn.writtenAt < STALE_TURN_MS ? 'working' : paneStatus
 }
@@ -59,6 +60,8 @@ export class TurnLogStatus {
   resolve(session: Session, now = Date.now()): SessionStatus {
     const logPath = this.options.logPath(session)
     const paneStatus = this.paneStatus.get(session.id) ?? session.status
-    return logPath ? resolveTurnStatus(paneStatus, this.options.turn(logPath), now) : paneStatus
+    return logPath
+      ? resolveTurnStatus(paneStatus, this.options.turn(logPath), now, session.backgroundWork === true)
+      : paneStatus
   }
 }

@@ -25,12 +25,13 @@ import { useCloudSettings } from './hooks/useCloudSettings'
 import { sortSessions } from './utils/sessions'
 import { flushSync } from 'react-dom'
 import { setClientLogLevel } from './utils/clientLog'
-import { getEffectiveModifier, getModifierDisplay, matchesModifier } from './utils/device'
+import { getEffectiveModifier, matchesModifier } from './utils/device'
 import { playPermissionSound, playIdleSound, playFailureSound, primeAudio, needsUserGesture } from './utils/sound'
 import { useWorkspaceStore } from './stores/workspaceStore'
 import type { QuickReplyAction } from '@shared/quickReply'
 import { useIsMobileLayout } from './hooks/useMobileLayout'
 import WorkspaceTopBar from './components/WorkspaceTopBar'
+import { SidebarFooter, SidebarNav } from './components/SidebarNav'
 import BoardView from './components/BoardView'
 import MultiTerminalView from './components/MultiTerminalView'
 import MobileBoard from './components/MobileBoard'
@@ -71,6 +72,8 @@ interface AppProps {
   slotName?: string
   onSwitchSlot?: () => void
 }
+
+const COLLAPSED_SIDEBAR_WIDTH = 64
 
 export default function App({
   authUsername,
@@ -1054,6 +1057,7 @@ export default function App({
 
   const isMobile = useIsMobileLayout()
   const workspaceView = useWorkspaceStore((state) => state.view)
+  const sidebarCollapsed = useWorkspaceStore((state) => state.sidebarCollapsed)
   const mobileBoardOpen = useWorkspaceStore((state) => state.mobileBoardOpen)
   const setMobileBoardOpen = useWorkspaceStore((state) => state.setMobileBoardOpen)
 
@@ -1063,10 +1067,18 @@ export default function App({
   }, [setSelectedSessionId])
 
   const handleSidebarSelect = useCallback((sessionId: string) => {
-    const { view, slots } = useWorkspaceStore.getState()
-    // In the grid a visible session just takes focus; otherwise open it.
-    if (view === 'multi' && slots.includes(sessionId)) setSelectedSessionId(sessionId)
-    else openSingleTerminal(sessionId)
+    const workspace = useWorkspaceStore.getState()
+    if (workspace.view !== 'multi') {
+      openSingleTerminal(sessionId)
+      return
+    }
+    // The grid stays open: a new session tiles in, or takes the focused pane when full.
+    if (!workspace.addSession(sessionId)) {
+      const focused = useSessionStore.getState().selectedSessionId
+      const target = focused && workspace.panes.includes(focused) ? focused : workspace.panes[workspace.panes.length - 1]
+      if (target) workspace.replaceSession(sessionId, target)
+    }
+    setSelectedSessionId(sessionId)
   }, [openSingleTerminal, setSelectedSessionId])
 
   const handleQuickReply = useCallback((sessionId: string, action: QuickReplyAction) => {
@@ -1096,10 +1108,10 @@ export default function App({
     <div className="flex h-full min-w-0 overflow-hidden">
       {/* Left column: header + sidebar - always hidden on mobile (drawer handles it) */}
       <div
-        className="hidden h-full flex-col md:flex md:shrink-0"
-        style={{ width: sidebarWidth }}
+        className="hidden h-full flex-col border-r border-border bg-sidebar md:flex md:shrink-0"
+        style={{ width: sidebarCollapsed ? COLLAPSED_SIDEBAR_WIDTH : sidebarWidth }}
       >
-        <Header
+        {!sidebarCollapsed && <Header
           connectionStatus={connectionStatus}
           onNewSession={handleNewSession}
           onOpenSettings={handleOpenSettings}
@@ -1110,8 +1122,10 @@ export default function App({
           onSwitchSlot={onSwitchSlot}
           onSignOut={onSignOut}
           hideNewSession
-        />
-        <SessionList
+          hideSettings
+        />}
+        <SidebarNav shortcutsEnabled={!isMobile && !isModalOpen && !isSettingsOpen} />
+        {sidebarCollapsed ? <div className="flex-1" /> : <SessionList
           variant="sidebar"
           sessions={sessions}
           activeAgentSessions={activeAgentSessions}
@@ -1131,12 +1145,13 @@ export default function App({
           onNewSession={handleNewSession}
           loading={!hasLoaded}
           error={connectionError || serverError}
-        />
+        />}
+        <SidebarFooter onOpenSettings={handleOpenSettings} onNewSession={handleNewSession} />
       </div>
 
       {/* Sidebar resize handle */}
       <div
-        className="hidden md:block w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-white/10 active:bg-white/20"
+        className={`${sidebarCollapsed ? 'hidden' : 'hidden md:block'} w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-white/10 active:bg-white/20`}
         onMouseDown={handleResizeStart}
       />
 
@@ -1144,7 +1159,6 @@ export default function App({
         <WorkspaceTopBar
           sessions={filteredSortedSessions}
           selectedSessionId={selectedSessionId}
-          shortcutPrefix={getModifierDisplay(getEffectiveModifier(shortcutModifier))}
           onOpen={openSingleTerminal}
         />
         <div className="flex min-h-0 min-w-0 flex-1">

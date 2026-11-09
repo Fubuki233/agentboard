@@ -541,7 +541,6 @@ describe('SessionManager', () => {
             [
               'Output line',
               '89% context left · ? for shortcuts',
-              '1 background terminal running · /ps to view',
             ].join('\n'),
             120,
             40
