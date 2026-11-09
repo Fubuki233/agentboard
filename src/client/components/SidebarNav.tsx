@@ -59,19 +59,8 @@ export function SidebarNav({ shortcutsEnabled }: { shortcutsEnabled: boolean }) 
 
   return (
     <div className={`shrink-0 border-b border-border py-2 ${collapsed ? 'px-2' : 'px-3'}`}>
-      <div className={`mb-1 flex ${collapsed ? 'justify-center' : 'justify-end'}`}>
-        <button
-          type="button"
-          onClick={toggleSidebar}
-          aria-label={toggleLabel}
-          title={toggleLabel}
-          data-testid="sidebar-toggle"
-          className="flex h-7 w-7 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-primary"
-        >
-          <ToggleIcon width={16} height={16} />
-        </button>
-      </div>
-      <nav className={collapsed ? 'space-y-0.5' : 'flex gap-1'} aria-label={t('workspace.viewSwitch')}>
+      <div className={collapsed ? 'flex flex-col gap-1' : 'flex items-center gap-1'}>
+      <nav className={collapsed ? 'space-y-0.5' : 'flex min-w-0 flex-1 gap-1'} aria-label={t('workspace.viewSwitch')}>
         {NAV_ITEMS.map(({ view: item, shortcut, Icon }) => {
           const active = item === view
           const label = t(`workspace.${item}`)
@@ -108,6 +97,17 @@ export function SidebarNav({ shortcutsEnabled }: { shortcutsEnabled: boolean }) 
           )
         })}
       </nav>
+      <button
+        type="button"
+        onClick={toggleSidebar}
+        aria-label={toggleLabel}
+        title={toggleLabel}
+        data-testid="sidebar-toggle"
+        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-muted hover:bg-hover hover:text-primary ${collapsed ? 'order-first self-center' : ''}`}
+      >
+        <ToggleIcon width={16} height={16} />
+      </button>
+      </div>
     </div>
   )
 }
