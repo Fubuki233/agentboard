@@ -24,12 +24,21 @@ function makeSession(id: string, status: Session['status']): Session {
 const ATTENTION = makeSession('s1', 'permission')
 const WORKING = makeSession('s2', 'working')
 
+const HINT = (count: number) =>
+  `${count} open. Click a session to preview it, drag it onto the compass to split.`
+
 beforeAll(async () => {
   await i18n.changeLanguage('en')
 })
 
 beforeEach(() => {
-  useWorkspaceStore.setState({ view: 'single', panes: [], sidebarCollapsed: false, mobileBoardOpen: false })
+  useWorkspaceStore.setState({
+    view: 'terminal',
+    panes: [],
+    sidebarCollapsed: false,
+    filePanelOpen: false,
+    mobileBoardOpen: false,
+  })
   useSessionStore.setState({ unreadSessionIds: [] })
 })
 
@@ -64,6 +73,18 @@ function countSpans(root: ReactTestInstance): string[] {
   return root.findAllByType('span').map(textOf).filter((text) => /^(Needs you|Running|To review|Idle) /.test(text))
 }
 
+function nextButton(root: ReactTestInstance): ReactTestInstance | undefined {
+  return root.findAllByType('button').find((button) => textOf(button).startsWith('Next waiting on you'))
+}
+
+function hintNode(root: ReactTestInstance): ReactTestInstance | undefined {
+  return root.findAllByType('div').find((node) => textOf(node).includes('open. Click a session'))
+}
+
+function fileButton(root: ReactTestInstance): ReactTestInstance | undefined {
+  return root.findAll((node) => node.type === 'button' && node.props['data-testid'] === 'toggle-file-panel')[0]
+}
+
 describe('WorkspaceTopBar', () => {
   test('shows the four status counts', () => {
     const { root } = renderBar([ATTENTION, WORKING, WORKING])
@@ -76,16 +97,18 @@ describe('WorkspaceTopBar', () => {
   })
 
   test('has no grid layout buttons in any view', () => {
-    for (const view of ['board', 'multi', 'single'] as const) {
+    for (const view of ['board', 'terminal'] as const) {
       useWorkspaceStore.setState({ view })
       const { root } = renderBar([ATTENTION])
       expect(root.findAll((node) => node.props['aria-label'] === 'Grid layout')).toHaveLength(0)
     }
   })
+})
 
-  test('single view offers the next attention session', () => {
+describe('WorkspaceTopBar in the terminal view', () => {
+  test('shows the next-attention control when a session needs you', () => {
     const { root, onOpen } = renderBar([ATTENTION])
-    const next = root.findAllByType('button').find((button) => textOf(button).startsWith('Next waiting on you'))
+    const next = nextButton(root)
     expect(next).toBeDefined()
     expect(textOf(next!)).toBe('Next waiting on you: s1')
     act(() => {
@@ -94,25 +117,55 @@ describe('WorkspaceTopBar', () => {
     expect(onOpen.mock.calls[0]?.[0]).toBe('s1')
   })
 
+  test('the pane hint is hidden while a next-attention control is shown', () => {
+    const { root } = renderBar([ATTENTION])
+    expect(hintNode(root)).toBeUndefined()
+  })
+
   test('the selected session is not offered as the next attention session', () => {
     const second = makeSession('s3', 'permission')
     const { root } = renderBar([ATTENTION, second], 's1')
-    const next = root.findAllByType('button').find((button) => textOf(button).startsWith('Next waiting on you'))
-    expect(textOf(next!)).toBe('Next waiting on you: s3')
+    expect(textOf(nextButton(root)!)).toBe('Next waiting on you: s3')
   })
 
-  test('no next-attention button when nothing needs attention', () => {
+  test('with nothing needing attention, the pane hint shows the open count', () => {
+    useWorkspaceStore.setState({ panes: ['s2'] })
     const { root } = renderBar([WORKING])
-    const next = root.findAllByType('button').find((button) => textOf(button).startsWith('Next waiting on you'))
-    expect(next).toBeUndefined()
+    expect(nextButton(root)).toBeUndefined()
+    expect(textOf(hintNode(root)!)).toBe(HINT(1))
   })
 
-  test('multi view shows the pane count hint instead of the next-attention button', () => {
-    useWorkspaceStore.setState({ view: 'multi', panes: ['s2'] })
+  test('the pane hint reports the number of open panes', () => {
+    useWorkspaceStore.setState({ panes: ['s2', 'x', 'y'] })
+    const { root } = renderBar([WORKING])
+    expect(textOf(hintNode(root)!)).toBe(HINT(3))
+  })
+
+  test('the file panel toggle is shown in the terminal view', () => {
+    const { root } = renderBar([WORKING])
+    expect(fileButton(root)).toBeDefined()
+  })
+
+  test('the file panel toggle flips filePanelOpen', () => {
+    const { root } = renderBar([WORKING])
+    act(() => {
+      fileButton(root)!.props.onClick()
+    })
+    expect(useWorkspaceStore.getState().filePanelOpen).toBe(true)
+  })
+})
+
+describe('WorkspaceTopBar in the board view', () => {
+  test('shows neither the next-attention control nor the pane hint', () => {
+    useWorkspaceStore.setState({ view: 'board' })
     const { root } = renderBar([ATTENTION, WORKING])
-    expect(root.findAllByType('button').find((button) => textOf(button).startsWith('Next waiting'))).toBeUndefined()
-    const hint = root.findAllByType('div').find((node) => textOf(node).includes('open. Drag a tab'))
-    expect(hint).toBeDefined()
-    expect(textOf(hint!)).toBe('1 open. Drag a tab or session over a pane and aim at the compass.')
+    expect(nextButton(root)).toBeUndefined()
+    expect(hintNode(root)).toBeUndefined()
+  })
+
+  test('the file panel toggle is hidden', () => {
+    useWorkspaceStore.setState({ view: 'board' })
+    const { root } = renderBar([WORKING])
+    expect(fileButton(root)).toBeUndefined()
   })
 })

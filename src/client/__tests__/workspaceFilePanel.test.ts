@@ -3,7 +3,7 @@ import { MAX_PANES, useWorkspaceStore } from '../stores/workspaceStore'
 
 beforeEach(() => {
   useWorkspaceStore.setState({
-    view: 'single',
+    view: 'terminal',
     panes: [],
     sidebarCollapsed: false,
     filePanelOpen: false,
@@ -51,14 +51,14 @@ describe('persistence', () => {
   test('persists view, panes, sidebar, file panel and dock layout', () => {
     const persisted = partialize({
       ...useWorkspaceStore.getInitialState(),
-      view: 'multi',
+      view: 'board',
       panes: ['a'],
       sidebarCollapsed: true,
       filePanelOpen: true,
       dockLayout: { panels: ['a'] },
     })
     expect(persisted).toEqual({
-      view: 'multi',
+      view: 'board',
       panes: ['a'],
       sidebarCollapsed: true,
       filePanelOpen: true,

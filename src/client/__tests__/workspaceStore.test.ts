@@ -1,14 +1,18 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
-import { useWorkspaceStore } from '../stores/workspaceStore'
+import { MAX_PANES, useWorkspaceStore } from '../stores/workspaceStore'
 
 const MAX = 9
 
 beforeEach(() => {
   useWorkspaceStore.setState({
-    view: 'single',
+    view: 'terminal',
     panes: [],
     sidebarCollapsed: false,
+    filePanelOpen: false,
+    dockLayout: null,
     mobileBoardOpen: false,
+    pinRequest: null,
+    flashRequest: null,
   })
 })
 
@@ -18,19 +22,27 @@ const fill = (count: number, prefix = 'p') => {
 }
 
 describe('workspaceStore defaults', () => {
-  test('starts in single view with no panes and the sidebar expanded', () => {
+  test('starts in the terminal view with no panes and the sidebar expanded', () => {
     // getInitialState, not a module-load snapshot: other test files may mutate
     // the shared store before this file's tests run.
     const initial = useWorkspaceStore.getInitialState()
-    expect(initial.view).toBe('single')
+    expect(initial.view).toBe('terminal')
     expect(initial.panes).toEqual([])
     expect(initial.sidebarCollapsed).toBe(false)
+    expect(initial.filePanelOpen).toBe(false)
+    expect(initial.dockLayout).toBeNull()
+    expect(initial.pinRequest).toBeNull()
+    expect(initial.flashRequest).toBeNull()
   })
 
   test('has no layout or slot fields', () => {
     const state = useWorkspaceStore.getState() as unknown as Record<string, unknown>
     expect('layout' in state).toBe(false)
     expect('slots' in state).toBe(false)
+  })
+
+  test('MAX_PANES is 9', () => {
+    expect(MAX_PANES).toBe(MAX)
   })
 })
 
@@ -41,20 +53,20 @@ describe('addSession', () => {
     expect(panes()).toEqual(['a', 'b'])
   })
 
-  test('an already placed session returns true without duplicating', () => {
+  test('an already included session returns true without duplicating', () => {
     useWorkspaceStore.getState().addSession('a')
     useWorkspaceStore.getState().addSession('b')
     expect(useWorkspaceStore.getState().addSession('a')).toBe(true)
     expect(panes()).toEqual(['a', 'b'])
   })
 
-  test('an already placed session returns true even when the grid is full', () => {
+  test('an already included session returns true even at MAX_PANES', () => {
     fill(MAX)
     expect(useWorkspaceStore.getState().addSession('p3')).toBe(true)
     expect(panes()).toHaveLength(MAX)
   })
 
-  test('at nine panes returns false and leaves the panes unchanged', () => {
+  test('at MAX_PANES returns false and leaves the panes unchanged', () => {
     fill(MAX)
     const before = panes()
     expect(useWorkspaceStore.getState().addSession('extra')).toBe(false)
@@ -68,29 +80,43 @@ describe('addSession', () => {
   })
 })
 
-describe('replaceSession', () => {
-  test('a new session takes the target index and the target leaves', () => {
-    useWorkspaceStore.setState({ panes: ['a', 'b', 'c'] })
-    expect(useWorkspaceStore.getState().replaceSession('x', 'b')).toBe(true)
-    expect(panes()).toEqual(['a', 'x', 'c'])
-  })
-
-  test('a placed session swaps with the target', () => {
-    useWorkspaceStore.setState({ panes: ['a', 'b', 'c'] })
-    expect(useWorkspaceStore.getState().replaceSession('c', 'a')).toBe(true)
-    expect(panes()).toEqual(['c', 'b', 'a'])
-  })
-
-  test('returns false when the id equals the target', () => {
+describe('setPanes', () => {
+  test('replaces the whole pane list in the given order', () => {
     useWorkspaceStore.setState({ panes: ['a', 'b'] })
-    expect(useWorkspaceStore.getState().replaceSession('a', 'a')).toBe(false)
-    expect(panes()).toEqual(['a', 'b'])
+    useWorkspaceStore.getState().setPanes(['c', 'a'])
+    expect(panes()).toEqual(['c', 'a'])
+  })
+})
+
+describe('requestPin', () => {
+  test('stores the session id to pin', () => {
+    useWorkspaceStore.getState().requestPin('s1')
+    expect(useWorkspaceStore.getState().pinRequest).toBe('s1')
   })
 
-  test('returns false when the target is absent', () => {
-    useWorkspaceStore.setState({ panes: ['a', 'b'] })
-    expect(useWorkspaceStore.getState().replaceSession('x', 'missing')).toBe(false)
-    expect(panes()).toEqual(['a', 'b'])
+  test('null clears the request', () => {
+    useWorkspaceStore.getState().requestPin('s1')
+    useWorkspaceStore.getState().requestPin(null)
+    expect(useWorkspaceStore.getState().pinRequest).toBeNull()
+  })
+})
+
+describe('requestFlash', () => {
+  test('the first request stores the id with nonce 1', () => {
+    useWorkspaceStore.getState().requestFlash('a')
+    expect(useWorkspaceStore.getState().flashRequest).toEqual({ id: 'a', nonce: 1 })
+  })
+
+  test('repeating the same id increments the nonce', () => {
+    useWorkspaceStore.getState().requestFlash('a')
+    useWorkspaceStore.getState().requestFlash('a')
+    expect(useWorkspaceStore.getState().flashRequest).toEqual({ id: 'a', nonce: 2 })
+  })
+
+  test('a different id also increments the nonce', () => {
+    useWorkspaceStore.getState().requestFlash('a')
+    useWorkspaceStore.getState().requestFlash('b')
+    expect(useWorkspaceStore.getState().flashRequest).toEqual({ id: 'b', nonce: 2 })
   })
 })
 
@@ -129,9 +155,11 @@ describe('pruneSessions', () => {
 })
 
 describe('view and sidebar state', () => {
-  test('setView changes the view', () => {
-    useWorkspaceStore.getState().setView('multi')
-    expect(useWorkspaceStore.getState().view).toBe('multi')
+  test('setView changes between board and terminal', () => {
+    useWorkspaceStore.getState().setView('board')
+    expect(useWorkspaceStore.getState().view).toBe('board')
+    useWorkspaceStore.getState().setView('terminal')
+    expect(useWorkspaceStore.getState().view).toBe('terminal')
   })
 
   test('toggleSidebar flips the collapsed flag each time', () => {
@@ -144,16 +172,27 @@ describe('view and sidebar state', () => {
 
 describe('persisted state migration', () => {
   // The persist options are typed loosely; this is the documented migrate hook.
-  const migrate = useWorkspaceStore.persist.getOptions().migrate as (
+  const persistOptions = useWorkspaceStore.persist.getOptions()
+  const migrate = persistOptions.migrate as (
     persisted: unknown,
     version: number
-  ) => { view: string; panes: string[]; sidebarCollapsed: boolean }
+  ) => Record<string, unknown>
 
-  test('version 0 slots become a compact panes list', () => {
-    const migrated = migrate({ view: 'multi', slots: ['a', null, 'b'] }, 0)
-    expect(migrated.view).toBe('multi')
+  test('persist version is 2', () => {
+    expect(persistOptions.version).toBe(2)
+  })
+
+  test('version 0 slots become a compact panes list with no dock layout', () => {
+    const migrated = migrate({ view: 'board', slots: ['a', null, 'b'] }, 0)
     expect(migrated.panes).toEqual(['a', 'b'])
-    expect(migrated.sidebarCollapsed).toBe(false)
+    expect(migrated.dockLayout).toBeNull()
+    expect(migrated.view).toBe('board')
+  })
+
+  test('version 0 slots are capped at MAX_PANES', () => {
+    const slots = Array.from({ length: MAX + 3 }, (_, i) => `s${i}`)
+    const migrated = migrate({ view: 'terminal', slots }, 0)
+    expect(migrated.panes).toEqual(slots.slice(0, MAX))
   })
 
   test('version 0 without slots migrates to no panes', () => {
@@ -161,8 +200,24 @@ describe('persisted state migration', () => {
     expect(migrated.panes).toEqual([])
   })
 
-  test('the current version passes persisted state through unchanged', () => {
-    const persisted = { view: 'board', panes: ['x'], sidebarCollapsed: true }
-    expect(migrate(persisted, 1)).toEqual(persisted)
+  test('version 0 multi and single views become terminal', () => {
+    expect(migrate({ view: 'multi', slots: [] }, 0).view).toBe('terminal')
+    expect(migrate({ view: 'single', slots: [] }, 0).view).toBe('terminal')
+  })
+
+  test('version 1 keeps panes and dock layout', () => {
+    const layout = { panels: ['a'] }
+    const migrated = migrate({ view: 'terminal', panes: ['a', 'b'], dockLayout: layout }, 1)
+    expect(migrated.panes).toEqual(['a', 'b'])
+    expect(migrated.dockLayout).toEqual(layout)
+  })
+
+  test('any view other than board becomes terminal', () => {
+    expect(migrate({ view: 'multi', panes: [] }, 1).view).toBe('terminal')
+    expect(migrate({ view: 'something-else', panes: [] }, 2).view).toBe('terminal')
+  })
+
+  test('the board view survives migration', () => {
+    expect(migrate({ view: 'board', panes: [] }, 2).view).toBe('board')
   })
 })

@@ -6,6 +6,7 @@ await import('../i18n/index')
 const { default: i18n } = await import('i18next')
 const { SidebarNav, SidebarFooter } = await import('../components/SidebarNav')
 const { useWorkspaceStore } = await import('../stores/workspaceStore')
+const { useThemeStore } = await import('../stores/themeStore')
 
 const globalAny = globalThis as Record<string, unknown>
 const originalWindow = globalAny.window
@@ -65,7 +66,13 @@ function allText(node: ReactTestInstance): string {
 
 beforeEach(() => {
   keydownHandlers = []
-  useWorkspaceStore.setState({ view: 'single', panes: [], sidebarCollapsed: false, mobileBoardOpen: false })
+  useWorkspaceStore.setState({
+    view: 'terminal',
+    panes: [],
+    sidebarCollapsed: false,
+    mobileBoardOpen: false,
+  })
+  useThemeStore.setState({ theme: 'dark' })
 })
 
 function renderNav(shortcutsEnabled = true) {
@@ -93,12 +100,21 @@ function press(key: string, options: Record<string, unknown> = {}) {
   })
 }
 
-function tab(root: ReactTestInstance, view: 'board' | 'multi' | 'single'): ReactTestInstance {
+function tab(root: ReactTestInstance, view: 'board' | 'terminal'): ReactTestInstance {
   return root.findAll((node) => node.type === 'button' && node.props['data-testid'] === `view-tab-${view}`)[0]!
 }
 
 describe('SidebarNav view tabs', () => {
-  test.each(['board', 'multi', 'single'] as const)('clicking the %s tab sets the view', (view) => {
+  test('exactly two view tabs are rendered: board and terminal', () => {
+    const root = renderNav()
+    const tabs = root.findAll(
+      (node) => node.type === 'button' && typeof node.props['data-testid'] === 'string' && node.props['data-testid'].startsWith('view-tab-')
+    )
+    expect(tabs.map((node) => node.props['data-testid'])).toEqual(['view-tab-board', 'view-tab-terminal'])
+  })
+
+  test.each(['board', 'terminal'] as const)('clicking the %s tab sets the view', (view) => {
+    useWorkspaceStore.setState({ view: view === 'board' ? 'terminal' : 'board' })
     const root = renderNav()
     act(() => {
       tab(root, view).props.onClick()
@@ -107,41 +123,55 @@ describe('SidebarNav view tabs', () => {
   })
 
   test('the current view is marked as the page', () => {
-    useWorkspaceStore.setState({ view: 'multi' })
+    useWorkspaceStore.setState({ view: 'board' })
     const root = renderNav()
-    expect(tab(root, 'multi').props['aria-current']).toBe('page')
-    expect(tab(root, 'board').props['aria-current']).toBeUndefined()
+    expect(tab(root, 'board').props['aria-current']).toBe('page')
+    expect(tab(root, 'terminal').props['aria-current']).toBeUndefined()
   })
 })
 
 describe('SidebarNav keyboard shortcuts', () => {
-  test.each([
-    ['k', 'board'],
-    ['a', 'multi'],
-    ['s', 'single'],
-  ] as const)('plain %s switches to %s', (key, view) => {
-    useWorkspaceStore.setState({ view: view === 'board' ? 'single' : 'board' })
+  test('plain k switches to board', () => {
+    useWorkspaceStore.setState({ view: 'terminal' })
     renderNav()
-    press(key)
-    expect(useWorkspaceStore.getState().view).toBe(view)
+    press('k')
+    expect(useWorkspaceStore.getState().view).toBe('board')
   })
 
-  test.each([
-    ['K', 'board'],
-    ['A', 'multi'],
-    ['S', 'single'],
-  ] as const)('uppercase %s also switches to %s', (key, view) => {
-    useWorkspaceStore.setState({ view: view === 'board' ? 'single' : 'board' })
+  test('plain a switches to terminal', () => {
+    useWorkspaceStore.setState({ view: 'board' })
     renderNav()
-    press(key)
-    expect(useWorkspaceStore.getState().view).toBe(view)
+    press('a')
+    expect(useWorkspaceStore.getState().view).toBe('terminal')
+  })
+
+  test('uppercase K switches to board', () => {
+    useWorkspaceStore.setState({ view: 'terminal' })
+    renderNav()
+    press('K')
+    expect(useWorkspaceStore.getState().view).toBe('board')
+  })
+
+  test('uppercase A switches to terminal', () => {
+    useWorkspaceStore.setState({ view: 'board' })
+    renderNav()
+    press('A')
+    expect(useWorkspaceStore.getState().view).toBe('terminal')
+  })
+
+  test('plain s no longer changes the view', () => {
+    useWorkspaceStore.setState({ view: 'terminal' })
+    renderNav()
+    press('s')
+    press('S')
+    expect(useWorkspaceStore.getState().view).toBe('terminal')
   })
 
   test('other keys do nothing', () => {
     renderNav()
     press('x')
     press('Enter')
-    expect(useWorkspaceStore.getState().view).toBe('single')
+    expect(useWorkspaceStore.getState().view).toBe('terminal')
   })
 
   test.each([
@@ -149,9 +179,10 @@ describe('SidebarNav keyboard shortcuts', () => {
     ['ctrl', { ctrlKey: true }],
     ['alt', { altKey: true }],
   ] as const)('ignored while %s is held', (_name, modifier) => {
+    useWorkspaceStore.setState({ view: 'terminal' })
     renderNav()
     press('k', modifier)
-    expect(useWorkspaceStore.getState().view).toBe('single')
+    expect(useWorkspaceStore.getState().view).toBe('terminal')
   })
 
   test.each([
@@ -160,15 +191,17 @@ describe('SidebarNav keyboard shortcuts', () => {
     ['SELECT', new HTMLSelectElementMock()],
     ['contentEditable', { isContentEditable: true }],
   ])('ignored when the target is %s', (_name, target) => {
+    useWorkspaceStore.setState({ view: 'terminal' })
     renderNav()
     press('k', { target })
-    expect(useWorkspaceStore.getState().view).toBe('single')
+    expect(useWorkspaceStore.getState().view).toBe('terminal')
   })
 
   test('ignored when shortcuts are disabled', () => {
+    useWorkspaceStore.setState({ view: 'terminal' })
     renderNav(false)
     press('k')
-    expect(useWorkspaceStore.getState().view).toBe('single')
+    expect(useWorkspaceStore.getState().view).toBe('terminal')
   })
 
   test('the listener is removed on unmount', () => {
@@ -196,21 +229,18 @@ describe('SidebarNav drag and drop', () => {
     }
   }
 
-  test('dropping a session on the multi item adds it to the panes', () => {
+  test('dropping a session on the terminal item adds it to the panes', () => {
     const root = renderNav()
     act(() => {
-      tab(root, 'multi').props.onDrop(dropEvent('s1'))
+      tab(root, 'terminal').props.onDrop(dropEvent('s1'))
     })
     expect(useWorkspaceStore.getState().panes).toEqual(['s1'])
   })
 
-  test('dropping on another item does nothing', () => {
+  test('dropping on the board item does nothing', () => {
     const root = renderNav()
     act(() => {
       tab(root, 'board').props.onDrop(dropEvent('s1'))
-    })
-    act(() => {
-      tab(root, 'single').props.onDrop(dropEvent('s1'))
     })
     expect(useWorkspaceStore.getState().panes).toEqual([])
   })
@@ -238,19 +268,18 @@ describe('SidebarNav collapse', () => {
     const root = renderNav()
     const text = allText(root)
     expect(text).not.toContain('Board')
-    expect(text).not.toContain('Multi-terminal')
-    expect(text).not.toContain('Single terminal')
+    expect(text).not.toContain('Terminals')
     expect(root.findAllByType('kbd')).toHaveLength(0)
     expect(tab(root, 'board')).toBeDefined()
-    expect(tab(root, 'multi')).toBeDefined()
-    expect(tab(root, 'single')).toBeDefined()
+    expect(tab(root, 'terminal')).toBeDefined()
   })
 
   test('expanded shows labels and one key hint per view', () => {
     const root = renderNav()
     const text = allText(root)
     expect(text).toContain('Board')
-    expect(root.findAllByType('kbd').map((node) => node.children.join(''))).toEqual(['K', 'A', 'S'])
+    expect(text).toContain('Terminals')
+    expect(root.findAllByType('kbd').map((node) => node.children.join(''))).toEqual(['K', 'A'])
   })
 })
 
@@ -288,5 +317,17 @@ describe('SidebarFooter', () => {
     })
     expect(onNewSession).toHaveBeenCalledTimes(1)
     expect(onOpenSettings).not.toHaveBeenCalled()
+  })
+
+  test('the theme toggle flips the theme and its label follows', () => {
+    const root = renderFooter(() => {}, () => {})
+    const toggle = () =>
+      root.findAll((node) => node.type === 'button' && node.props['data-testid'] === 'theme-toggle')[0]!
+    expect(toggle().props['aria-label']).toBe('Switch to light mode')
+    act(() => {
+      toggle().props.onClick()
+    })
+    expect(useThemeStore.getState().theme).toBe('light')
+    expect(toggle().props['aria-label']).toBe('Switch to dark mode')
   })
 })

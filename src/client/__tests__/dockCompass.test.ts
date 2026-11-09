@@ -17,8 +17,17 @@ function fakeElement() {
   }
 }
 
+/** Every element the compass creates, so geometry can be read back from styles. */
+const created: Array<ReturnType<typeof fakeElement>> = []
+
 beforeAll(() => {
-  globalAny.document = { createElement: () => fakeElement() }
+  globalAny.document = {
+    createElement: () => {
+      const element = fakeElement()
+      created.push(element)
+      return element
+    },
+  }
 })
 
 afterAll(() => {
@@ -53,7 +62,10 @@ describe('compassCellAt', () => {
   })
 
   test('past the half-pitch reach of a cell returns null', () => {
-    expect(compassCellAt(CENTER_X + PITCH + 20, CENTER_Y, WIDTH, HEIGHT)).toBeNull()
+    // Reach is half a cell plus half a gap: 22px at pitch 44.
+    const reach = COMPASS_CELL / 2 + COMPASS_GAP / 2
+    expect(compassCellAt(CENTER_X + PITCH + reach + 1, CENTER_Y, WIDTH, HEIGHT)).toBeNull()
+    expect(compassCellAt(CENTER_X + PITCH + reach, CENTER_Y, WIDTH, HEIGHT)).toBe('right')
   })
 
   test('a corner between cells returns null', () => {
@@ -62,6 +74,44 @@ describe('compassCellAt', () => {
 
   test('a point far from the compass returns null', () => {
     expect(compassCellAt(10, 10, WIDTH, HEIGHT)).toBeNull()
+  })
+})
+
+describe('compass constants and plate geometry', () => {
+  test('cells are 40px with a 4px gap, so the pitch is 44px', () => {
+    expect(COMPASS_CELL).toBe(40)
+    expect(COMPASS_GAP).toBe(4)
+    expect(COMPASS_CELL + COMPASS_GAP).toBe(44)
+  })
+
+  test('the plate is 3 cells, 2 gaps and 12px padding on each side', () => {
+    created.length = 0
+    createDockCompass()
+    const plate = created[0]!
+    expect(plate.className).toBe('ab-compass')
+    const size = COMPASS_CELL * 3 + COMPASS_GAP * 2 + 12 * 2
+    expect(size).toBe(152)
+    expect(plate.style.width).toBe('152px')
+    expect(plate.style.height).toBe('152px')
+  })
+
+  test('the centre cell sits at the padding plus one pitch', () => {
+    created.length = 0
+    createDockCompass()
+    const centre = created.find((element) => element.dataset.position === 'center')!
+    expect(centre.className).toBe('ab-compass-cell')
+    expect(centre.style.left).toBe(`${12 + 44}px`)
+    expect(centre.style.top).toBe(`${12 + 44}px`)
+    expect(centre.style.width).toBe('40px')
+    expect(centre.style.height).toBe('40px')
+  })
+
+  test('the right cell is offset one pitch right of the centre, from the padding', () => {
+    created.length = 0
+    createDockCompass()
+    const right = created.find((element) => element.dataset.position === 'right')!
+    expect(right.style.left).toBe(`${12 + 88}px`)
+    expect(right.style.top).toBe(`${12 + 44}px`)
   })
 })
 

@@ -66,6 +66,7 @@ function setupDom() {
     Object.assign(new HTMLElementMock(), {
       tagName: tagName.toUpperCase(),
       style: createStyle(),
+      dataset: {},
       focus: () => {},
       setAttribute: () => {},
       removeAttribute: () => {},
