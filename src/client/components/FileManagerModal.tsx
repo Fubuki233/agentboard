@@ -38,6 +38,10 @@ interface FileManagerModalProps {
   session: Session
   systemUser: string
   initialPreview?: FilePreviewTarget | null
+  /** Folder to open instead of the project; may be outside it. */
+  initialDirectory?: string | null
+  /** File to open the folder of and select. */
+  revealPath?: string | null
   onClose: () => void
 }
 
@@ -68,6 +72,8 @@ export default function FileManagerModal({
   session,
   systemUser,
   initialPreview = null,
+  initialDirectory = null,
+  revealPath = null,
   onClose,
 }: FileManagerModalProps) {
   const { t, i18n } = useAppTranslation()
@@ -99,7 +105,13 @@ export default function FileManagerModal({
   useEffect(() => {
     let cancelled = false
     setInitialTree(null)
-    loadChain(ctx, session.projectPath).then((chain) => {
+    const parent = revealPath ? revealPath.slice(0, revealPath.lastIndexOf('/')) || '/' : null
+    const start = initialDirectory ?? parent ?? session.projectPath
+    // A requested folder can vanish or be unreadable; the project still opens.
+    loadChain(ctx, start).catch((startError: unknown) => {
+      if (start === session.projectPath) throw startError
+      return loadChain(ctx, session.projectPath)
+    }).then((chain) => {
       if (cancelled) return
       markTruncated(chain.path, chain.truncated)
       setCurrentPath(chain.path)
@@ -108,7 +120,7 @@ export default function FileManagerModal({
       if (!cancelled) setError(message(loadError, t('files.loadFailed')))
     })
     return () => { cancelled = true }
-  }, [ctx, markTruncated, session.projectPath, t])
+  }, [ctx, initialDirectory, markTruncated, revealPath, session.projectPath, t])
 
   const provideListing = useCallback(async (path: string) => {
     const api = apiRef.current
@@ -147,6 +159,7 @@ export default function FileManagerModal({
     }
 
     api.on('set-path', ({ id }) => setCurrentPath(id))
+    if (revealPath) window.setTimeout(() => void api.exec('select-file', { id: revealPath }), 0)
     api.getReactiveState().panels?.subscribe((panels) => {
       const { activePanel } = api.getState()
       setSelection(panels?.[activePanel ?? 0]?._selected ?? [])

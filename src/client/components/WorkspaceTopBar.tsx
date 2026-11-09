@@ -8,6 +8,7 @@ import { useWorkspaceStore } from '../stores/workspaceStore'
 import { getSessionDisplayName } from '../utils/sessionLabel'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import StatusGlyph from './StatusGlyph'
+import { FolderIcon } from './LocalIcons'
 
 interface WorkspaceTopBarProps {
   sessions: Session[]
@@ -20,6 +21,8 @@ export default function WorkspaceTopBar({ sessions, selectedSessionId, onOpen }:
   const unreadIds = useSessionStore((state) => state.unreadSessionIds)
   const view = useWorkspaceStore((state) => state.view)
   const paneCount = useWorkspaceStore((state) => state.panes.length)
+  const filePanelOpen = useWorkspaceStore((state) => state.filePanelOpen)
+  const toggleFilePanel = useWorkspaceStore((state) => state.toggleFilePanel)
   const groups = groupSessionsByColumn(sessions, unreadIds)
   const next = groups.attention.find((session) => session.id !== selectedSessionId)
 
@@ -39,6 +42,18 @@ export default function WorkspaceTopBar({ sessions, selectedSessionId, onOpen }:
           </button>
         )}
       </div>
+      {view === 'multi' && (
+        <button
+          type="button"
+          onClick={toggleFilePanel}
+          aria-pressed={filePanelOpen}
+          data-testid="toggle-file-panel"
+          className={`flex shrink-0 items-center gap-1.5 rounded-md border border-border px-2 py-1 text-xs ${filePanelOpen ? 'bg-hover text-accent' : 'text-secondary hover:bg-hover hover:text-primary'}`}
+        >
+          <FolderIcon width={13} height={13} />
+          {t('files.title')}
+        </button>
+      )}
     </div>
   )
 }

@@ -13,9 +13,14 @@ interface WorkspaceState {
   view: WorkspaceView
   panes: string[]
   sidebarCollapsed: boolean
+  filePanelOpen: boolean
+  /** Pane filling the grid area, with the others kept alive behind it. */
+  maximizedPane: string | null
   mobileBoardOpen: boolean
   setView: (view: WorkspaceView) => void
   toggleSidebar: () => void
+  toggleFilePanel: () => void
+  toggleMaximizedPane: (sessionId: string) => void
   /** Appends a pane. Returns false when the grid is full. */
   addSession: (sessionId: string) => boolean
   /** Inserts next to a pane, moving the session if it is already placed. */
@@ -33,9 +38,14 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       view: 'single',
       panes: [],
       sidebarCollapsed: false,
+      filePanelOpen: false,
+      maximizedPane: null,
       mobileBoardOpen: false,
       setView: (view) => set({ view }),
       toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
+      toggleFilePanel: () => set((state) => ({ filePanelOpen: !state.filePanelOpen })),
+      toggleMaximizedPane: (sessionId) =>
+        set((state) => ({ maximizedPane: state.maximizedPane === sessionId ? null : sessionId })),
       addSession: (sessionId) => {
         const { panes } = get()
         if (panes.includes(sessionId)) return true
@@ -64,7 +74,10 @@ export const useWorkspaceStore = create<WorkspaceState>()(
         return true
       },
       removeSession: (sessionId) =>
-        set((state) => ({ panes: state.panes.filter((id) => id !== sessionId) })),
+        set((state) => ({
+          panes: state.panes.filter((id) => id !== sessionId),
+          maximizedPane: state.maximizedPane === sessionId ? null : state.maximizedPane,
+        })),
       pruneSessions: (validIds) =>
         set((state) =>
           state.panes.every((id) => validIds.has(id))
@@ -77,7 +90,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       name: 'agentboard-workspace',
       version: 1,
       storage: createJSONStorage(() => safeStorage),
-      partialize: ({ view, panes, sidebarCollapsed }) => ({ view, panes, sidebarCollapsed }),
+      partialize: ({ view, panes, sidebarCollapsed, filePanelOpen }) => ({ view, panes, sidebarCollapsed, filePanelOpen }),
       // v0 stored fixed slots with nulls for the empty ones.
       migrate: (persisted, version) => {
         if (version >= 1) return persisted

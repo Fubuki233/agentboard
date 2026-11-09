@@ -35,6 +35,9 @@ import Settings01Icon from '@untitledui-icons/react/line/esm/Settings01Icon'
 import SwitchHorizontal01Icon from '@untitledui-icons/react/line/esm/SwitchHorizontal01Icon'
 import SunIcon from '@untitledui-icons/react/line/esm/SunIcon'
 import { FolderIcon } from './LocalIcons'
+import PathDropHint from './PathDropHint'
+import { useTerminalPathDrop } from '../hooks/useTerminalPathDrop'
+import { useWorkspaceStore } from '../stores/workspaceStore'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import {
   consumeTouchScrollDelta,
@@ -42,7 +45,7 @@ import {
   TOUCH_SCROLL_MAX_LINES_PER_FRAME,
   TOUCH_SCROLL_MOMENTUM_DECAY,
 } from '../utils/touchScroll'
-import type { FilePreviewTarget } from './FilePreviewModal'
+import { useFileViewer } from '../hooks/useFileViewer'
 
 const FileManagerModal = lazy(() => import('./FileManagerModal'))
 
@@ -155,8 +158,6 @@ export default function Terminal({
   const [isSelectingText, setIsSelectingText] = useState(false)
   const [showEndConfirm, setShowEndConfirm] = useState(false)
   const [showMoreMenu, setShowMoreMenu] = useState(false)
-  const [showFileManager, setShowFileManager] = useState(false)
-  const [initialPreview, setInitialPreview] = useState<FilePreviewTarget | null>(null)
   const [isDrawerOpen, setIsDrawerOpen] = useState(false)
   const [isRenaming, setIsRenaming] = useState(false)
   const [terminalTextSnapshot, setTerminalTextSnapshot] = useState<string | null>(null)
@@ -187,10 +188,14 @@ export default function Terminal({
     !session.remote &&
     !!session.agentSessionId?.trim()
 
-  const handleFilePathOpen = useCallback((path: string, line?: number, column?: number) => {
-    setInitialPreview({ path, line, column })
-    setShowFileManager(true)
-  }, [])
+  const fileViewer = useFileViewer(
+    session,
+    session?.systemUser || systemUser || '',
+    <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/65 text-sm text-white" role="status">
+      {t('files.loading')}
+    </div>
+  )
+  const handleFilePathOpen = fileViewer.openPreview
 
   const {
     containerRef,
@@ -225,6 +230,12 @@ export default function Terminal({
     onFilePathOpen: handleFilePathOpen,
     filePathHint: t('files.pathDetected'),
   })
+
+  const { isPathOver, pathDropProps } = useTerminalPathDrop(
+    session && !isReadOnly
+      ? (data) => sendMessage({ type: 'terminal-input', sessionId: session.id, data })
+      : null
+  )
 
   const scrollToBottom = useCallback(() => {
     // Exit tmux copy-mode to return to live output (oracle recommendation)
@@ -1383,8 +1394,12 @@ export default function Terminal({
             <button
               type="button"
               onClick={() => {
-                setInitialPreview(null)
-                setShowFileManager(true)
+                // Desktop docks the tree beside the terminal; phones have no room.
+                if (!isMobileLayout) {
+                  useWorkspaceStore.getState().toggleFilePanel()
+                  return
+                }
+                fileViewer.openManager()
               }}
               className="flex size-[44px] items-center justify-center rounded border border-border bg-surface text-secondary transition-all hover:bg-hover hover:text-primary active:scale-95 md:size-7"
               title={t('files.title')}
@@ -1496,28 +1511,11 @@ export default function Terminal({
         </div>
       </div>
 
-      {showFileManager && session && (
-        <Suspense
-          fallback={(
-            <div className="fixed inset-0 z-[70] flex items-center justify-center bg-black/65 text-sm text-white" role="status">
-              {t('files.loading')}
-            </div>
-          )}
-        >
-          <FileManagerModal
-            session={session}
-            systemUser={session.systemUser || systemUser || ''}
-            initialPreview={initialPreview}
-            onClose={() => {
-              setShowFileManager(false)
-              setInitialPreview(null)
-            }}
-          />
-        </Suspense>
-      )}
+      {fileViewer.viewer}
 
       {/* Terminal content - always rendered so ref is attached */}
-      <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden" {...pathDropProps}>
+        {isPathOver && <PathDropHint />}
         {/* Theme background on the container so the .xterm padding ring
             matches the terminal — xterm.js 6.0 no longer paints the viewport
             with the theme background (black-border regression on mobile). */}

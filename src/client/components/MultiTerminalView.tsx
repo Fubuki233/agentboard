@@ -22,16 +22,18 @@ const PREVIEW: Record<DropZone, string> = {
 interface MultiTerminalViewProps {
   sessions: Session[]
   selectedSessionId: string | null
-  onExpand: (sessionId: string) => void
+  systemUser: string
 }
 
-export default function MultiTerminalView({ sessions, selectedSessionId, onExpand }: MultiTerminalViewProps) {
+export default function MultiTerminalView({ sessions, selectedSessionId, systemUser }: MultiTerminalViewProps) {
   const { t } = useAppTranslation()
   const panes = useWorkspaceStore((state) => state.panes)
   const addSession = useWorkspaceStore((state) => state.addSession)
   const insertSession = useWorkspaceStore((state) => state.insertSession)
   const replaceSession = useWorkspaceStore((state) => state.replaceSession)
   const removeSession = useWorkspaceStore((state) => state.removeSession)
+  const maximizedPane = useWorkspaceStore((state) => state.maximizedPane)
+  const toggleMaximizedPane = useWorkspaceStore((state) => state.toggleMaximizedPane)
   const [isDragging, setIsDragging] = useState(false)
   const [preview, setPreview] = useState<{ id: string; zone: DropZone } | null>(null)
   const [overEmpty, setOverEmpty] = useState(false)
@@ -119,7 +121,7 @@ export default function MultiTerminalView({ sessions, selectedSessionId, onExpan
   return (
     <div
       data-testid="multi-terminal-view"
-      className="grid min-h-0 min-w-0 flex-1 gap-2.5 bg-base p-3"
+      className="relative grid min-h-0 min-w-0 flex-1 gap-2.5 bg-base p-3"
       style={{
         gridTemplateColumns: `repeat(${layout.columns}, minmax(0, 1fr))`,
         gridTemplateRows: `repeat(${layout.rows}, minmax(0, 1fr))`,
@@ -131,13 +133,25 @@ export default function MultiTerminalView({ sessions, selectedSessionId, onExpan
           className="relative min-h-0 min-w-0"
           data-testid="terminal-tile"
           data-session-id={session.id}
-          style={{
-            gridColumn: `${tile.column} / span ${tile.columnSpan}`,
-            gridRow: `${tile.row} / span ${tile.rowSpan}`,
-          }}
+          // A maximized pane floats over the grid, so the others keep their size.
+          style={
+            session.id === maximizedPane
+              ? { position: 'absolute', inset: 12, zIndex: 10 }
+              : {
+                  gridColumn: `${tile.column} / span ${tile.columnSpan}`,
+                  gridRow: `${tile.row} / span ${tile.rowSpan}`,
+                }
+          }
           {...paneDropProps(session.id)}
         >
-          <TerminalPane session={session} isSelected={session.id === selectedSessionId} onRemove={removeSession} onExpand={onExpand} />
+          <TerminalPane
+            session={session}
+            isSelected={session.id === selectedSessionId}
+            onRemove={removeSession}
+            systemUser={systemUser}
+            isMaximized={session.id === maximizedPane}
+            onToggleMaximize={toggleMaximizedPane}
+          />
           {isDragging && (
             <div className="absolute inset-0 z-20">
               {preview?.id === session.id && (

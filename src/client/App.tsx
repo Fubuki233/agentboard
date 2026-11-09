@@ -32,6 +32,7 @@ import type { QuickReplyAction } from '@shared/quickReply'
 import { useIsMobileLayout } from './hooks/useMobileLayout'
 import WorkspaceTopBar from './components/WorkspaceTopBar'
 import { SidebarFooter, SidebarNav } from './components/SidebarNav'
+import FileExplorerPanel from './components/FileExplorerPanel'
 import BoardView from './components/BoardView'
 import MultiTerminalView from './components/MultiTerminalView'
 import MobileBoard from './components/MobileBoard'
@@ -1058,6 +1059,12 @@ export default function App({
   const isMobile = useIsMobileLayout()
   const workspaceView = useWorkspaceStore((state) => state.view)
   const sidebarCollapsed = useWorkspaceStore((state) => state.sidebarCollapsed)
+  const filePanelOpen = useWorkspaceStore((state) => state.filePanelOpen)
+  const gridPanes = useWorkspaceStore((state) => state.panes)
+  // The grid browses the focused pane's project, or its first pane's.
+  const filePanelSession = workspaceView === 'multi' && !(selectedSession && gridPanes.includes(selectedSession.id))
+    ? sessions.find((session) => session.id === gridPanes[0]) ?? null
+    : selectedSession
   const mobileBoardOpen = useWorkspaceStore((state) => state.mobileBoardOpen)
   const setMobileBoardOpen = useWorkspaceStore((state) => state.setMobileBoardOpen)
 
@@ -1203,7 +1210,14 @@ export default function App({
             <MultiTerminalView
               sessions={filteredSortedSessions}
               selectedSessionId={selectedSessionId}
-              onExpand={openSingleTerminal}
+              systemUser={systemUser || ''}
+            />
+          )}
+          {!isMobile && filePanelOpen && filePanelSession && workspaceView !== 'board' && (
+            <FileExplorerPanel
+              session={filePanelSession}
+              systemUser={filePanelSession.systemUser || systemUser || ''}
+              onClose={() => useWorkspaceStore.getState().toggleFilePanel()}
             />
           )}
         </div>

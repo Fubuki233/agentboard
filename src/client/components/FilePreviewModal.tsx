@@ -1,7 +1,7 @@
 import { lazy, Suspense, useEffect, useMemo, useRef, useState } from 'react'
 import { describeFilePreview, isMarkdownFileName } from '@shared/filePreview'
 import { useAppTranslation } from '../i18n/useAppTranslation'
-import { DownloadIcon, FileIcon, XCloseIcon } from './LocalIcons'
+import { DownloadIcon, FileIcon, FolderIcon, XCloseIcon } from './LocalIcons'
 import MarkdownDocumentContent from './MarkdownDocumentContent'
 import FilePathInput from './FilePathInput'
 import { appPath } from '../lib/basePath'
@@ -27,6 +27,8 @@ interface FilePreviewModalProps {
   onOpenPath?: (value: string) => Promise<string | null> | void
   /** Called when the requested path resolves to a folder instead of a file. */
   onOpenDirectory?: (path: string) => void
+  /** Offers a button that reveals the resolved file in the file manager. */
+  onShowInFileManager?: (path: string) => void
 }
 
 export interface ResolvedFileReference {
@@ -88,6 +90,7 @@ export default function FilePreviewModal({
   onClose,
   onOpenPath,
   onOpenDirectory,
+  onShowInFileManager,
 }: FilePreviewModalProps) {
   const { t } = useAppTranslation()
   const onOpenDirectoryRef = useRef(onOpenDirectory)
@@ -257,6 +260,17 @@ export default function FilePreviewModal({
               testId="resolved-file-path"
             />
           </div>
+          {onShowInFileManager && (
+            <button
+              type="button"
+              className="btn flex h-9 items-center gap-1.5 px-2.5"
+              data-testid="show-in-file-manager"
+              onClick={() => onShowInFileManager(resolvedPath ?? path)}
+            >
+              <FolderIcon width={14} height={14} />
+              <span className="hidden sm:inline">{t('files.showInManager')}</span>
+            </button>
+          )}
           <a
             className="btn btn-primary flex h-9 items-center gap-1.5 px-2.5"
             href={downloadUrl}
