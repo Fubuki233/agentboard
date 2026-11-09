@@ -274,12 +274,20 @@ describe('SidebarNav collapse', () => {
     expect(tab(root, 'terminal')).toBeDefined()
   })
 
-  test('expanded shows labels and one key hint per view', () => {
+  test('expanded shows labels and no separate key chips', () => {
     const root = renderNav()
     const text = allText(root)
     expect(text).toContain('Board')
     expect(text).toContain('Terminals')
-    expect(root.findAllByType('kbd').map((node) => node.children.join(''))).toEqual(['K', 'A'])
+    expect(root.findAllByType('kbd')).toHaveLength(0)
+  })
+
+  test('each tab exposes its shortcut through aria-keyshortcuts and the title', () => {
+    const root = renderNav()
+    expect(tab(root, 'board').props['aria-keyshortcuts']).toBe('K')
+    expect(tab(root, 'board').props.title).toBe('Board (K)')
+    expect(tab(root, 'terminal').props['aria-keyshortcuts']).toBe('A')
+    expect(tab(root, 'terminal').props.title).toBe('Terminals (A)')
   })
 })
 

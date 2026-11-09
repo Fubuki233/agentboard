@@ -24,9 +24,6 @@ function makeSession(id: string, status: Session['status']): Session {
 const ATTENTION = makeSession('s1', 'permission')
 const WORKING = makeSession('s2', 'working')
 
-const HINT = (count: number) =>
-  `${count} open. Click a session to preview it, drag it onto the compass to split.`
-
 beforeAll(async () => {
   await i18n.changeLanguage('en')
 })
@@ -117,9 +114,9 @@ describe('WorkspaceTopBar in the terminal view', () => {
     expect(onOpen.mock.calls[0]?.[0]).toBe('s1')
   })
 
-  test('the pane hint is hidden while a next-attention control is shown', () => {
+  test('the next-attention control is shown when a session needs attention', () => {
     const { root } = renderBar([ATTENTION])
-    expect(hintNode(root)).toBeUndefined()
+    expect(textOf(nextButton(root)!)).toBe('Next waiting on you: s1')
   })
 
   test('the selected session is not offered as the next attention session', () => {
@@ -128,17 +125,12 @@ describe('WorkspaceTopBar in the terminal view', () => {
     expect(textOf(nextButton(root)!)).toBe('Next waiting on you: s3')
   })
 
-  test('with nothing needing attention, the pane hint shows the open count', () => {
-    useWorkspaceStore.setState({ panes: ['s2'] })
-    const { root } = renderBar([WORKING])
-    expect(nextButton(root)).toBeUndefined()
-    expect(textOf(hintNode(root)!)).toBe(HINT(1))
-  })
-
-  test('the pane hint reports the number of open panes', () => {
+  test('the terminal view shows no grid hint, even with open panes and nothing waiting', () => {
     useWorkspaceStore.setState({ panes: ['s2', 'x', 'y'] })
     const { root } = renderBar([WORKING])
-    expect(textOf(hintNode(root)!)).toBe(HINT(3))
+    expect(nextButton(root)).toBeUndefined()
+    expect(hintNode(root)).toBeUndefined()
+    expect(root.findAllByType('div').some((node) => textOf(node).includes('open. Click a session'))).toBe(false)
   })
 
   test('the file panel toggle is shown in the terminal view', () => {

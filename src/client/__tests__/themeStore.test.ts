@@ -68,4 +68,8 @@ describe('terminalThemes', () => {
     expect(terminalThemes.dark).toBeTruthy()
     expect(terminalThemes.light).toBeTruthy()
   })
+
+  test('the dark terminal background is #181818', () => {
+    expect(terminalThemes.dark.background).toBe('#181818')
+  })
 })

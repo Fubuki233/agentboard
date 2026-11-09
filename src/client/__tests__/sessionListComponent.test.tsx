@@ -625,3 +625,58 @@ describe('SessionList component', () => {
     expect(cleared).toEqual([42])
   })
 })
+
+describe('SessionList filter layout', () => {
+  const noop = () => {}
+  const props = {
+    sessions: [] as Session[],
+    selectedSessionId: null,
+    loading: false,
+    error: null,
+    onSelect: noop,
+    onRename: noop,
+  }
+
+  const hasKbd = (renderer: TestRenderer.ReactTestRenderer) => renderer.root.findAllByType('kbd').length > 0
+
+  test('sidebar: the search input and the project filter share one row', () => {
+    const renderer = TestRenderer.create(<SessionList {...props} variant="sidebar" />)
+    const search = renderer.root.findAll((node) => node.type === 'input' && node.props.type === 'search')[0]!
+    const row = renderer.root.findAll(
+      (node) => node.type === 'div' && node.findAllByType('input').includes(search) && node.findAll((n) => n.props['aria-label'] === 'Filter by project').length > 0
+    )
+    expect(row.length).toBeGreaterThan(0)
+    act(() => {
+      renderer.unmount()
+    })
+  })
+
+  test('sidebar: no sticky filter bar below the list', () => {
+    const renderer = TestRenderer.create(<SessionList {...props} variant="sidebar" />)
+    const sticky = renderer.root.findAll((node) => typeof node.props.className === 'string' && node.props.className.includes('sticky top-0'))
+    expect(sticky).toHaveLength(0)
+    act(() => {
+      renderer.unmount()
+    })
+  })
+
+  test('drawer: keeps the sticky filter bar and no search input', () => {
+    const renderer = TestRenderer.create(<SessionList {...props} variant="drawer" />)
+    const sticky = renderer.root.findAll((node) => typeof node.props.className === 'string' && node.props.className.includes('sticky top-0'))
+    expect(sticky.length).toBeGreaterThan(0)
+    expect(renderer.root.findAll((node) => node.type === 'input' && node.props.type === 'search')).toHaveLength(0)
+    act(() => {
+      renderer.unmount()
+    })
+  })
+
+  test('no shortcut key chips in either variant', () => {
+    for (const variant of ['sidebar', 'drawer'] as const) {
+      const renderer = TestRenderer.create(<SessionList {...props} variant={variant} />)
+      expect(hasKbd(renderer)).toBe(false)
+      act(() => {
+        renderer.unmount()
+      })
+    }
+  })
+})
