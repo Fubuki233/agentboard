@@ -82,7 +82,8 @@ export default function TerminalPane({ session, isSelected, systemUser }: Termin
 
   const canType = session.remote !== true || remoteAllowAttach
   const { isPathOver, pathDropProps } = useTerminalPathDrop(
-    canType ? (data) => connection.sendMessage({ type: 'terminal-input', sessionId: session.id, data }) : null
+    canType ? (data) => connection.sendMessage({ type: 'terminal-input', sessionId: session.id, data }) : null,
+    () => terminalRef.current?.focus()
   )
 
   const column = getBoardColumn(session.status, isUnread, session.backgroundOnly)

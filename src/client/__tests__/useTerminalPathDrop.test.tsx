@@ -13,10 +13,10 @@ function fire(hook: Hook, name: DropHandler, event: unknown) {
   handler(event as never)
 }
 
-function renderHook(insert: ((input: string) => void) | null) {
+function renderHook(insert: ((input: string) => void) | null, focus?: () => void) {
   const result: { current: Hook | null } = { current: null }
   function Probe() {
-    result.current = useTerminalPathDrop(insert)
+    result.current = useTerminalPathDrop(insert, focus)
     return null
   }
   act(() => {
@@ -86,6 +86,27 @@ describe('useTerminalPathDrop with an insert function', () => {
     expect(insert.mock.calls[0]?.[0]).toBe(pathToTerminalInput(path))
     expect(insert.mock.calls[0]?.[0]).toBe("'/a/has space.txt' ")
     expect(result.current!.isPathOver).toBe(false)
+  })
+
+  test('drop moves focus to the terminal after inserting', () => {
+    const calls: string[] = []
+    const result = renderHook(
+      () => calls.push('insert'),
+      () => calls.push('focus')
+    )
+    act(() => {
+      fire(result.current!, 'onDrop', dragEvent([PATH_DRAG_TYPE], { [PATH_DRAG_TYPE]: '/a/b.ts' }))
+    })
+    expect(calls).toEqual(['insert', 'focus'])
+  })
+
+  test('a drop that inserts nothing leaves focus alone', () => {
+    const focus = mock(() => {})
+    const result = renderHook(mock((_input: string) => {}), focus)
+    act(() => {
+      fire(result.current!, 'onDrop', dragEvent(['text/plain'], { 'text/plain': '/a/b.ts' }))
+    })
+    expect(focus).not.toHaveBeenCalled()
   })
 
   test('drop without the path type does not insert', () => {

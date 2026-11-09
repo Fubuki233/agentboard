@@ -1,11 +1,12 @@
 /**
  * useTerminalPathDrop.ts - Types a file dragged from the file panel into a terminal.
- * The path lands on the input line and is never submitted.
+ * The path lands on the input line and is never submitted; focus follows it there
+ * so the user can keep typing.
  */
 import { useState, type DragEvent } from 'react'
 import { hasPathDrag, pathToTerminalInput, readPathDrag } from '../lib/sessionDrag'
 
-export function useTerminalPathDrop(insert: ((input: string) => void) | null) {
+export function useTerminalPathDrop(insert: ((input: string) => void) | null, focus?: () => void) {
   const [isPathOver, setIsPathOver] = useState(false)
 
   const pathDropProps = insert
@@ -25,6 +26,7 @@ export function useTerminalPathDrop(insert: ((input: string) => void) | null) {
           if (!path) return
           event.preventDefault()
           insert(pathToTerminalInput(path))
+          focus?.()
         },
       }
     : {}

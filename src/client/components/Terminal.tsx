@@ -228,7 +228,8 @@ export default function Terminal({
   const { isPathOver, pathDropProps } = useTerminalPathDrop(
     session && !isReadOnly
       ? (data) => sendMessage({ type: 'terminal-input', sessionId: session.id, data })
-      : null
+      : null,
+    () => terminalRef.current?.focus()
   )
 
   const scrollToBottom = useCallback(() => {
