@@ -55,6 +55,8 @@ export interface Session {
   activitySummary?: string
   /** The agent's footer reports commands still running in the background. */
   backgroundWork?: boolean
+  /** The agent's turn is over and only background work keeps it running. */
+  backgroundOnly?: boolean
   isPinned?: boolean
 }
 
@@ -182,6 +184,7 @@ export type ServerMessage =
       body: string
     }
   | { type: 'error'; message: string }
+  | { type: 'session-peek-result'; sessionId: string; text: string }
   | { type: 'kill-failed'; sessionId: string; message: string }
 
 export interface WakeError {
@@ -211,6 +214,8 @@ export type ClientMessage =
   | { type: 'terminal-resize'; sessionId: string; cols: number; rows: number }
   /** Answer a yes/no agent approval without attaching a terminal. */
   | { type: 'session-quick-reply'; sessionId: string; action: 'allow' | 'deny' }
+  /** Read-only snapshot of a pane, without attaching or resizing it. */
+  | { type: 'session-peek'; sessionId: string }
   | {
       type: 'session-create'
       projectPath: string

@@ -191,6 +191,7 @@ function sessionsEqual(a: Session, b: Session): boolean {
     a.lastUserMessage === b.lastUserMessage &&
     a.activitySummary === b.activitySummary &&
     a.backgroundWork === b.backgroundWork &&
+    a.backgroundOnly === b.backgroundOnly &&
     a.isPinned === b.isPinned &&
     a.host === b.host &&
     a.remote === b.remote &&

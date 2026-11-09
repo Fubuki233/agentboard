@@ -722,6 +722,7 @@ function withAgentRuntimeState(session: Session): Session {
   return {
     ...session,
     backgroundWork,
+    backgroundOnly: backgroundWork && session.status === 'waiting',
     status: backgroundWork && session.status === 'waiting' ? 'working' : session.status,
   }
 }
@@ -774,8 +775,11 @@ function pollTurnLogs(): void {
     }
     // Push turn starts and ends now instead of on the next pane refresh
     const status = turnStatus.resolve(session)
+    const backgroundOnly = turnStatus.backgroundOnly(session)
     if (status !== session.status && !(status !== 'working' && hasForceWorking(session.id))) {
-      registry.updateSession(session.id, { status })
+      registry.updateSession(session.id, { status, backgroundOnly })
+    } else if (backgroundOnly !== Boolean(session.backgroundOnly)) {
+      registry.updateSession(session.id, { backgroundOnly })
     }
   }
   turnCompletions.retain(liveLogs)
@@ -3273,7 +3277,10 @@ function handleMessage(
 	      ws.data.terminalAttachSeq += 1
 	      fireAndForget(attachTerminalPersistent(ws, message, ws.data.terminalAttachSeq), 'attachTerminalPersistent')
 	      return
-	    case 'session-quick-reply':
+	    case 'session-peek':
+      fireAndForget(handleSessionPeek(ws, message.sessionId), 'handleSessionPeek')
+      return
+    case 'session-quick-reply':
       fireAndForget(handleSessionQuickReply(ws, message.sessionId, message.action), 'handleSessionQuickReply')
       return
     case 'terminal-detach':
@@ -3553,6 +3560,18 @@ async function handleRemoteCreate(
       message: error instanceof Error ? error.message : 'Unable to create remote session',
     })
   }
+}
+
+async function handleSessionPeek(ws: ServerWebSocket<WSData>, sessionId: string) {
+  const session = registry.get(sessionId)
+  if (!session || !canSocketAccessSession(ws, session) || !canAttachSession(session)) return
+  if (!isValidTmuxTarget(session.tmuxWindow)) return
+  const args = ['capture-pane', '-t', session.tmuxWindow, '-p', '-J']
+  const sshTarget = getSessionSshTarget(session)
+  const text = sshTarget
+    ? (await runRemoteTmux(sshTarget, args, session.systemUser)).stdout
+    : await readTmuxCapture(args)
+  if (text !== null) send(ws, { type: 'session-peek-result', sessionId, text })
 }
 
 async function handleSessionQuickReply(

@@ -709,55 +709,146 @@ body {
 }
 
 /* Dockview, in the workspace palette */
+[data-theme="dark"] {
+  --tab-bar: #1e1e24;
+  --tab-bar-focus: #2a2a32;
+  --tab: #26262d;
+  --tab-focus: #343440;
+  --pane-border: #55555f;
+  --compass-plate: #101015;
+  --compass-cell: #2c2c35;
+  --compass-line: #5a5a66;
+}
+
+[data-theme="light"] {
+  --tab-bar: #dadad0;
+  --tab-bar-focus: #cfcfc3;
+  --tab: #e8e8df;
+  --tab-focus: #f1f1e9;
+  --pane-border: #a5a598;
+  --compass-plate: #f4f4ec;
+  --compass-cell: #ffffff;
+  --compass-line: #8b8c5a;
+}
+
 .dockview-theme-agentboard {
   --dv-group-view-background-color: var(--bg-base);
-  --dv-tabs-and-actions-container-background-color: var(--bg-elevated);
-  --dv-tabs-and-actions-container-height: 30px;
+  --dv-tabs-and-actions-container-background-color: var(--tab-bar);
+  --dv-tabs-and-actions-container-height: 34px;
   --dv-tabs-and-actions-container-font-size: 12px;
-  --dv-activegroup-visiblepanel-tab-background-color: var(--bg-hover);
-  --dv-activegroup-hiddenpanel-tab-background-color: var(--bg-elevated);
-  --dv-inactivegroup-visiblepanel-tab-background-color: var(--bg-surface);
-  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--bg-elevated);
-  --dv-activegroup-visiblepanel-tab-color: var(--text-primary);
-  --dv-activegroup-hiddenpanel-tab-color: var(--text-muted);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--accent);
+  --dv-activegroup-visiblepanel-tab-color: var(--accent-foreground);
+  --dv-activegroup-hiddenpanel-tab-background-color: var(--tab-focus);
+  --dv-activegroup-hiddenpanel-tab-color: var(--text-primary);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--tab-bar-focus);
   --dv-inactivegroup-visiblepanel-tab-color: var(--text-primary);
-  --dv-inactivegroup-hiddenpanel-tab-color: var(--text-muted);
-  --dv-tab-divider-color: var(--border);
-  --dv-separator-border: var(--border);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--tab);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--text-primary);
+  --dv-tab-divider-color: transparent;
+  --dv-separator-border: transparent;
   --dv-paneview-header-border-color: var(--border);
-  --dv-drag-over-background-color: color-mix(in srgb, var(--accent) 20%, transparent);
+  --dv-drag-over-background-color: color-mix(in srgb, var(--accent) 26%, transparent);
   --dv-drag-over-border-color: var(--accent);
   --dv-active-sash-color: var(--accent);
   --dv-sash-color: transparent;
   --dv-background-color: var(--bg-base);
 }
 
+.dockview-theme-agentboard .dv-groupview {
+  border: 1.5px solid var(--pane-border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.dockview-theme-agentboard .dv-groupview.dv-active-group {
+  border: 2px solid var(--accent);
+}
+
+.dockview-theme-agentboard .dv-groupview.dv-active-group > .dv-tabs-and-actions-container {
+  background-color: var(--tab-bar-focus);
+}
+
+/* The selected tab in other panes keeps a mark without competing with the focused one. */
+.dockview-theme-agentboard .dv-groupview.dv-inactive-group .dv-tab.dv-active-tab {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.dockview-theme-agentboard .dv-groupview.dv-active-group .dv-tab.dv-active-tab .ab-tab-glyph {
+  background: var(--accent-foreground);
+  border-radius: 999px;
+}
+
+.dockview-theme-agentboard .dv-groupview.dv-active-group .dv-tab.dv-active-tab .ab-tab-close {
+  color: var(--accent-foreground);
+}
+
+.dockview-theme-agentboard .dv-groupview.dv-active-group .dv-tab.dv-active-tab .project-badge {
+  background: var(--accent-foreground) !important;
+  color: var(--accent) !important;
+}
+
+.ab-tab-close {
+  color: var(--text-primary);
+}
+
+.ab-tab-close:hover {
+  background: var(--danger);
+  color: #ffffff !important;
+}
+
+@keyframes ab-pane-flash {
+  0%, 50%, 100% { box-shadow: 0 0 0 0 transparent; }
+  25%, 75% { box-shadow: 0 0 0 3px var(--accent), 0 0 18px 4px var(--accent); }
+}
+
+.dockview-theme-agentboard .dv-groupview.ab-pane-flash {
+  animation: ab-pane-flash 1.2s ease-in-out;
+  position: relative;
+  z-index: 50;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dockview-theme-agentboard .dv-groupview.ab-pane-flash {
+    animation: none;
+    box-shadow: 0 0 0 3px var(--accent);
+  }
+}
+
 .ab-compass {
+  background: var(--compass-plate);
+  border: 2px solid var(--compass-line);
+  border-radius: 16px;
+  box-shadow: 0 10px 24px rgb(0 0 0 / 0.7);
   pointer-events: none;
   position: absolute;
   transform: translate(-50%, -50%);
-  z-index: 100;
+  /* Above Dockview's drop highlight, whose z-index is 1000. */
+  z-index: 1100;
+}
+
+[data-theme="dark"] .ab-compass {
+  border-color: var(--accent);
 }
 
 .ab-compass-cell {
-  background: var(--bg-surface);
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  background: var(--compass-cell);
+  border: 1.5px solid var(--compass-line);
+  border-radius: 8px;
   position: absolute;
 }
 
 .ab-compass-cell::after {
-  background: var(--text-muted);
-  border-radius: 2px;
+  background: var(--text-primary);
+  border-radius: 3px;
   content: "";
-  inset: 7px;
+  inset: 8px;
   position: absolute;
 }
 
-.ab-compass-cell[data-position="left"]::after { right: 19px; }
-.ab-compass-cell[data-position="right"]::after { left: 19px; }
-.ab-compass-cell[data-position="top"]::after { bottom: 19px; }
-.ab-compass-cell[data-position="bottom"]::after { top: 19px; }
+.ab-compass-cell[data-position="left"]::after { right: 21px; }
+.ab-compass-cell[data-position="right"]::after { left: 21px; }
+.ab-compass-cell[data-position="top"]::after { bottom: 21px; }
+.ab-compass-cell[data-position="bottom"]::after { top: 21px; }
 
 .ab-compass-cell.active {
   background: var(--accent);

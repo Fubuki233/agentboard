@@ -48,12 +48,22 @@ export class TurnLogStatus {
       }
       this.paneStatus.set(session.id, session.status)
       const status = this.resolve(session, now)
-      return status === session.status ? session : { ...session, status }
+      const backgroundOnly = this.backgroundOnly(session)
+      return status === session.status && backgroundOnly === Boolean(session.backgroundOnly)
+        ? session
+        : { ...session, status, backgroundOnly }
     })
     for (const id of this.paneStatus.keys()) {
       if (!live.has(id)) this.paneStatus.delete(id)
     }
     return result
+  }
+
+  /** Whether the agent's turn has ended while background work continues. */
+  backgroundOnly(session: Session): boolean {
+    const logPath = this.options.logPath(session)
+    const turn = logPath ? this.options.turn(logPath) : null
+    return turn ? session.backgroundWork === true && !turn.open : session.backgroundOnly === true
   }
 
   /** Status of a registry session, from its log and its last pane status. */

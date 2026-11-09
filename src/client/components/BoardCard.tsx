@@ -17,9 +17,10 @@ interface BoardCardProps {
   touch?: boolean
   onOpen: (sessionId: string) => void
   onQuickReply: (sessionId: string, action: QuickReplyAction) => void
+  onHoverChange?: (session: Session, anchor: DOMRect | null) => void
 }
 
-export default function BoardCard({ session, column, touch = false, onOpen, onQuickReply }: BoardCardProps) {
+export default function BoardCard({ session, column, touch = false, onOpen, onQuickReply, onHoverChange }: BoardCardProps) {
   const { t } = useAppTranslation()
   const needsYou = column === 'attention'
   const quickReply = canQuickReply(session)
@@ -41,6 +42,8 @@ export default function BoardCard({ session, column, touch = false, onOpen, onQu
       data-session-id={session.id}
       data-column={column}
       onDragStart={(event) => startSessionDrag(event, session.id, getSessionDisplayName(session))}
+      onMouseEnter={(event) => onHoverChange?.(session, event.currentTarget.getBoundingClientRect())}
+      onMouseLeave={() => onHoverChange?.(session, null)}
       onClick={() => onOpen(session.id)}
       onKeyDown={(event) => {
         if (event.key === 'Enter') onOpen(session.id)

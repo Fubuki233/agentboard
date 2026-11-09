@@ -929,6 +929,7 @@ export class SessionManager {
           serviceTier: tuiMetadata?.serviceTier,
           activitySummary,
           backgroundWork,
+          backgroundOnly: backgroundWork && status === 'waiting',
         }
       })
   }

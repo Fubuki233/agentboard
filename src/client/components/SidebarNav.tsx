@@ -7,19 +7,20 @@ import {
   ChevronLeftDoubleIcon,
   ChevronRightDoubleIcon,
   LayoutGrid01Icon,
-  Monitor01Icon,
+  Moon01Icon,
   PlusIcon,
   Settings01Icon,
+  SunIcon,
   TerminalIcon,
 } from '@untitledui-icons/react/line'
 import { hasSessionDrag, readSessionDrag } from '../lib/sessionDrag'
 import { useWorkspaceStore, type WorkspaceView } from '../stores/workspaceStore'
+import { useThemeStore } from '../stores/themeStore'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 
 const NAV_ITEMS: Array<{ view: WorkspaceView; shortcut: string; Icon: typeof TerminalIcon }> = [
   { view: 'board', shortcut: 'K', Icon: LayoutGrid01Icon },
-  { view: 'multi', shortcut: 'A', Icon: TerminalIcon },
-  { view: 'single', shortcut: 'S', Icon: Monitor01Icon },
+  { view: 'terminal', shortcut: 'A', Icon: TerminalIcon },
 ]
 
 export function SidebarNav({ shortcutsEnabled }: { shortcutsEnabled: boolean }) {
@@ -84,10 +85,10 @@ export function SidebarNav({ shortcutsEnabled }: { shortcutsEnabled: boolean }) 
               title={collapsed ? `${label} (${shortcut})` : undefined}
               onClick={() => setView(item)}
               onDragOver={(event) => {
-                if (item === 'multi' && hasSessionDrag(event)) event.preventDefault()
+                if (item === 'terminal' && hasSessionDrag(event)) event.preventDefault()
               }}
               onDrop={(event) => {
-                if (item !== 'multi') return
+                if (item !== 'terminal') return
                 event.preventDefault()
                 const sessionId = readSessionDrag(event)
                 if (sessionId) addSession(sessionId)
@@ -100,7 +101,7 @@ export function SidebarNav({ shortcutsEnabled }: { shortcutsEnabled: boolean }) 
               {!collapsed && (
                 <>
                   <span className="flex-1 text-left">{label}</span>
-                  {item === 'multi' && paneCount > 0 && <span className="text-[11px] tabular-nums text-muted">{paneCount}</span>}
+                  {item === 'terminal' && paneCount > 0 && <span className="text-[11px] tabular-nums text-muted">{paneCount}</span>}
                   <kbd className="rounded-md border border-border bg-surface px-1.5 font-mono text-[10px] text-muted">{shortcut}</kbd>
                 </>
               )}
@@ -115,6 +116,9 @@ export function SidebarNav({ shortcutsEnabled }: { shortcutsEnabled: boolean }) 
 export function SidebarFooter({ onOpenSettings, onNewSession }: { onOpenSettings: () => void; onNewSession: () => void }) {
   const { t } = useAppTranslation()
   const collapsed = useWorkspaceStore((state) => state.sidebarCollapsed)
+  const theme = useThemeStore((state) => state.theme)
+  const toggleTheme = useThemeStore((state) => state.toggleTheme)
+  const themeLabel = theme === 'dark' ? t('theme.switchToLight') : t('theme.switchToDark')
   return (
     <div className={`shrink-0 space-y-2 border-t border-border ${collapsed ? 'p-2' : 'p-3'}`}>
       <button
@@ -126,6 +130,17 @@ export function SidebarFooter({ onOpenSettings, onNewSession }: { onOpenSettings
       >
         <Settings01Icon className="h-4 w-4 shrink-0" />
         {!collapsed && t('terminal.settings')}
+      </button>
+      <button
+        type="button"
+        onClick={toggleTheme}
+        title={themeLabel}
+        aria-label={themeLabel}
+        data-testid="theme-toggle"
+        className={`flex w-full items-center rounded-lg py-1.5 text-sm text-secondary hover:bg-hover hover:text-primary ${collapsed ? 'justify-center' : 'gap-2 px-2'}`}
+      >
+        {theme === 'dark' ? <SunIcon className="h-4 w-4 shrink-0" /> : <Moon01Icon className="h-4 w-4 shrink-0" />}
+        {!collapsed && themeLabel}
       </button>
       <button
         type="button"

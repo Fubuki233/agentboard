@@ -1,6 +1,7 @@
 // unreadSessions.ts - Tracks sessions whose finished task the user has not seen
 // A session becomes unread when it goes working -> waiting while the user is
-// not looking at it, and is read again once they open it.
+// not looking at it, and is read again once they open it. A turn that ends with
+// background work still running counts too, even though the session stays busy.
 import type { Session } from '@shared/types'
 
 /**
@@ -14,15 +15,18 @@ export function nextUnreadSessionIds(
   next: Session[],
   viewingId: string | null
 ): string[] {
-  const previousStatus = new Map(previous.map((session) => [session.id, session.status]))
+  const previousById = new Map(previous.map((session) => [session.id, session]))
   const result = new Set(unread)
   for (const session of next) {
-    if (session.status === 'working') {
+    const before = previousById.get(session.id)
+    const wasWorking = before?.status === 'working'
+    const foregroundRunning = session.status === 'working' && !session.backgroundOnly
+    const foregroundJustEnded = session.backgroundOnly === true && wasWorking && !before?.backgroundOnly
+    if (foregroundRunning) {
       result.delete(session.id)
     } else if (
-      previousStatus.get(session.id) === 'working' &&
-      session.status === 'waiting' &&
-      session.id !== viewingId
+      session.id !== viewingId &&
+      ((wasWorking && session.status === 'waiting') || foregroundJustEnded)
     ) {
       result.add(session.id)
     }

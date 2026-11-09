@@ -24,9 +24,8 @@ import TerminalScrollbar from './TerminalScrollbar'
 import TerminalTextSheet from './TerminalTextSheet'
 import { normalizeCapturedText, readTerminalText } from '../utils/terminalText'
 import SessionDrawer from './SessionDrawer'
-import SessionPreviewContent from './SessionPreviewContent'
+import HibernatingSessionView from './HibernatingSessionView'
 import { PlusIcon, XCloseIcon, DotsVerticalIcon, Menu01Icon } from '@untitledui-icons/react/line'
-import AlertTriangleIcon from '@untitledui-icons/react/line/esm/AlertTriangleIcon'
 import ArchiveIcon from '@untitledui-icons/react/line/esm/ArchiveIcon'
 import Copy01Icon from '@untitledui-icons/react/line/esm/Copy01Icon'
 import Edit05Icon from '@untitledui-icons/react/line/esm/Edit05Icon'
@@ -37,7 +36,6 @@ import SunIcon from '@untitledui-icons/react/line/esm/SunIcon'
 import { FolderIcon } from './LocalIcons'
 import PathDropHint from './PathDropHint'
 import { useTerminalPathDrop } from '../hooks/useTerminalPathDrop'
-import { useWorkspaceStore } from '../stores/workspaceStore'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import {
   consumeTouchScrollDelta,
@@ -176,10 +174,6 @@ export default function Terminal({
     ? hibernatingSession.displayName ||
       getPathLeaf(hibernatingSession.projectPath) ||
       hibernatingSession.sessionId.slice(0, 8)
-    : ''
-  const hibernatingProjectName = hibernatingSession ? getPathLeaf(hibernatingSession.projectPath) : ''
-  const hibernatingLastActivity = hibernatingSession
-    ? formatRelativeTime(hibernatingSession.lastActivityAt)
     : ''
   const canHibernate =
     !!session &&
@@ -1394,11 +1388,6 @@ export default function Terminal({
             <button
               type="button"
               onClick={() => {
-                // Desktop docks the tree beside the terminal; phones have no room.
-                if (!isMobileLayout) {
-                  useWorkspaceStore.getState().toggleFilePanel()
-                  return
-                }
                 fileViewer.openManager()
               }}
               className="flex size-[44px] items-center justify-center rounded border border-border bg-surface text-secondary transition-all hover:bg-hover hover:text-primary active:scale-95 md:size-7"
@@ -1584,68 +1573,8 @@ export default function Terminal({
           </div>
         )}
         {hibernatingSession && (
-          <div className="absolute inset-0 z-10 overflow-y-auto bg-base">
-            <div className="mx-auto flex min-h-full w-full max-w-5xl flex-col gap-4 p-4 md:p-6">
-              <div className="border-b border-border pb-4">
-                <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
-                  <div className="min-w-0 space-y-2">
-                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm">
-                      <h2 className="min-w-0 truncate text-lg font-semibold text-primary">
-                        {hibernatingDisplayName}
-                      </h2>
-                      <span className="rounded-full bg-blue-500/15 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-blue-400">
-                        {t('session.hibernating')}
-                      </span>
-                      {hibernatingProjectName && (
-                        <span className="text-muted">
-                          {hibernatingProjectName}
-                        </span>
-                      )}
-                      <span className="text-muted">
-                        {t('terminal.lastActive', { time: hibernatingLastActivity })}
-                      </span>
-                    </div>
-                    {hibernatingSession.lastResumeError && (
-                      <div
-                        className="inline-flex items-center gap-1 rounded bg-amber-500/15 px-2 py-1 text-xs text-amber-400"
-                        title={t('preview.lastWakeFailed', { error: hibernatingSession.lastResumeError })}
-                      >
-                        <AlertTriangleIcon width={12} height={12} />
-                        {t('terminal.lastWakeFailed')}
-                      </div>
-                    )}
-                    {hibernatingSession.lastUserMessage && (
-                      <p className="max-h-28 max-w-3xl overflow-y-auto whitespace-pre-wrap break-words pr-2 text-sm leading-6 text-secondary">
-                        {hibernatingSession.lastUserMessage}
-                      </p>
-                    )}
-                  </div>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => onResumeSession(hibernatingSession.sessionId)}
-                      className="btn btn-primary hidden md:inline-flex"
-                    >
-                      {t('common.wake')}
-                    </button>
-                    {onMoveToHistory && (
-                      <button
-                        type="button"
-                        onClick={() => onMoveToHistory(hibernatingSession.sessionId)}
-                        className="btn btn-secondary"
-                      >
-                        {t('session.moveHistory')}
-                      </button>
-                    )}
-                  </div>
-                </div>
-              </div>
-
-              <SessionPreviewContent session={hibernatingSession} />
-            </div>
-          </div>
+          <HibernatingSessionView session={hibernatingSession} onResume={onResumeSession} onMoveToHistory={onMoveToHistory} />
         )}
-
         {/* Scroll to bottom button */}
         {showScrollButton && session && !isSelectingText ? (
           <button

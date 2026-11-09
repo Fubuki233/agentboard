@@ -9,9 +9,14 @@ export type BoardColumn = 'attention' | 'running' | 'review' | 'idle'
 
 export const BOARD_COLUMNS: BoardColumn[] = ['attention', 'running', 'review', 'idle']
 
-export function getBoardColumn(status: Session['status'], isUnread: boolean): BoardColumn {
+export function getBoardColumn(
+  status: Session['status'],
+  isUnread: boolean,
+  backgroundOnly = false
+): BoardColumn {
   if (status === 'permission') return 'attention'
-  if (status === 'working') return 'running'
+  // A finished turn waits for review; once read, background work shows as running.
+  if (status === 'working') return isUnread && backgroundOnly ? 'review' : 'running'
   return isUnread ? 'review' : 'idle'
 }
 
@@ -22,7 +27,7 @@ export function groupSessionsByColumn(
   const unread = new Set(unreadIds)
   const groups: Record<BoardColumn, Session[]> = { attention: [], running: [], review: [], idle: [] }
   for (const session of sessions) {
-    groups[getBoardColumn(session.status, unread.has(session.id))].push(session)
+    groups[getBoardColumn(session.status, unread.has(session.id), session.backgroundOnly)].push(session)
   }
   for (const column of BOARD_COLUMNS) {
     groups[column].sort((a, b) => Date.parse(b.lastActivity) - Date.parse(a.lastActivity))

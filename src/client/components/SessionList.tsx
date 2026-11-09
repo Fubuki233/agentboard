@@ -49,7 +49,7 @@ import {
   normalizeSessionSidebarPreferences,
   useSessionSidebarStore,
 } from '../stores/sessionSidebarStore'
-import { getEffectiveModifier, getModifierDisplay } from '../utils/device'
+import { getEffectiveModifier, getModifierDisplay, isIOSDevice } from '../utils/device'
 import { useCounterBump } from '../hooks/useCounterBump'
 import { useExitCleanup } from '../hooks/useExitCleanup'
 import AgentIcon from './AgentIcon'
@@ -129,7 +129,7 @@ export default function SessionList({
   const workspaceView = useWorkspaceStore((state) => state.view)
   const gridPanes = useWorkspaceStore((state) => state.panes)
   // Native drag and dnd-kit sorting cannot share a row, so sorting pauses here.
-  const terminalDrag = isSidebar && workspaceView === 'multi'
+  const terminalDrag = isSidebar && workspaceView === 'terminal' && !isIOSDevice()
   useTimestampRefresh()
   const isSafari = useMemo(() => {
     if (typeof navigator === 'undefined') return false
@@ -702,6 +702,7 @@ export default function SessionList({
                             showHostInfo={showHostInfo}
                             dropIndicator={showDropIndicator}
                             onSelect={() => onSelect(session.id)}
+                            onPin={isSidebar ? () => useWorkspaceStore.getState().requestPin(session.id) : undefined}
                             onStartEdit={canControl ? () => setEditingSessionId(session.id) : undefined}
                             onCancelEdit={() => setEditingSessionId(null)}
                             onRename={(newName) => handleRename(session.id, newName)}
@@ -926,6 +927,7 @@ export default function SessionList({
 }
 
 interface SortableSessionItemProps {
+  onPin?: () => void
   compact: boolean
   terminalDrag: boolean
   inGrid: boolean
@@ -958,6 +960,7 @@ interface SortableSessionItemProps {
 
 const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>(function SortableSessionItem({
   session,
+  onPin,
   compact,
   terminalDrag,
   inGrid,
@@ -1085,6 +1088,7 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
         </div>
       )}
       <div
+        onDoubleClick={onPin}
         draggable={terminalDrag}
         onDragStart={terminalDrag ? (event) => startSessionDrag(event, session.id, getSessionDisplayName(session)) : undefined}
       >
@@ -1325,7 +1329,7 @@ function SessionRow({
         {/* Line 1: Icon + Name + Time/Hand */}
         <div className="flex items-center gap-2">
           {compact ? (
-            <StatusGlyph column={getBoardColumn(session.status, isUnread)} />
+            <StatusGlyph column={getBoardColumn(session.status, isUnread, session.backgroundOnly)} />
           ) : (
             <AgentIcon
               agentType={session.agentType}
@@ -1365,6 +1369,15 @@ function SessionRow({
               title={agentSessionId}
             >
               {sessionIdPrefix}
+            </span>
+          )}
+          {session.backgroundWork && (
+            <span
+              className="shrink-0 rounded bg-working/20 px-1 text-[10px] font-medium text-working"
+              data-testid="session-background"
+              title={t('workspace.backgroundHint')}
+            >
+              {t('workspace.background')}
             </span>
           )}
           {compact ? (

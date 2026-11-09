@@ -28,13 +28,15 @@ import { setClientLogLevel } from './utils/clientLog'
 import { getEffectiveModifier, matchesModifier } from './utils/device'
 import { playPermissionSound, playIdleSound, playFailureSound, primeAudio, needsUserGesture } from './utils/sound'
 import { useWorkspaceStore } from './stores/workspaceStore'
+import { isIOSDevice } from './utils/device'
 import type { QuickReplyAction } from '@shared/quickReply'
 import { useIsMobileLayout } from './hooks/useMobileLayout'
 import WorkspaceTopBar from './components/WorkspaceTopBar'
 import { SidebarFooter, SidebarNav } from './components/SidebarNav'
 import FileExplorerPanel from './components/FileExplorerPanel'
 import BoardView from './components/BoardView'
-import MultiTerminalView from './components/MultiTerminalView'
+import TerminalWorkspace, { CLOSE_ACTIVE_TAB_EVENT } from './components/TerminalWorkspace'
+import { hibernatingPanelId } from './components/workspaceContext'
 import MobileBoard from './components/MobileBoard'
 import {
   configureNativeCompletionNotifications,
@@ -933,11 +935,18 @@ export default function App({
         return
       }
 
-      // Workspace views: [mod]+B / M / S. Digits already select sessions.
-      const workspaceShortcut = { KeyB: 'board', KeyM: 'multi', KeyS: 'single' } as const
+      // Workspace views: [mod]+B / M. Digits already select sessions.
+      const workspaceShortcut = { KeyB: 'board', KeyM: 'terminal' } as const
       if (isShortcut && code in workspaceShortcut) {
         event.preventDefault()
         useWorkspaceStore.getState().setView(workspaceShortcut[code as keyof typeof workspaceShortcut])
+        return
+      }
+
+      // Close tab: [mod]+D. Browsers reserve the W combinations.
+      if (isShortcut && code === 'KeyD') {
+        event.preventDefault()
+        window.dispatchEvent(new Event(CLOSE_ACTIVE_TAB_EVENT))
         return
       }
 
@@ -1060,33 +1069,27 @@ export default function App({
   const workspaceView = useWorkspaceStore((state) => state.view)
   const sidebarCollapsed = useWorkspaceStore((state) => state.sidebarCollapsed)
   const filePanelOpen = useWorkspaceStore((state) => state.filePanelOpen)
-  const gridPanes = useWorkspaceStore((state) => state.panes)
-  // The grid browses the focused pane's project, or its first pane's.
-  const filePanelSession = workspaceView === 'multi' && !(selectedSession && gridPanes.includes(selectedSession.id))
-    ? sessions.find((session) => session.id === gridPanes[0]) ?? null
-    : selectedSession
+  // iPads keep the classic terminal for its touch key strip.
+  const usesClassicTerminal = isMobile || isIOSDevice()
+  const filePanelSession = selectedSession
   const mobileBoardOpen = useWorkspaceStore((state) => state.mobileBoardOpen)
   const setMobileBoardOpen = useWorkspaceStore((state) => state.setMobileBoardOpen)
 
-  const openSingleTerminal = useCallback((sessionId: string) => {
+  // Selecting a session opens or focuses its tab in the terminal workspace.
+  const openSession = useCallback((sessionId: string) => {
+    const workspace = useWorkspaceStore.getState()
+    if (workspace.panes.includes(sessionId)) workspace.requestFlash(sessionId)
     setSelectedSessionId(sessionId)
-    useWorkspaceStore.getState().setView('single')
+    workspace.setView('terminal')
   }, [setSelectedSessionId])
 
-  const handleSidebarSelect = useCallback((sessionId: string) => {
+  const openHibernatingSession = useCallback((sessionId: string) => {
     const workspace = useWorkspaceStore.getState()
-    if (workspace.view !== 'multi') {
-      openSingleTerminal(sessionId)
-      return
-    }
-    // The grid stays open: a new session tiles in, or takes the focused pane when full.
-    if (!workspace.addSession(sessionId)) {
-      const focused = useSessionStore.getState().selectedSessionId
-      const target = focused && workspace.panes.includes(focused) ? focused : workspace.panes[workspace.panes.length - 1]
-      if (target) workspace.replaceSession(sessionId, target)
-    }
-    setSelectedSessionId(sessionId)
-  }, [openSingleTerminal, setSelectedSessionId])
+    const panelId = hibernatingPanelId(sessionId)
+    if (workspace.panes.includes(panelId)) workspace.requestFlash(panelId)
+    setSelectedHibernatingSessionId(sessionId)
+    workspace.setView('terminal')
+  }, [setSelectedHibernatingSessionId])
 
   const handleQuickReply = useCallback((sessionId: string, action: QuickReplyAction) => {
     sendMessage({ type: 'session-quick-reply', sessionId, action })
@@ -1094,8 +1097,11 @@ export default function App({
 
   useEffect(() => {
     if (!hasLoaded || connectionStatus !== 'connected') return
-    useWorkspaceStore.getState().pruneSessions(new Set(sessions.map((session) => session.id)))
-  }, [sessions, hasLoaded, connectionStatus])
+    useWorkspaceStore.getState().pruneSessions(new Set([
+      ...sessions.map((session) => session.id),
+      ...hibernatingAgentSessions.map((session) => hibernatingPanelId(session.sessionId)),
+    ]))
+  }, [sessions, hibernatingAgentSessions, hasLoaded, connectionStatus])
 
   const previousConnectionRef = useRef(connectionStatus)
   useEffect(() => {
@@ -1140,8 +1146,8 @@ export default function App({
           historySessions={historyAgentSessions}
           selectedSessionId={selectedSessionId}
           selectedHibernatingSessionId={selectedHibernatingSessionId}
-          onSelect={handleSidebarSelect}
-          onSelectHibernating={setSelectedHibernatingSessionId}
+          onSelect={openSession}
+          onSelectHibernating={openHibernatingSession}
           onRename={handleRenameSession}
           onResume={handleResumeSession}
           onHibernate={handleHibernateSession}
@@ -1166,12 +1172,12 @@ export default function App({
         <WorkspaceTopBar
           sessions={filteredSortedSessions}
           selectedSessionId={selectedSessionId}
-          onOpen={openSingleTerminal}
+          onOpen={openSession}
         />
         <div className="flex min-h-0 min-w-0 flex-1">
           {/* Desktop board and grid replace the terminal; its socket must detach
               so one tmux window is never resized by two clients. */}
-          {(isMobile || workspaceView === 'single') && (
+          {(isMobile || (usesClassicTerminal && workspaceView === 'terminal')) && (
           <Terminal
             session={selectedSession}
             sessions={filteredSortedSessions}
@@ -1204,16 +1210,23 @@ export default function App({
           />
           )}
           {!isMobile && workspaceView === 'board' && (
-            <BoardView sessions={filteredSortedSessions} onOpen={openSingleTerminal} onQuickReply={handleQuickReply} />
+            <BoardView sessions={filteredSortedSessions} onOpen={openSession} onQuickReply={handleQuickReply} sendMessage={sendMessage} subscribe={subscribe} />
           )}
-          {!isMobile && workspaceView === 'multi' && (
-            <MultiTerminalView
+          {!usesClassicTerminal && workspaceView === 'terminal' && (
+            <TerminalWorkspace
               sessions={filteredSortedSessions}
+              hibernatingSessions={hibernatingAgentSessions}
               selectedSessionId={selectedSessionId}
+              selectedHibernatingSessionId={selectedHibernatingSessionId}
               systemUser={systemUser || ''}
+              onRename={handleRenameSession}
+              onHibernate={handleHibernateSession}
+              onKill={handleKillSession}
+              onResume={handleResumeSession}
+              onMoveToHistory={handleMoveToHistory}
             />
           )}
-          {!isMobile && filePanelOpen && filePanelSession && workspaceView !== 'board' && (
+          {!usesClassicTerminal && filePanelOpen && filePanelSession && workspaceView === 'terminal' && (
             <FileExplorerPanel
               session={filePanelSession}
               systemUser={filePanelSession.systemUser || systemUser || ''}

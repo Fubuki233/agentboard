@@ -5,8 +5,9 @@
  */
 import type { Position, PositionResolver, PositionResolverArgs, PositionResolverResult } from 'dockview-react'
 
-export const COMPASS_CELL = 34
+export const COMPASS_CELL = 40
 export const COMPASS_GAP = 4
+const COMPASS_PADDING = 12
 
 const OFFSETS: Record<Position, [number, number]> = {
   center: [0, 0],
@@ -39,7 +40,7 @@ class CompassWidget {
   constructor() {
     this.element.className = 'ab-compass'
     this.element.dataset.testid = 'dock-compass'
-    const size = COMPASS_CELL * 3 + COMPASS_GAP * 2
+    const size = COMPASS_CELL * 3 + COMPASS_GAP * 2 + COMPASS_PADDING * 2
     this.element.style.width = `${size}px`
     this.element.style.height = `${size}px`
     for (const position of POSITIONS) {
@@ -47,8 +48,8 @@ class CompassWidget {
       const cell = document.createElement('div')
       cell.className = 'ab-compass-cell'
       cell.dataset.position = position
-      cell.style.left = `${(dx + 1) * (COMPASS_CELL + COMPASS_GAP)}px`
-      cell.style.top = `${(dy + 1) * (COMPASS_CELL + COMPASS_GAP)}px`
+      cell.style.left = `${COMPASS_PADDING + (dx + 1) * (COMPASS_CELL + COMPASS_GAP)}px`
+      cell.style.top = `${COMPASS_PADDING + (dy + 1) * (COMPASS_CELL + COMPASS_GAP)}px`
       cell.style.width = cell.style.height = `${COMPASS_CELL}px`
       this.element.appendChild(cell)
       this.cells.set(position, cell)

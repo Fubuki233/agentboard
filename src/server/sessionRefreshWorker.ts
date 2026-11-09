@@ -392,6 +392,7 @@ function listAllWindows(
       serviceTier: tuiMetadata?.serviceTier,
       activitySummary: summarizeCompletionOutput(content),
       backgroundWork,
+      backgroundOnly: backgroundWork && status === 'waiting',
     })
   }
 

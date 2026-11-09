@@ -35,14 +35,14 @@ export default function WorkspaceTopBar({ sessions, selectedSessionId, onOpen }:
         </span>
       ))}
       <div className="min-w-0 flex-1 truncate text-xs text-muted">
-        {view === 'multi' && t('workspace.gridHint', { count: paneCount })}
-        {view === 'single' && next && (
+        {view === 'terminal' && !next && t('workspace.gridHint', { count: paneCount })}
+        {view === 'terminal' && next && (
           <button type="button" className="truncate text-secondary hover:text-primary" onClick={() => onOpen(next.id)}>
             {t('workspace.nextAttention', { name: getSessionDisplayName(next) })}
           </button>
         )}
       </div>
-      {view === 'multi' && (
+      {view === 'terminal' && (
         <button
           type="button"
           onClick={toggleFilePanel}
