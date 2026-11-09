@@ -35,6 +35,10 @@ import {
 } from '../utils/sessions'
 import { formatRelativeTime } from '../utils/time'
 import { getPathLeaf } from '../utils/sessionLabel'
+import { getBoardColumn, groupSessionsByProject } from '../lib/sessionBoard'
+import { startSessionDrag } from '../lib/sessionDrag'
+import { useWorkspaceStore } from '../stores/workspaceStore'
+import StatusGlyph from './StatusGlyph'
 import { getSessionIdShort } from '../utils/sessionId'
 import { copyText } from '../utils/copyText'
 import { composeSortableTransform } from '../utils/sortableTransform'
@@ -78,6 +82,8 @@ interface SessionListProps {
   onMoveToSlot?: (sessionId: string) => void
   onMoveToHistory?: (sessionId: string) => void
   onNewSession?: () => void
+  /** Desktop sidebar: grouped by project with one-line rows. */
+  variant?: 'sidebar' | 'drawer'
 }
 
 /** Status pill classes for the time/activity badge */
@@ -115,8 +121,15 @@ export default function SessionList({
   onMoveToSlot,
   onMoveToHistory,
   onNewSession,
+  variant = 'drawer',
 }: SessionListProps) {
   const { t } = useAppTranslation()
+  const isSidebar = variant === 'sidebar'
+  const [searchQuery, setSearchQuery] = useState('')
+  const workspaceView = useWorkspaceStore((state) => state.view)
+  const gridSlots = useWorkspaceStore((state) => state.slots)
+  // Native drag and dnd-kit sorting cannot share a row, so sorting pauses here.
+  const terminalDrag = isSidebar && workspaceView === 'multi'
   useTimestampRefresh()
   const isSafari = useMemo(() => {
     if (typeof navigator === 'undefined') return false
@@ -351,8 +364,21 @@ export default function SessionList({
   }, [sortedSessions, projectFilters, hostFilters])
 
   const filteredSessions = useMemo(
-    () => filteredAllSessions.filter((session) => !hiddenSessionIds.has(session.id)),
-    [filteredAllSessions, hiddenSessionIds]
+    () => {
+      const query = searchQuery.trim().toLowerCase()
+      return filteredAllSessions.filter((session) => {
+        if (hiddenSessionIds.has(session.id)) return false
+        if (!query) return true
+        return [session.agentSessionName, session.name, session.projectPath, session.lastUserMessage]
+          .some((value) => value?.toLowerCase().includes(query))
+      })
+    },
+    [filteredAllSessions, hiddenSessionIds, searchQuery]
+  )
+
+  const displaySessions = useMemo(
+    () => (isSidebar ? groupSessionsByProject(filteredSessions).flatMap((group) => group.sessions) : filteredSessions),
+    [filteredSessions, isSidebar]
   )
 
   const filteredHiddenSessions = useMemo(
@@ -541,7 +567,30 @@ export default function SessionList({
   }
 
   return (
-    <aside className="flex min-h-0 flex-1 flex-col border-r border-border bg-elevated">
+    <aside className={`flex min-h-0 flex-1 flex-col border-r border-border ${isSidebar ? 'bg-sidebar' : 'bg-elevated'}`}>
+      {isSidebar && (
+        <div className="flex shrink-0 flex-col gap-2 px-3 pt-3">
+          {onNewSession && (
+            <button
+              type="button"
+              onClick={onNewSession}
+              data-testid="sidebar-new-session"
+              className="flex items-center gap-2 rounded-lg bg-accent px-2.5 py-2 text-sm font-medium text-accent-foreground hover:bg-accent/90"
+            >
+              <PlusIcon className="h-4 w-4" />
+              {t('header.newSession')}
+            </button>
+          )}
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(event) => setSearchQuery(event.target.value)}
+            placeholder={t('workspace.search')}
+            aria-label={t('workspace.search')}
+            className="rounded-lg border-0 bg-surface px-2.5 py-1.5 text-xs text-primary outline-none placeholder:text-muted focus:ring-1 focus:ring-accent"
+          />
+        </div>
+      )}
       {error && (
         <div className="shrink-0 border-b border-danger/30 bg-danger/10 px-3 py-2 text-xs text-danger">
           {error}
@@ -549,7 +598,7 @@ export default function SessionList({
       )}
 
       <div className="mobile-scroll-y min-h-0 flex-1 overflow-y-auto">
-        <div className="sticky top-0 z-10 flex h-10 items-center justify-start gap-2 border-b border-border bg-elevated px-3">
+        <div className={`sticky top-0 z-10 flex h-10 items-center justify-start gap-2 border-b border-border px-3 ${isSidebar ? 'bg-sidebar' : 'bg-elevated'}`}>
           {showHostInfo && (
             <HostFilterDropdown
               hosts={uniqueHosts}
@@ -610,7 +659,7 @@ export default function SessionList({
                 onDragCancel={handleDragCancel}
               >
                 <SortableContext
-                  items={filteredSessions.map((s) => s.id)}
+                  items={displaySessions.map((s) => s.id)}
                   strategy={verticalListSortingStrategy}
                 >
                   <div key={filterKey}>
@@ -618,7 +667,7 @@ export default function SessionList({
                         popLayout would overlap an exiting row with the sibling
                         snapping into its place */}
                     <AnimatePresence initial={false} mode="sync">
-                      {filteredSessions.map((session, index) => {
+                      {displaySessions.map((session, index) => {
                         const isTrulyNew = newlyActiveIds.has(session.id)
                         const isFilteredIn = newlyFilteredInIds.has(session.id)
                         const isRemote = session.remote === true
@@ -632,7 +681,7 @@ export default function SessionList({
                         )
                         // Calculate drop indicator position
                         const activeIndex = activeId
-                          ? filteredSessions.findIndex((s) => s.id === activeId)
+                          ? displaySessions.findIndex((s) => s.id === activeId)
                           : -1
                         const isOver = overId === session.id && activeId !== session.id
                         const showDropIndicator = isOver ? (activeIndex > index ? 'above' : 'below') : null
@@ -642,6 +691,14 @@ export default function SessionList({
                           <SortableSessionItem
                             key={session.id}
                             session={session}
+                            compact={isSidebar}
+                            terminalDrag={terminalDrag}
+                            inGrid={isSidebar && gridSlots.includes(session.id)}
+                            groupLabel={
+                              isSidebar && displaySessions[index - 1]?.projectPath !== session.projectPath
+                                ? getPathLeaf(session.projectPath) ?? session.projectPath
+                                : undefined
+                            }
                             isNew={isNew}
                             exitDuration={EXIT_DURATION}
                             prefersReducedMotion={prefersReducedMotion}
@@ -880,6 +937,10 @@ export default function SessionList({
 }
 
 interface SortableSessionItemProps {
+  compact: boolean
+  terminalDrag: boolean
+  inGrid: boolean
+  groupLabel?: string
   session: Session
   isNew: boolean
   exitDuration: number
@@ -908,6 +969,10 @@ interface SortableSessionItemProps {
 
 const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>(function SortableSessionItem({
   session,
+  compact,
+  terminalDrag,
+  inGrid,
+  groupLabel,
   isNew,
   exitDuration,
   prefersReducedMotion,
@@ -941,7 +1006,7 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
     isDragging,
   } = useSortable({
     id: session.id,
-    disabled: isPinned,
+    disabled: isPinned || terminalDrag,
     animateLayoutChanges: ({ isSorting, wasDragging }) => isSorting || wasDragging,
   })
 
@@ -1023,8 +1088,19 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
       {dropIndicator === 'above' && (
         <div className="absolute -top-px left-3 right-3 h-0.5 border-t-2 border-dashed border-accent" />
       )}
+      {groupLabel && (
+        <div className="truncate px-3 pb-0.5 pt-2.5 text-xs font-medium text-primary" data-testid="session-group-label">
+          {groupLabel}
+        </div>
+      )}
+      <div
+        draggable={terminalDrag}
+        onDragStart={terminalDrag ? (event) => startSessionDrag(event, session.id) : undefined}
+      >
       <SessionRow
         session={session}
+        compact={compact}
+        inGrid={inGrid}
         isSelected={isSelected}
         isEditing={isEditing}
         isPinned={isPinned}
@@ -1034,7 +1110,7 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
         showLastUserMessage={showLastUserMessage}
         showHostInfo={showHostInfo}
         isDragging={isDragging}
-        isSortable={!isPinned}
+        isSortable={!isPinned && !terminalDrag}
         onSelect={onSelect}
         onStartEdit={onStartEdit}
         onCancelEdit={onCancelEdit}
@@ -1046,6 +1122,7 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
         onDuplicate={onDuplicate}
         onMoveToSlot={onMoveToSlot}
       />
+      </div>
       {dropIndicator === 'below' && (
         <div className="absolute -bottom-px left-3 right-3 h-0.5 border-t-2 border-dashed border-accent" />
       )}
@@ -1056,6 +1133,8 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
 SortableSessionItem.displayName = 'SortableSessionItem'
 
 interface SessionRowProps {
+  compact?: boolean
+  inGrid?: boolean
   session: Session
   isSelected: boolean
   isEditing: boolean
@@ -1081,6 +1160,8 @@ interface SessionRowProps {
 
 function SessionRow({
   session,
+  compact = false,
+  inGrid = false,
   isSelected,
   isEditing,
   isPinned,
@@ -1122,7 +1203,7 @@ function SessionRow({
     showSessionIdPrefix && agentSessionId
       ? getSessionIdShort(agentSessionId)
       : ''
-  const showDirectory = showProjectName && Boolean(directoryLeaf)
+  const showDirectory = !compact && showProjectName && Boolean(directoryLeaf)
   const showHostBadge = showHostInfo && Boolean(hostLabel)
   const showMessage = showLastUserMessage && Boolean(session.lastUserMessage)
 
@@ -1252,11 +1333,15 @@ function SessionRow({
       <div className="flex flex-col gap-0.5 pl-0.5">
         {/* Line 1: Icon + Name + Time/Hand */}
         <div className="flex items-center gap-2">
-          <AgentIcon
-            agentType={session.agentType}
-            command={session.command}
-            className="h-3.5 w-3.5 shrink-0 text-muted"
-          />
+          {compact ? (
+            <StatusGlyph column={getBoardColumn(session.status, isUnread)} />
+          ) : (
+            <AgentIcon
+              agentType={session.agentType}
+              command={session.command}
+              className="h-3.5 w-3.5 shrink-0 text-muted"
+            />
+          )}
           {isEditing ? (
             <input
               ref={inputRef}
@@ -1291,7 +1376,14 @@ function SessionRow({
               {sessionIdPrefix}
             </span>
           )}
-          {needsInput ? (
+          {compact ? (
+            <>
+              {inGrid && <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-accent" data-testid="session-in-grid" />}
+              <span className={`shrink-0 text-[11px] tabular-nums ${needsInput ? 'text-approval' : 'text-muted'}`}>
+                {lastActivity}
+              </span>
+            </>
+          ) : needsInput ? (
             <span
               className={`ml-1 flex shrink-0 items-center justify-center rounded-full px-1.5 py-0.5 ${statusPillClass[session.status]} pulse-approval`}
               onAnimationEnd={handlePulseAnimationEnd}

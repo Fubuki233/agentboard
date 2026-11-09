@@ -86,3 +86,8 @@ export function getDisambiguatedProjectNames(paths: string[]): Map<string, strin
 
   return result
 }
+
+/** The name shown for a session across the list, board and grid. */
+export function getSessionDisplayName(session: Session): string {
+  return session.agentSessionName?.trim() || session.name?.trim() || session.id
+}

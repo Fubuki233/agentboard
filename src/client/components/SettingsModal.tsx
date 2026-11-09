@@ -17,6 +17,7 @@ import { HISTORY_MAX_AGE_MIN_HOURS, HISTORY_MAX_AGE_MAX_HOURS } from '@shared/ty
 import { getEffectiveModifier, getModifierDisplay } from '../utils/device'
 import { Switch } from './Switch'
 import { playPermissionSound, playIdleSound, primeAudio } from '../utils/sound'
+import SoundOptions from './SoundOptions'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import LanguageSelect from './LanguageSelect'
 import {
@@ -1008,6 +1009,7 @@ export default function SettingsModal({
                 />
               </div>
             </div>
+            <SoundOptions />
           </div>
 
           <div className="border-t border-border pt-4">

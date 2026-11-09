@@ -64,6 +64,8 @@ mock.module('../components/SessionPreviewContent', () => ({
 
 let soundCalls: Array<'idle' | 'permission'> = []
 mock.module('../utils/sound', () => ({
+  playFailureSound: () => {},
+  previewSound: async () => {},
   playIdleSound: async () => { soundCalls.push('idle') },
   playPermissionSound: async () => { soundCalls.push('permission') },
   primeAudio: async () => {},

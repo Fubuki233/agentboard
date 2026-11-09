@@ -1,4 +1,5 @@
 import type { Server, ServerWebSocket } from 'bun'
+import { isApprovalPromptText, quickReplyKey, type QuickReplyAction } from '../shared/quickReply'
 import { createReadStream } from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -3230,7 +3231,10 @@ function handleMessage(
 	      ws.data.terminalAttachSeq += 1
 	      fireAndForget(attachTerminalPersistent(ws, message, ws.data.terminalAttachSeq), 'attachTerminalPersistent')
 	      return
-	    case 'terminal-detach':
+	    case 'session-quick-reply':
+      fireAndForget(handleSessionQuickReply(ws, message.sessionId, message.action), 'handleSessionQuickReply')
+      return
+    case 'terminal-detach':
 	      detachTerminalPersistent(ws, message.sessionId)
 	      return
     case 'terminal-input':
@@ -3507,6 +3511,36 @@ async function handleRemoteCreate(
       message: error instanceof Error ? error.message : 'Unable to create remote session',
     })
   }
+}
+
+async function handleSessionQuickReply(
+  ws: ServerWebSocket<WSData>,
+  sessionId: string,
+  action: QuickReplyAction
+) {
+  const session = registry.get(sessionId)
+  if (!session || !canSocketAccessSession(ws, session) || !canControlSession(session)) {
+    send(ws, { type: 'error', message: 'Session is not available' })
+    return
+  }
+  const key = quickReplyKey(session.agentType, action)
+  const target = session.tmuxWindow
+  if (!key || session.status !== 'permission' || !isValidTmuxTarget(target)) {
+    send(ws, { type: 'error', message: 'This session is not waiting for approval' })
+    return
+  }
+  const sshTarget = getSessionSshTarget(session)
+  const runTmux = async (args: string[]) =>
+    sshTarget
+      ? (await runRemoteTmux(sshTarget, args, session.systemUser)).stdout
+      : await readTmuxCapture(args)
+  // Status can lag the pane; never send a key unless the prompt is on screen.
+  const pane = await runTmux(['capture-pane', '-t', target, '-p', '-J'])
+  if (!isApprovalPromptText(pane)) {
+    send(ws, { type: 'error', message: 'The approval prompt is no longer on screen' })
+    return
+  }
+  await runTmux(['send-keys', '-t', target, key])
 }
 
 async function handleCancelCopyMode(sessionId: string, ws: ServerWebSocket<WSData>) {

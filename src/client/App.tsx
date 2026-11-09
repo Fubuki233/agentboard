@@ -25,8 +25,15 @@ import { useCloudSettings } from './hooks/useCloudSettings'
 import { sortSessions } from './utils/sessions'
 import { flushSync } from 'react-dom'
 import { setClientLogLevel } from './utils/clientLog'
-import { getEffectiveModifier, matchesModifier } from './utils/device'
-import { playPermissionSound, playIdleSound, primeAudio, needsUserGesture } from './utils/sound'
+import { getEffectiveModifier, getModifierDisplay, matchesModifier } from './utils/device'
+import { playPermissionSound, playIdleSound, playFailureSound, primeAudio, needsUserGesture } from './utils/sound'
+import { useWorkspaceStore } from './stores/workspaceStore'
+import type { QuickReplyAction } from '@shared/quickReply'
+import { useIsMobileLayout } from './hooks/useMobileLayout'
+import WorkspaceTopBar from './components/WorkspaceTopBar'
+import BoardView from './components/BoardView'
+import MultiTerminalView from './components/MultiTerminalView'
+import MobileBoard from './components/MobileBoard'
 import {
   configureNativeCompletionNotifications,
   sendCompletionNotification,
@@ -922,6 +929,14 @@ export default function App({
         return
       }
 
+      // Workspace views: [mod]+B / M / S. Digits already select sessions.
+      const workspaceShortcut = { KeyB: 'board', KeyM: 'multi', KeyS: 'single' } as const
+      if (isShortcut && code in workspaceShortcut) {
+        event.preventDefault()
+        useWorkspaceStore.getState().setView(workspaceShortcut[code as keyof typeof workspaceShortcut])
+        return
+      }
+
       // New session: [mod]+N
       if (isShortcut && code === 'KeyN') {
         event.preventDefault()
@@ -1037,6 +1052,41 @@ export default function App({
       .catch(() => {})
   }, [])
 
+  const isMobile = useIsMobileLayout()
+  const workspaceView = useWorkspaceStore((state) => state.view)
+  const mobileBoardOpen = useWorkspaceStore((state) => state.mobileBoardOpen)
+  const setMobileBoardOpen = useWorkspaceStore((state) => state.setMobileBoardOpen)
+
+  const openSingleTerminal = useCallback((sessionId: string) => {
+    setSelectedSessionId(sessionId)
+    useWorkspaceStore.getState().setView('single')
+  }, [setSelectedSessionId])
+
+  const handleSidebarSelect = useCallback((sessionId: string) => {
+    const { view, slots } = useWorkspaceStore.getState()
+    // In the grid a visible session just takes focus; otherwise open it.
+    if (view === 'multi' && slots.includes(sessionId)) setSelectedSessionId(sessionId)
+    else openSingleTerminal(sessionId)
+  }, [openSingleTerminal, setSelectedSessionId])
+
+  const handleQuickReply = useCallback((sessionId: string, action: QuickReplyAction) => {
+    sendMessage({ type: 'session-quick-reply', sessionId, action })
+  }, [sendMessage])
+
+  useEffect(() => {
+    if (!hasLoaded || connectionStatus !== 'connected') return
+    useWorkspaceStore.getState().pruneSessions(new Set(sessions.map((session) => session.id)))
+  }, [sessions, hasLoaded, connectionStatus])
+
+  const previousConnectionRef = useRef(connectionStatus)
+  useEffect(() => {
+    const wasConnected = previousConnectionRef.current === 'connected'
+    previousConnectionRef.current = connectionStatus
+    if (wasConnected && connectionStatus !== 'connected' && useSettingsStore.getState().soundOnFailure) {
+      void playFailureSound()
+    }
+  }, [connectionStatus])
+
   const remoteHostStatuses = useMemo(() => {
     if (!hostLabel) return hostStatuses
     return hostStatuses.filter((hostStatus) => hostStatus.host !== hostLabel)
@@ -1059,15 +1109,17 @@ export default function App({
           slotName={slotName}
           onSwitchSlot={onSwitchSlot}
           onSignOut={onSignOut}
+          hideNewSession
         />
         <SessionList
+          variant="sidebar"
           sessions={sessions}
           activeAgentSessions={activeAgentSessions}
           hibernatingSessions={hibernatingAgentSessions}
           historySessions={historyAgentSessions}
           selectedSessionId={selectedSessionId}
           selectedHibernatingSessionId={selectedHibernatingSessionId}
-          onSelect={setSelectedSessionId}
+          onSelect={handleSidebarSelect}
           onSelectHibernating={setSelectedHibernatingSessionId}
           onRename={handleRenameSession}
           onResume={handleResumeSession}
@@ -1088,37 +1140,72 @@ export default function App({
         onMouseDown={handleResizeStart}
       />
 
-      {/* Terminal - full height on desktop */}
-      <Terminal
-        session={selectedSession}
-        sessions={filteredSortedSessions}
-        hibernatingSession={selectedHibernatingSession}
-        activeAgentSessions={activeAgentSessions}
-        hibernatingSessions={hibernatingAgentSessions}
-        connectionStatus={connectionStatus}
-        connectionEpoch={connectionEpoch}
-        sendMessage={sendMessage}
-        subscribe={subscribe}
-        onClose={() => setSelectedSessionId(null)}
-        onSelectSession={setSelectedSessionId}
-        onSelectHibernatingSession={setSelectedHibernatingSessionId}
-        onNewSession={handleNewSession}
-        onKillSession={handleKillSession}
-        onRenameSession={handleRenameSession}
-        onOpenSettings={handleOpenSettings}
-        authUsername={authUsername}
-        systemUser={systemUser}
-        onSignOut={onSignOut}
-        slotName={slotName}
-        onSwitchSlot={onSwitchSlot}
-        onMoveToSlot={systemUser ? handleMoveToSlot : undefined}
-        onResumeSession={handleResumeSession}
-        onHibernateSession={handleHibernateSession}
-        onMoveToHistory={handleMoveToHistory}
-        historySessions={historyAgentSessions}
-        loading={!hasLoaded}
-        error={connectionError || serverError}
-      />
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+        <WorkspaceTopBar
+          sessions={filteredSortedSessions}
+          selectedSessionId={selectedSessionId}
+          shortcutPrefix={getModifierDisplay(getEffectiveModifier(shortcutModifier))}
+          onOpen={openSingleTerminal}
+        />
+        <div className="flex min-h-0 min-w-0 flex-1">
+          {/* Desktop board and grid replace the terminal; its socket must detach
+              so one tmux window is never resized by two clients. */}
+          {(isMobile || workspaceView === 'single') && (
+          <Terminal
+            session={selectedSession}
+            sessions={filteredSortedSessions}
+            hibernatingSession={selectedHibernatingSession}
+            activeAgentSessions={activeAgentSessions}
+            hibernatingSessions={hibernatingAgentSessions}
+            connectionStatus={connectionStatus}
+            connectionEpoch={connectionEpoch}
+            sendMessage={sendMessage}
+            subscribe={subscribe}
+            onClose={() => setSelectedSessionId(null)}
+            onSelectSession={setSelectedSessionId}
+            onSelectHibernatingSession={setSelectedHibernatingSessionId}
+            onNewSession={handleNewSession}
+            onKillSession={handleKillSession}
+            onRenameSession={handleRenameSession}
+            onOpenSettings={handleOpenSettings}
+            authUsername={authUsername}
+            systemUser={systemUser}
+            onSignOut={onSignOut}
+            slotName={slotName}
+            onSwitchSlot={onSwitchSlot}
+            onMoveToSlot={systemUser ? handleMoveToSlot : undefined}
+            onResumeSession={handleResumeSession}
+            onHibernateSession={handleHibernateSession}
+            onMoveToHistory={handleMoveToHistory}
+            historySessions={historyAgentSessions}
+            loading={!hasLoaded}
+            error={connectionError || serverError}
+          />
+          )}
+          {!isMobile && workspaceView === 'board' && (
+            <BoardView sessions={filteredSortedSessions} onOpen={openSingleTerminal} onQuickReply={handleQuickReply} />
+          )}
+          {!isMobile && workspaceView === 'multi' && (
+            <MultiTerminalView
+              sessions={filteredSortedSessions}
+              selectedSessionId={selectedSessionId}
+              onExpand={openSingleTerminal}
+            />
+          )}
+        </div>
+      </div>
+
+      {isMobile && mobileBoardOpen && (
+        <MobileBoard
+          sessions={filteredSortedSessions}
+          onClose={() => setMobileBoardOpen(false)}
+          onOpen={(sessionId) => {
+            setSelectedSessionId(sessionId)
+            setMobileBoardOpen(false)
+          }}
+          onQuickReply={handleQuickReply}
+        />
+      )}
 
       <NewSessionModal
         isOpen={isModalOpen}

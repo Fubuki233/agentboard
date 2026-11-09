@@ -207,6 +207,8 @@ export type ClientMessage =
   // so multi-line content isn't auto-submitted line-by-line by the pane's app.
   | { type: 'terminal-paste'; sessionId: string; data: string }
   | { type: 'terminal-resize'; sessionId: string; cols: number; rows: number }
+  /** Answer a yes/no agent approval without attaching a terminal. */
+  | { type: 'session-quick-reply'; sessionId: string; action: 'allow' | 'deny' }
   | {
       type: 'session-create'
       projectPath: string

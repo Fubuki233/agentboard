@@ -7,7 +7,7 @@ import type { AgentType } from './types'
 export type QuickReplyAction = 'allow' | 'deny'
 
 const APPROVAL_PROMPT =
-  /do you want to (proceed|continue|allow|run|make|create|overwrite)\b|would you like to (run|make|apply)\b|approve this (command|change|action)/i
+  /do you want to (proceed|continue|allow|run|make|create|overwrite)\b|would you like to (run|make|apply)\b|approve this (command|change|action)|\b1\.\s*yes\b[\s\S]*\b[2-9]\.\s*no\b/i
 
 const CLAUDE_KEYS: Record<QuickReplyAction, string> = { allow: '1', deny: 'Escape' }
 const CODEX_KEYS: Record<QuickReplyAction, string> = { allow: 'y', deny: 'Escape' }

@@ -18,6 +18,8 @@ interface HeaderProps {
   slotName?: string
   onSwitchSlot?: () => void
   onSignOut?: () => void
+  /** The sidebar has its own new-session button on desktop. */
+  hideNewSession?: boolean
 }
 
 const statusDot: Record<ConnectionStatus, string> = {
@@ -37,6 +39,7 @@ export default function Header({
   slotName,
   onSwitchSlot,
   onSignOut,
+  hideNewSession = false,
 }: HeaderProps) {
   const { t } = useAppTranslation()
   const [copied, setCopied] = useState(false)
@@ -52,9 +55,9 @@ export default function Header({
   }
 
   return (
-    <header className="flex h-10 shrink-0 items-center justify-between border-b border-border bg-elevated px-3">
+    <header className="flex h-10 shrink-0 items-center justify-between border-b border-border bg-sidebar px-3">
       <div className="flex items-center gap-2">
-        <h1 className="text-sm font-semibold tracking-tight text-primary text-balance">
+        <h1 className="text-sm font-semibold tracking-tight text-accent text-balance">
           AGENTBOARD
         </h1>
         <div className="flex items-center gap-1.5 text-xs text-muted">
@@ -100,14 +103,14 @@ export default function Header({
             {t('header.signOut')}
           </button>
         )}
-        <button
+        {!hideNewSession && <button
           onClick={onNewSession}
           className="flex h-7 w-7 items-center justify-center rounded bg-accent text-accent-foreground hover:bg-accent/90 active:scale-95 transition-all"
           title={t('header.newSessionShortcut', { shortcut: `${modDisplay}N` })}
           aria-label={t('header.newSession')}
         >
           <PlusIcon width={16} height={16} />
-        </button>
+        </button>}
         <button
           onClick={onOpenSettings}
           className="flex h-7 w-7 items-center justify-center rounded border border-border text-secondary hover:bg-hover hover:text-primary active:scale-95 transition-all"

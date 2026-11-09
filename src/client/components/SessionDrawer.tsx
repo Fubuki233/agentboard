@@ -10,6 +10,7 @@ import type { AgentSession, Session } from '@shared/types'
 import SessionList from './SessionList'
 import SwitchHorizontal01Icon from '@untitledui-icons/react/line/esm/SwitchHorizontal01Icon'
 import { useAppTranslation } from '../i18n/useAppTranslation'
+import { useWorkspaceStore } from '../stores/workspaceStore'
 
 interface SessionDrawerProps {
   isOpen: boolean
@@ -166,6 +167,22 @@ export default function SessionDrawer({
         aria-label={t('accessibility.sessionList')}
         tabIndex={-1}
       >
+        <div className="flex shrink-0 gap-0.5 border-b border-border p-2" role="group">
+          <span className="min-h-[36px] flex-1 rounded-md bg-hover py-2 text-center text-xs font-medium text-accent">
+            {t('workspace.list')}
+          </span>
+          <button
+            type="button"
+            data-testid="drawer-open-board"
+            className="min-h-[36px] flex-1 rounded-md py-2 text-center text-xs text-muted"
+            onClick={() => {
+              useWorkspaceStore.getState().setMobileBoardOpen(true)
+              onClose()
+            }}
+          >
+            {t('workspace.board')}
+          </button>
+        </div>
         <SessionList
           sessions={sessions}
           activeAgentSessions={activeAgentSessions}

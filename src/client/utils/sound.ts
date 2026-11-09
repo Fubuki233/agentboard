@@ -1,7 +1,10 @@
 /**
- * Web Audio API sound notifications for session status changes.
- * Generates tones programmatically - no external audio files needed.
+ * Web Audio API playback of the bundled notification sounds.
+ * Clips are decoded once and cached; the catalog holds the available choices.
  */
+import { appPath } from '../lib/basePath'
+import { useSettingsStore } from '../stores/settingsStore'
+import { resolveSound, type SoundOption, type SoundRole } from './soundCatalog'
 
 // Lazy AudioContext singleton
 let audioContext: AudioContext | null = null
@@ -100,106 +103,73 @@ async function ensureRunning(ctx: AudioContext): Promise<void> {
   }
 }
 
-interface ToneOptions {
-  frequencies: number[]
-  durationMs: number
-  attackMs: number
-  peakGain: number
-  type?: OscillatorType
+const decodedSounds = new Map<string, Promise<AudioBuffer | null>>()
+
+function loadSound(ctx: AudioContext, sound: SoundOption): Promise<AudioBuffer | null> {
+  let pending = decodedSounds.get(sound.file)
+  if (!pending) {
+    pending = fetch(appPath(`/sounds/${sound.file}`))
+      .then((response) => response.arrayBuffer())
+      .then((data) => ctx.decodeAudioData(data))
+      .catch(() => {
+        decodedSounds.delete(sound.file)
+        return null
+      })
+    decodedSounds.set(sound.file, pending)
+  }
+  return pending
 }
 
-async function playTone(options: ToneOptions): Promise<void> {
+async function playSound(sound: SoundOption): Promise<void> {
   const ctx = getAudioContext()
   if (!ctx) return
 
   await ensureRunning(ctx)
-
   // Guard: don't create nodes if context is still suspended (autoplay blocked)
   if (ctx.state !== 'running') return
 
-  const { frequencies, durationMs, attackMs, peakGain, type = 'sine' } = options
-  const now = ctx.currentTime
-  const duration = durationMs / 1000
-  const attack = attackMs / 1000
+  const buffer = await loadSound(ctx, sound)
+  if (!buffer) return
 
-  // Create gain node for envelope
-  const gainNode = ctx.createGain()
-  gainNode.connect(ctx.destination)
-
-  // Envelope: 0 -> peak (attack) -> hold -> 0 (release at end)
-  const releaseStart = now + duration * 0.7 // Start release at 70% of duration
-  gainNode.gain.setValueAtTime(0, now)
-  gainNode.gain.linearRampToValueAtTime(peakGain, now + attack)
-  gainNode.gain.setValueAtTime(peakGain, releaseStart)
-  gainNode.gain.linearRampToValueAtTime(0, now + duration)
-
-  // Create oscillators for each frequency
-  const oscillators = frequencies.map((freq) => {
-    const osc = ctx.createOscillator()
-    osc.type = type
-    osc.frequency.setValueAtTime(freq, now)
-    osc.connect(gainNode)
-    return osc
-  })
-
-  // Start and stop all oscillators
-  for (const osc of oscillators) {
-    osc.start(now)
-    osc.stop(now + duration)
+  const source = ctx.createBufferSource()
+  const gain = ctx.createGain()
+  source.buffer = buffer
+  gain.gain.value = Math.min(1, useSettingsStore.getState().soundVolume * sound.gain)
+  source.connect(gain)
+  gain.connect(ctx.destination)
+  source.onended = () => {
+    source.disconnect()
+    gain.disconnect()
   }
-
-  // Cleanup using onended (more reliable than setTimeout when backgrounded)
-  const lastOsc = oscillators[oscillators.length - 1]
-  lastOsc.onended = () => {
-    for (const osc of oscillators) {
-      osc.disconnect()
-    }
-    gainNode.disconnect()
-  }
+  source.start()
 }
 
-/**
- * Play a short attention-grabbing ping for permission requests.
- * Higher pitched (880Hz), quick attack.
- */
-export async function playPermissionSound(): Promise<void> {
+async function playRole(role: SoundRole): Promise<void> {
   // Rate limit to prevent burst notifications
   const now = Date.now()
-  if (now - (lastPlayTime.permission || 0) < RATE_LIMIT_MS) return
-  lastPlayTime.permission = now
-
+  if (now - (lastPlayTime[role] || 0) < RATE_LIMIT_MS) return
+  lastPlayTime[role] = now
   try {
-    await playTone({
-      frequencies: [880],
-      durationMs: 150,
-      attackMs: 5,
-      peakGain: 0.15,
-      type: 'sine',
-    })
+    await playSound(resolveSound(role, useSettingsStore.getState().soundChoices?.[role]))
   } catch {
     // Ignore all playback errors
   }
 }
 
-/**
- * Play a pleasant two-tone chime when a session becomes idle.
- * Lower frequencies (440Hz + 550Hz), gentler envelope.
- */
-export async function playIdleSound(): Promise<void> {
-  // Rate limit to prevent burst notifications
-  const now = Date.now()
-  if (now - (lastPlayTime.idle || 0) < RATE_LIMIT_MS) return
-  lastPlayTime.idle = now
-
+/** Plays one specific clip, bypassing the rate limit, for settings previews. */
+export async function previewSound(role: SoundRole, id: string): Promise<void> {
   try {
-    await playTone({
-      frequencies: [440, 550],
-      durationMs: 300,
-      attackMs: 10,
-      peakGain: 0.08, // Lower to avoid clipping with two oscillators
-      type: 'sine',
-    })
+    await playSound(resolveSound(role, id))
   } catch {
     // Ignore all playback errors
   }
 }
+
+/** An agent is blocked and needs a decision. */
+export const playPermissionSound = () => playRole('attention')
+
+/** An agent finished its turn. */
+export const playIdleSound = () => playRole('completion')
+
+/** The connection to the server dropped. */
+export const playFailureSound = () => playRole('failure')

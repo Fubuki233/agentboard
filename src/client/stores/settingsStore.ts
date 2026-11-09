@@ -1,4 +1,5 @@
 import { useState, useEffect } from 'react'
+import { DEFAULT_SOUND_CHOICES, type SoundRole } from '../utils/soundCatalog'
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import { safeStorage } from '../utils/storage'
@@ -294,6 +295,12 @@ interface SettingsState {
   soundOnPermission: boolean
   setSoundOnPermission: (enabled: boolean) => void
   soundOnIdle: boolean
+  soundOnFailure: boolean
+  setSoundOnFailure: (enabled: boolean) => void
+  soundVolume: number
+  setSoundVolume: (volume: number) => void
+  soundChoices: Record<SoundRole, string>
+  setSoundChoice: (role: SoundRole, id: string) => void
   setSoundOnIdle: (enabled: boolean) => void
   notifyOnCompletion: boolean
   setNotifyOnCompletion: (enabled: boolean) => void
@@ -448,6 +455,12 @@ export const useSettingsStore = create<SettingsState>()(
       soundOnPermission: false,
       setSoundOnPermission: (enabled) => set({ soundOnPermission: enabled }),
       soundOnIdle: false,
+      soundOnFailure: false,
+      setSoundOnFailure: (enabled) => set({ soundOnFailure: enabled }),
+      soundVolume: 0.7,
+      setSoundVolume: (soundVolume) => set({ soundVolume }),
+      soundChoices: DEFAULT_SOUND_CHOICES,
+      setSoundChoice: (role, id) => set((state) => ({ soundChoices: { ...state.soundChoices, [role]: id } })),
       setSoundOnIdle: (enabled) => set({ soundOnIdle: enabled }),
       notifyOnCompletion: true,
       setNotifyOnCompletion: (enabled) => set({ notifyOnCompletion: enabled }),
