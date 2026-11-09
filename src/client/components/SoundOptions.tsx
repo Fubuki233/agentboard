@@ -39,20 +39,22 @@ export default function SoundOptions() {
         return (
           <div key={role} className="flex items-center justify-between gap-2">
             <div className="flex-1 text-sm text-primary">{t(`sounds.${role}`)}</div>
-            <select
-              aria-label={t(`sounds.${role}`)}
-              value={selected}
-              onChange={(event) => {
-                setChoice(role, event.target.value)
-                void primeAudio()
-                void previewSound(role, event.target.value)
-              }}
-              className="rounded border border-border bg-surface px-2 py-1 text-xs text-primary"
-            >
-              {SOUND_CATALOG[role].map((option) => (
-                <option key={option.id} value={option.id}>{option.label}</option>
-              ))}
-            </select>
+            {SOUND_CATALOG[role].length > 1 && (
+              <select
+                aria-label={t(`sounds.${role}`)}
+                value={selected}
+                onChange={(event) => {
+                  setChoice(role, event.target.value)
+                  void primeAudio()
+                  void previewSound(role, event.target.value)
+                }}
+                className="rounded border border-border bg-surface px-2 py-1 text-xs text-primary"
+              >
+                {SOUND_CATALOG[role].map((option) => (
+                  <option key={option.id} value={option.id}>{option.label}</option>
+                ))}
+              </select>
+            )}
             <button
               type="button"
               className="btn px-2 py-1 text-xs"
