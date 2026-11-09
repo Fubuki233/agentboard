@@ -1,4 +1,4 @@
-import { useState, useRef, useEffect, useCallback, useMemo, forwardRef } from 'react'
+import { useState, useRef, useEffect, useCallback, useMemo, forwardRef, type DragEvent } from 'react'
 import { motion, AnimatePresence, useReducedMotion } from 'motion/react'
 import {
   DndContext,
@@ -50,6 +50,7 @@ import {
   useSessionSidebarStore,
 } from '../stores/sessionSidebarStore'
 import { isIOSDevice } from '../utils/device'
+import { moveWithinVisible } from '../lib/sessionOrder'
 import { useCounterBump } from '../hooks/useCounterBump'
 import { useExitCleanup } from '../hooks/useExitCleanup'
 import AgentIcon from './AgentIcon'
@@ -287,6 +288,9 @@ export default function SessionList({
   // Clean up manualSessionOrder when sessions are removed
   useEffect(() => {
     if (manualSessionOrder.length === 0) return
+    // Both lists arrive after the first render, and in separate messages. Pruning
+    // against a list that has not loaded yet would erase the saved order.
+    if (sessions.length === 0 || dormantSessions.length === 0) return
     const currentIds = new Set<string>()
     for (const session of sessions) {
       currentIds.add(getSessionOrderKey(session))
@@ -498,35 +502,18 @@ export default function SessionList({
     setOverId(event.over?.id as string | null)
   }, [])
 
-  const handleDragEnd = useCallback(
-    (event: DragEndEvent) => {
-      const { active, over } = event
-      setActiveId(null)
-      setOverId(null)
-
-      if (!over || active.id === over.id) {
-        return
-      }
-
-      const oldIndex = filteredSessions.findIndex((s) => s.id === active.id)
-      const newIndex = filteredSessions.findIndex((s) => s.id === over.id)
-      if (oldIndex === -1 || newIndex === -1) {
-        return
-      }
-
-      const reorderedVisible = filteredSessions.map((s) => getSessionOrderKey(s))
-      const [removed] = reorderedVisible.splice(oldIndex, 1)
-      reorderedVisible.splice(newIndex, 0, removed)
-
-      const fullOrder = sortedSessions.map((s) => getSessionOrderKey(s))
-      const visibleSet = new Set(reorderedVisible)
-      let visibleIndex = 0
-      const newOrder = fullOrder.map((id) => {
-        if (!visibleSet.has(id)) return id
-        const nextId = reorderedVisible[visibleIndex]
-        visibleIndex += 1
-        return nextId
-      })
+  const reorderSessions = useCallback(
+    (fromId: string, toId: string) => {
+      if (fromId === toId) return
+      const fromIndex = filteredSessions.findIndex((s) => s.id === fromId)
+      const toIndex = filteredSessions.findIndex((s) => s.id === toId)
+      if (fromIndex === -1 || toIndex === -1) return
+      const newOrder = moveWithinVisible(
+        sortedSessions.map((s) => getSessionOrderKey(s)),
+        filteredSessions.map((s) => getSessionOrderKey(s)),
+        fromIndex,
+        toIndex
+      )
 
       // Switch to manual mode and update order
       if (sessionSortMode !== 'manual') {
@@ -542,6 +529,52 @@ export default function SessionList({
       setManualSessionOrder,
     ]
   )
+
+  const handleDragEnd = useCallback(
+    (event: DragEndEvent) => {
+      const { active, over } = event
+      setActiveId(null)
+      setOverId(null)
+      if (over) reorderSessions(active.id as string, over.id as string)
+    },
+    [reorderSessions]
+  )
+
+  // Beside the terminals a row is dragged natively so it can also reach a pane, which
+  // dnd-kit cannot do. The same drag reorders the list when it is dropped on a row.
+  const nativeDragId = useRef<string | null>(null)
+  const reorderRef = useRef(reorderSessions)
+  reorderRef.current = reorderSessions
+  const nativeSort = useMemo<NativeSort>(() => {
+    const clear = () => {
+      nativeDragId.current = null
+      setActiveId(null)
+      setOverId(null)
+    }
+    return {
+      start: (sessionId) => {
+        nativeDragId.current = sessionId
+        setActiveId(sessionId)
+      },
+      over: (event, sessionId) => {
+        if (!nativeDragId.current) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = 'move'
+        setOverId(sessionId)
+      },
+      drop: (event, sessionId) => {
+        const fromId = nativeDragId.current
+        if (!fromId) return
+        event.preventDefault()
+        clear()
+        reorderRef.current(fromId, sessionId)
+      },
+      leave: (event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOverId(null)
+      },
+      end: clear,
+    }
+  }, [])
 
   const handleDragCancel = useCallback(() => {
     setActiveId(null)
@@ -660,7 +693,7 @@ export default function SessionList({
                   items={displaySessions.map((s) => s.id)}
                   strategy={verticalListSortingStrategy}
                 >
-                  <div key={filterKey}>
+                  <div key={filterKey} onDragLeave={terminalDrag ? nativeSort.leave : undefined}>
                     {/* sync (not popLayout): without per-row layout animation,
                         popLayout would overlap an exiting row with the sibling
                         snapping into its place */}
@@ -691,6 +724,7 @@ export default function SessionList({
                             session={session}
                             compact={isSidebar}
                             terminalDrag={terminalDrag}
+                            nativeSort={nativeSort}
                             inGrid={isSidebar && gridPanes.includes(session.id)}
                             groupLabel={
                               isSidebar && displaySessions[index - 1]?.projectPath !== session.projectPath
@@ -926,7 +960,16 @@ export default function SessionList({
   )
 }
 
+interface NativeSort {
+  start: (sessionId: string) => void
+  over: (event: DragEvent, sessionId: string) => void
+  drop: (event: DragEvent, sessionId: string) => void
+  leave: (event: DragEvent) => void
+  end: () => void
+}
+
 interface SortableSessionItemProps {
+  nativeSort: NativeSort
   onPin?: () => void
   compact: boolean
   terminalDrag: boolean
@@ -963,6 +1006,7 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
   onPin,
   compact,
   terminalDrag,
+  nativeSort,
   inGrid,
   groupLabel,
   isNew,
@@ -1001,6 +1045,7 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
     disabled: isPinned || terminalDrag,
     animateLayoutChanges: ({ isSorting, wasDragging }) => isSorting || wasDragging,
   })
+  const sortsNatively = terminalDrag && !isPinned
 
   const dndTransform = CSS.Transform.toString(transform)
   const shouldApplyStyleTransform = Boolean(prefersReducedMotion && dndTransform)
@@ -1074,7 +1119,7 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
             }
       }
       {...attributes}
-      // Sorting is paused for grid dragging; the row itself stays usable.
+      // dnd-kit is off beside the terminals, where rows are dragged natively.
       aria-disabled={terminalDrag ? undefined : attributes['aria-disabled']}
       {...listeners}
     >
@@ -1090,7 +1135,17 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
       <div
         onDoubleClick={onPin}
         draggable={terminalDrag}
-        onDragStart={terminalDrag ? (event) => startSessionDrag(event, session.id, getSessionDisplayName(session)) : undefined}
+        onDragStart={
+          terminalDrag
+            ? (event) => {
+                startSessionDrag(event, session.id, getSessionDisplayName(session))
+                if (!isPinned) nativeSort.start(session.id)
+              }
+            : undefined
+        }
+        onDragOver={sortsNatively ? (event) => nativeSort.over(event, session.id) : undefined}
+        onDrop={sortsNatively ? (event) => nativeSort.drop(event, session.id) : undefined}
+        onDragEnd={terminalDrag ? nativeSort.end : undefined}
       >
       <SessionRow
         session={session}
@@ -1105,7 +1160,7 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
         showLastUserMessage={showLastUserMessage}
         showHostInfo={showHostInfo}
         isDragging={isDragging}
-        isSortable={!isPinned && !terminalDrag}
+        isSortable={!isPinned}
         onSelect={onSelect}
         onStartEdit={onStartEdit}
         onCancelEdit={onCancelEdit}
