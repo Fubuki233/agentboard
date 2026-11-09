@@ -68,52 +68,6 @@ describe('addSession', () => {
   })
 })
 
-describe('insertSession', () => {
-  test('inserts after the target', () => {
-    useWorkspaceStore.setState({ panes: ['a', 'b', 'c'] })
-    expect(useWorkspaceStore.getState().insertSession('x', 'a', 'after')).toBe(true)
-    expect(panes()).toEqual(['a', 'x', 'b', 'c'])
-  })
-
-  test('inserts before the target', () => {
-    useWorkspaceStore.setState({ panes: ['a', 'b', 'c'] })
-    expect(useWorkspaceStore.getState().insertSession('x', 'b', 'before')).toBe(true)
-    expect(panes()).toEqual(['a', 'x', 'b', 'c'])
-  })
-
-  test('moves an already placed session next to the target', () => {
-    useWorkspaceStore.setState({ panes: ['a', 'b', 'c'] })
-    expect(useWorkspaceStore.getState().insertSession('a', 'c', 'after')).toBe(true)
-    expect(panes()).toEqual(['b', 'c', 'a'])
-  })
-
-  test('moving a placed session works even when the grid is full', () => {
-    fill(MAX)
-    expect(useWorkspaceStore.getState().insertSession('p0', 'p8', 'after')).toBe(true)
-    expect(panes()).toHaveLength(MAX)
-    expect(panes()[MAX - 1]).toBe('p0')
-  })
-
-  test('returns false when the id equals the target', () => {
-    useWorkspaceStore.setState({ panes: ['a', 'b'] })
-    expect(useWorkspaceStore.getState().insertSession('a', 'a', 'before')).toBe(false)
-    expect(panes()).toEqual(['a', 'b'])
-  })
-
-  test('returns false when the target is absent', () => {
-    useWorkspaceStore.setState({ panes: ['a', 'b'] })
-    expect(useWorkspaceStore.getState().insertSession('x', 'missing', 'after')).toBe(false)
-    expect(panes()).toEqual(['a', 'b'])
-  })
-
-  test('returns false for a new session when the grid is full', () => {
-    fill(MAX)
-    const before = panes()
-    expect(useWorkspaceStore.getState().insertSession('extra', 'p0', 'before')).toBe(false)
-    expect(panes()).toEqual(before)
-  })
-})
-
 describe('replaceSession', () => {
   test('a new session takes the target index and the target leaves', () => {
     useWorkspaceStore.setState({ panes: ['a', 'b', 'c'] })

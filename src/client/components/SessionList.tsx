@@ -34,7 +34,7 @@ import {
   sortSessions,
 } from '../utils/sessions'
 import { formatRelativeTime } from '../utils/time'
-import { getPathLeaf } from '../utils/sessionLabel'
+import { getPathLeaf, getSessionDisplayName } from '../utils/sessionLabel'
 import { getBoardColumn, groupSessionsByProject } from '../lib/sessionBoard'
 import { startSessionDrag } from '../lib/sessionDrag'
 import { useWorkspaceStore } from '../stores/workspaceStore'
@@ -1086,7 +1086,7 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
       )}
       <div
         draggable={terminalDrag}
-        onDragStart={terminalDrag ? (event) => startSessionDrag(event, session.id) : undefined}
+        onDragStart={terminalDrag ? (event) => startSessionDrag(event, session.id, getSessionDisplayName(session)) : undefined}
       >
       <SessionRow
         session={session}

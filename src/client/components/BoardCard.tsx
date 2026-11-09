@@ -9,6 +9,7 @@ import { getPathLeaf, getSessionDisplayName } from '../utils/sessionLabel'
 import { formatRelativeTime } from '../utils/time'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import StatusGlyph from './StatusGlyph'
+import { getProjectColorStyle } from '../utils/projectColor'
 
 interface BoardCardProps {
   session: Session
@@ -23,7 +24,7 @@ export default function BoardCard({ session, column, touch = false, onOpen, onQu
   const needsYou = column === 'attention'
   const quickReply = canQuickReply(session)
   const preview = session.activitySummary || session.lastUserMessage
-  const meta = [getPathLeaf(session.projectPath), session.agentType].filter(Boolean).join(' · ')
+  const project = getPathLeaf(session.projectPath)
   const buttonSize = touch ? 'min-h-[44px] flex-1 text-sm' : 'px-3 py-1 text-xs'
 
   const reply = (event: React.MouseEvent, action: QuickReplyAction) => {
@@ -39,17 +40,27 @@ export default function BoardCard({ session, column, touch = false, onOpen, onQu
       data-testid="board-card"
       data-session-id={session.id}
       data-column={column}
-      onDragStart={(event) => startSessionDrag(event, session.id)}
+      onDragStart={(event) => startSessionDrag(event, session.id, getSessionDisplayName(session))}
       onClick={() => onOpen(session.id)}
       onKeyDown={(event) => {
         if (event.key === 'Enter') onOpen(session.id)
       }}
-      className={`flex cursor-pointer flex-col gap-2 rounded-[10px] border p-3 text-left transition-colors ${
+      style={project ? { ...getProjectColorStyle(project), borderLeftColor: 'hsl(var(--badge-hue) 60% 55%)' } : undefined}
+      className={`flex cursor-pointer flex-col gap-2 rounded-[10px] border border-l-[3px] p-3 text-left transition-colors ${
         needsYou
           ? 'border-approval/50 bg-approval/10 hover:bg-approval/15'
           : 'border-border bg-surface hover:bg-hover'
       }`}
     >
+      {project && (
+        <span
+          className="project-badge self-start rounded px-1.5 py-0.5 text-xs font-semibold"
+          data-testid="board-card-project"
+          title={session.projectPath}
+        >
+          {project}
+        </span>
+      )}
       <div className="flex items-center gap-2">
         <StatusGlyph column={column} />
         <span className="min-w-0 flex-1 truncate text-sm font-medium text-primary">
@@ -59,7 +70,7 @@ export default function BoardCard({ session, column, touch = false, onOpen, onQu
           {formatRelativeTime(session.lastActivity)}
         </span>
       </div>
-      {meta && <div className="truncate text-[11px] text-muted">{meta}</div>}
+      {session.agentType && <div className="truncate text-[11px] text-muted">{session.agentType}</div>}
       {preview && (
         <div className="line-clamp-2 break-words rounded-md bg-base px-2 py-1.5 font-mono text-[11px] leading-4 text-secondary">
           {preview}

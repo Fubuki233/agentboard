@@ -6,9 +6,20 @@ import type { DragEvent } from 'react'
 
 export const SESSION_DRAG_TYPE = 'application/x-agentboard-session'
 
-export function startSessionDrag(event: DragEvent, sessionId: string) {
+export function startSessionDrag(event: DragEvent, sessionId: string, label: string) {
   event.dataTransfer.setData(SESSION_DRAG_TYPE, sessionId)
   event.dataTransfer.effectAllowed = 'move'
+  setSessionDragImage(event.dataTransfer, label)
+}
+
+/** Replaces the browser's screenshot of the row with a compact named chip. */
+export function setSessionDragImage(dataTransfer: DataTransfer, label: string) {
+  const chip = document.createElement('div')
+  chip.className = 'ab-drag-chip'
+  chip.textContent = label
+  document.body.appendChild(chip)
+  dataTransfer.setDragImage(chip, 14, 14)
+  window.setTimeout(() => chip.remove(), 0)
 }
 
 export function hasSessionDrag(event: DragEvent): boolean {
@@ -38,4 +49,9 @@ export function readPathDrag(event: DragEvent): string | null {
 export function pathToTerminalInput(path: string): string {
   const safe = /^[\w@%+=:,./-]+$/.test(path)
   return `${safe ? path : `'${path.replace(/'/g, `'\\''`)}'`} `
+}
+
+/** For code handling native events, such as Dockview's drop callback. */
+export function readSessionDragFromEvent(event: { dataTransfer?: DataTransfer | null }): string | null {
+  return event.dataTransfer?.getData(SESSION_DRAG_TYPE) || null
 }

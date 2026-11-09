@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test'
+import { afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test'
 import TestRenderer, { act, type ReactTestInstance } from 'react-test-renderer'
 import type { Session } from '@shared/types'
 
@@ -33,6 +33,16 @@ beforeEach(() => {
   useSessionStore.setState({ unreadSessionIds: [] })
 })
 
+const mounted: TestRenderer.ReactTestRenderer[] = []
+
+afterEach(() => {
+  for (const renderer of mounted.splice(0)) {
+    act(() => {
+      renderer.unmount()
+    })
+  }
+})
+
 function renderBar(sessions: Session[], selectedSessionId: string | null = null) {
   const onOpen = mock((_id: string) => {})
   let renderer: TestRenderer.ReactTestRenderer | undefined
@@ -41,6 +51,7 @@ function renderBar(sessions: Session[], selectedSessionId: string | null = null)
       <WorkspaceTopBar sessions={sessions} selectedSessionId={selectedSessionId} onOpen={onOpen} />
     )
   })
+  mounted.push(renderer!)
   return { root: renderer!.root, onOpen }
 }
 
@@ -100,8 +111,8 @@ describe('WorkspaceTopBar', () => {
     useWorkspaceStore.setState({ view: 'multi', panes: ['s2'] })
     const { root } = renderBar([ATTENTION, WORKING])
     expect(root.findAllByType('button').find((button) => textOf(button).startsWith('Next waiting'))).toBeUndefined()
-    const hint = root.findAllByType('div').find((node) => textOf(node).includes('open. Drag a session'))
+    const hint = root.findAllByType('div').find((node) => textOf(node).includes('open. Drag a tab'))
     expect(hint).toBeDefined()
-    expect(textOf(hint!)).toBe('1 open. Drag a session onto a pane edge to place it beside, or the center to swap.')
+    expect(textOf(hint!)).toBe('1 open. Drag a tab or session over a pane and aim at the compass.')
   })
 })

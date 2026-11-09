@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
-import { useWorkspaceStore } from '../stores/workspaceStore'
+import { MAX_PANES, useWorkspaceStore } from '../stores/workspaceStore'
 
 beforeEach(() => {
   useWorkspaceStore.setState({
@@ -7,7 +7,7 @@ beforeEach(() => {
     panes: [],
     sidebarCollapsed: false,
     filePanelOpen: false,
-    maximizedPane: null,
+    dockLayout: null,
     mobileBoardOpen: false,
   })
 })
@@ -25,39 +25,21 @@ describe('file panel state', () => {
   })
 })
 
-describe('maximized pane state', () => {
-  test('maximizedPane defaults to null', () => {
-    expect(useWorkspaceStore.getInitialState().maximizedPane).toBeNull()
+describe('dock layout state', () => {
+  test('dockLayout defaults to null', () => {
+    expect(useWorkspaceStore.getInitialState().dockLayout).toBeNull()
   })
 
-  test('toggling a pane maximizes it', () => {
-    useWorkspaceStore.getState().toggleMaximizedPane('a')
-    expect(useWorkspaceStore.getState().maximizedPane).toBe('a')
+  test('setDockLayout stores the given layout', () => {
+    const layout = { grid: { root: { type: 'branch' } }, panels: ['a', 'b'] }
+    useWorkspaceStore.getState().setDockLayout(layout)
+    expect(useWorkspaceStore.getState().dockLayout).toBe(layout)
   })
 
-  test('toggling the same pane again restores the grid', () => {
-    useWorkspaceStore.getState().toggleMaximizedPane('a')
-    useWorkspaceStore.getState().toggleMaximizedPane('a')
-    expect(useWorkspaceStore.getState().maximizedPane).toBeNull()
-  })
-
-  test('toggling a different pane switches the maximized one', () => {
-    useWorkspaceStore.getState().toggleMaximizedPane('a')
-    useWorkspaceStore.getState().toggleMaximizedPane('b')
-    expect(useWorkspaceStore.getState().maximizedPane).toBe('b')
-  })
-
-  test('removing the maximized pane clears it', () => {
-    useWorkspaceStore.setState({ panes: ['a', 'b'], maximizedPane: 'a' })
-    useWorkspaceStore.getState().removeSession('a')
-    expect(useWorkspaceStore.getState().maximizedPane).toBeNull()
-    expect(useWorkspaceStore.getState().panes).toEqual(['b'])
-  })
-
-  test('removing another pane keeps the maximized one', () => {
-    useWorkspaceStore.setState({ panes: ['a', 'b'], maximizedPane: 'a' })
-    useWorkspaceStore.getState().removeSession('b')
-    expect(useWorkspaceStore.getState().maximizedPane).toBe('a')
+  test('setDockLayout can clear the stored layout', () => {
+    useWorkspaceStore.getState().setDockLayout({ panels: ['a'] })
+    useWorkspaceStore.getState().setDockLayout(null)
+    expect(useWorkspaceStore.getState().dockLayout).toBeNull()
   })
 })
 
@@ -66,13 +48,54 @@ describe('persistence', () => {
     state: ReturnType<typeof useWorkspaceStore.getState>
   ) => Record<string, unknown>
 
-  test('persists filePanelOpen', () => {
-    const persisted = partialize({ ...useWorkspaceStore.getInitialState(), filePanelOpen: true })
-    expect(persisted.filePanelOpen).toBe(true)
+  test('persists view, panes, sidebar, file panel and dock layout', () => {
+    const persisted = partialize({
+      ...useWorkspaceStore.getInitialState(),
+      view: 'multi',
+      panes: ['a'],
+      sidebarCollapsed: true,
+      filePanelOpen: true,
+      dockLayout: { panels: ['a'] },
+    })
+    expect(persisted).toEqual({
+      view: 'multi',
+      panes: ['a'],
+      sidebarCollapsed: true,
+      filePanelOpen: true,
+      dockLayout: { panels: ['a'] },
+    })
   })
 
-  test('does not persist maximizedPane', () => {
-    const persisted = partialize({ ...useWorkspaceStore.getInitialState(), maximizedPane: 'a' })
-    expect('maximizedPane' in persisted).toBe(false)
+  test('does not persist mobileBoardOpen', () => {
+    const persisted = partialize({ ...useWorkspaceStore.getInitialState(), mobileBoardOpen: true })
+    expect('mobileBoardOpen' in persisted).toBe(false)
+  })
+})
+
+describe('version 0 migration', () => {
+  const migrate = useWorkspaceStore.persist.getOptions().migrate as (
+    persisted: unknown,
+    version: number
+  ) => Record<string, unknown>
+
+  test('slots become panes without nulls, capped at MAX_PANES', () => {
+    const slots = Array.from({ length: MAX_PANES + 3 }, (_, i) => (i % 2 === 0 ? null : `s${i}`))
+    const migrated = migrate({ view: 'multi', slots }, 0)
+    const panes = migrated.panes as string[]
+    expect(panes.every((id) => typeof id === 'string')).toBe(true)
+    expect(panes.length).toBeLessThanOrEqual(MAX_PANES)
+    expect(panes[0]).toBe('s1')
+  })
+
+  test('migrated state has no dock layout and the file panel closed', () => {
+    const migrated = migrate({ view: 'single', slots: ['a'] }, 0)
+    expect(migrated.dockLayout).toBeNull()
+    expect(migrated.filePanelOpen).toBe(false)
+  })
+})
+
+describe('MAX_PANES', () => {
+  test('is exported as 9 from the store module', () => {
+    expect(MAX_PANES).toBe(9)
   })
 })

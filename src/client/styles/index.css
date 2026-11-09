@@ -707,3 +707,90 @@ body {
     animation: none;
   }
 }
+
+/* Dockview, in the workspace palette */
+.dockview-theme-agentboard {
+  --dv-group-view-background-color: var(--bg-base);
+  --dv-tabs-and-actions-container-background-color: var(--bg-elevated);
+  --dv-tabs-and-actions-container-height: 30px;
+  --dv-tabs-and-actions-container-font-size: 12px;
+  --dv-activegroup-visiblepanel-tab-background-color: var(--bg-hover);
+  --dv-activegroup-hiddenpanel-tab-background-color: var(--bg-elevated);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--bg-surface);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--bg-elevated);
+  --dv-activegroup-visiblepanel-tab-color: var(--text-primary);
+  --dv-activegroup-hiddenpanel-tab-color: var(--text-muted);
+  --dv-inactivegroup-visiblepanel-tab-color: var(--text-primary);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--text-muted);
+  --dv-tab-divider-color: var(--border);
+  --dv-separator-border: var(--border);
+  --dv-paneview-header-border-color: var(--border);
+  --dv-drag-over-background-color: color-mix(in srgb, var(--accent) 20%, transparent);
+  --dv-drag-over-border-color: var(--accent);
+  --dv-active-sash-color: var(--accent);
+  --dv-sash-color: transparent;
+  --dv-background-color: var(--bg-base);
+}
+
+.ab-compass {
+  pointer-events: none;
+  position: absolute;
+  transform: translate(-50%, -50%);
+  z-index: 100;
+}
+
+.ab-compass-cell {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  position: absolute;
+}
+
+.ab-compass-cell::after {
+  background: var(--text-muted);
+  border-radius: 2px;
+  content: "";
+  inset: 7px;
+  position: absolute;
+}
+
+.ab-compass-cell[data-position="left"]::after { right: 19px; }
+.ab-compass-cell[data-position="right"]::after { left: 19px; }
+.ab-compass-cell[data-position="top"]::after { bottom: 19px; }
+.ab-compass-cell[data-position="bottom"]::after { top: 19px; }
+
+.ab-compass-cell.active {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+
+.ab-compass-cell.active::after {
+  background: var(--accent-foreground);
+}
+
+.ab-edge-preview {
+  background: color-mix(in srgb, var(--accent) 20%, transparent);
+  border: 2px solid var(--accent);
+  border-radius: 8px;
+  pointer-events: none;
+  position: absolute;
+  z-index: 90;
+}
+
+.ab-edge-preview[data-edge="left"] { inset: 0 auto 0 0; width: 33%; }
+.ab-edge-preview[data-edge="right"] { inset: 0 0 0 auto; width: 33%; }
+.ab-edge-preview[data-edge="top"] { inset: 0 0 auto 0; height: 33%; }
+.ab-edge-preview[data-edge="bottom"] { inset: auto 0 0 0; height: 33%; }
+
+.ab-drag-chip {
+  background: var(--bg-surface);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  color: var(--text-primary);
+  font-size: 12px;
+  left: -1000px;
+  padding: 6px 10px;
+  position: fixed;
+  top: -1000px;
+  white-space: nowrap;
+}
