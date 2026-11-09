@@ -445,6 +445,19 @@ interface UseTerminalOptions {
   filePathHint?: string
 }
 
+/**
+ * Fits the terminal to its container. xterm runs with scrollback off, and rewrapping
+ * then leaves its buffer base past the last line, which pushes the bottom row out of
+ * view. Clearing resets that and keeps tmux's modes; tmux repaints after the resize.
+ */
+export function fitWithoutGhostRow(
+  terminal: Pick<Terminal, 'buffer' | 'clear'>,
+  fitAddon: Pick<FitAddon, 'fit'>
+) {
+  fitAddon.fit()
+  if (terminal.buffer.active.baseY > 0) terminal.clear()
+}
+
 export function useTerminal({
   enabled = true,
   sessionId,
@@ -696,7 +709,7 @@ export function useTerminal({
     const fitAddon = fitAddonRef.current
     if (!terminal || !fitAddon) return
 
-    fitAddon.fit()
+    fitWithoutGhostRow(terminal, fitAddon)
 
     const attached = attachedSessionRef.current
     if (attached) {
@@ -799,7 +812,7 @@ export function useTerminal({
       }
 
       terminal.open(container)
-      fitAddon.fit()
+      fitWithoutGhostRow(terminal, fitAddon)
 
       if (!hasLoggedInitRef.current) {
         hasLoggedInitRef.current = true
@@ -1372,7 +1385,7 @@ export function useTerminal({
       // Recalculate lineHeight for integer cell height
       terminal.options.lineHeight = Math.round(fontSize * lineHeight) / fontSize
       terminal.options.letterSpacing = letterSpacing
-      fitAddon.fit()
+      fitWithoutGhostRow(terminal, fitAddon)
       // Notify server of new dimensions
       const attached = attachedSessionRef.current
       if (attached) {
@@ -1566,7 +1579,7 @@ export function useTerminal({
       // Fit terminal first to get accurate dimensions
       const fitAddon = fitAddonRef.current
       if (fitAddon) {
-        fitAddon.fit()
+        fitWithoutGhostRow(terminal, fitAddon)
       }
       const fitDone = performance.now()
 
