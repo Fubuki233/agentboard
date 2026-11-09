@@ -116,6 +116,12 @@ describe('compass constants and plate geometry', () => {
 })
 
 describe('layoutEdgeAt', () => {
+  test('moves the top zone down by the inset', () => {
+    expect(layoutEdgeAt(500, 60, 1000, 800)).toBe(null)
+    expect(layoutEdgeAt(500, 60, 1000, 800, 34)).toBe('top')
+    expect(layoutEdgeAt(500, 90, 1000, 800, 34)).toBe(null)
+  })
+
   const W = 1000
   const H = 800
 

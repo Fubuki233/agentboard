@@ -32,6 +32,23 @@ export function compassCellAt(x: number, y: number, width: number, height: numbe
 }
 
 const CONTENT_SELECTOR = '.dv-content-container'
+const TAB_STRIP_SELECTOR = '.dv-tabs-and-actions-container'
+/** The top edge zone starts below the tabs, since a drop on them only adds a tab. */
+const TAB_STRIP_HEIGHT = 34
+
+/** The first box matching `selector` in `layout` that contains the pointer. */
+function boxUnderPointer(layout: HTMLElement, selector: string, event: DragEvent | PointerEvent) {
+  return Array.from(layout.querySelectorAll<HTMLElement>(selector))
+    .map((element) => element.getBoundingClientRect())
+    .find(
+      (box) =>
+        box.width > 0 &&
+        event.clientX >= box.left &&
+        event.clientX <= box.right &&
+        event.clientY >= box.top &&
+        event.clientY <= box.bottom
+    )
+}
 
 class CompassWidget {
   readonly element = document.createElement('div')
@@ -65,10 +82,10 @@ class CompassWidget {
 export const LAYOUT_EDGE = 48
 
 /** The layout edge under a point, for drops that span the whole layout. */
-export function layoutEdgeAt(x: number, y: number, width: number, height: number): Position | null {
+export function layoutEdgeAt(x: number, y: number, width: number, height: number, topInset = 0): Position | null {
   if (x <= LAYOUT_EDGE) return 'left'
   if (x >= width - LAYOUT_EDGE) return 'right'
-  if (y <= LAYOUT_EDGE) return 'top'
+  if (y <= LAYOUT_EDGE + topInset) return 'top'
   if (y >= height - LAYOUT_EDGE) return 'bottom'
   return null
 }
@@ -92,7 +109,7 @@ export function createDockCompass(): DockCompass {
 
   const edgeUnderPointer = (event: DragEvent | PointerEvent): Position | null => {
     const box = layoutElement?.getBoundingClientRect()
-    return box ? layoutEdgeAt(event.clientX - box.left, event.clientY - box.top, box.width, box.height) : null
+    return box ? layoutEdgeAt(event.clientX - box.left, event.clientY - box.top, box.width, box.height, TAB_STRIP_HEIGHT) : null
   }
 
   // Dockview draws no preview for whole-layout drops made through a pane.
@@ -102,6 +119,9 @@ export function createDockCompass(): DockCompass {
     if (edgePreview.parentElement !== layoutElement) layoutElement.appendChild(edgePreview)
   }
 
+  const overTabStrip = (event: DragEvent | PointerEvent) =>
+    layoutElement !== null && boxUnderPointer(layoutElement, TAB_STRIP_SELECTOR, event) !== undefined
+
   const hide = () => {
     widget.setActive(null)
     widget.element.remove()
@@ -110,10 +130,16 @@ export function createDockCompass(): DockCompass {
 
   const resolver: PositionResolver = {
     resolve: (args: PositionResolverArgs): PositionResolverResult | null => {
+      // Tabs win over every edge; declining lets Dockview's tab strip take the drop.
+      if (overTabStrip(args.event)) {
+        lastDropWasEdge = false
+        hide()
+        return null
+      }
       // Dockview asks with the whole layout's size for its root drop target.
       const layout = layoutElement?.getBoundingClientRect()
       if (layout && Math.abs(args.width - layout.width) < 1 && Math.abs(args.height - layout.height) < 1) {
-        const edge = layoutEdgeAt(args.x, args.y, args.width, args.height)
+        const edge = layoutEdgeAt(args.x, args.y, args.width, args.height, TAB_STRIP_HEIGHT)
         lastDropWasEdge = edge !== null
         showEdgePreview(edge)
         return edge && args.zones.has(edge) ? { position: edge } : null
@@ -133,16 +159,11 @@ export function createDockCompass(): DockCompass {
     // Always-rendered panels live in an overlay above the grid, so the drag's
     // target is not inside its pane; find the pane from the pointer instead.
     const follow = (event: DragEvent) => {
-      const content = Array.from(layout.querySelectorAll<HTMLElement>(CONTENT_SELECTOR))
-        .map((element) => element.getBoundingClientRect())
-        .find(
-          (box) =>
-            box.width > 0 &&
-            event.clientX >= box.left &&
-            event.clientX <= box.right &&
-            event.clientY >= box.top &&
-            event.clientY <= box.bottom
-        )
+      if (overTabStrip(event)) {
+        lastDropWasEdge = false
+        return hide()
+      }
+      const content = boxUnderPointer(layout, CONTENT_SELECTOR, event)
       if (!content) return hide()
       const host = layout.getBoundingClientRect()
       widget.element.style.left = `${content.left + content.width / 2 - host.left}px`
