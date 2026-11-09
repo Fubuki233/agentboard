@@ -238,12 +238,12 @@ body {
   .btn-primary {
     background: var(--accent);
     border-color: var(--accent);
-    color: white;
+    color: var(--accent-foreground);
   }
 
   .btn-primary:hover {
-    background: #2563eb;
-    border-color: #2563eb;
+    background: color-mix(in srgb, var(--accent) 90%, var(--bg-base));
+    border-color: color-mix(in srgb, var(--accent) 90%, var(--bg-base));
   }
 
   .btn-danger {
