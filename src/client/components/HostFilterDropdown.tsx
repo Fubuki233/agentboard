@@ -9,6 +9,8 @@ interface HostFilterDropdownProps {
   selectedHosts: string[]
   onSelect: (hosts: string[]) => void
   statuses?: HostStatus[]
+  /** Narrow button whose menu opens leftward, for the sidebar's search row. */
+  compact?: boolean
 }
 
 export default function HostFilterDropdown({
@@ -16,6 +18,7 @@ export default function HostFilterDropdown({
   selectedHosts,
   onSelect,
   statuses = [],
+  compact = false,
 }: HostFilterDropdownProps) {
   const { t } = useAppTranslation()
   const [open, setOpen] = useState(false)
@@ -90,7 +93,7 @@ export default function HostFilterDropdown({
         <div
           id={menuId}
           role="menu"
-          className="absolute left-0 z-20 mt-1 w-48 max-w-[calc(100vw-1.5rem)] rounded border border-border bg-surface p-2 text-xs shadow-lg"
+          className={`absolute ${compact ? 'right-0' : 'left-0'} z-20 mt-1 w-48 max-w-[calc(100vw-1.5rem)] rounded border border-border bg-surface p-2 text-xs shadow-lg`}
         >
           <label
             role="menuitemcheckbox"

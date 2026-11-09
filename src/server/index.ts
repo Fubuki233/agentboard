@@ -2,6 +2,8 @@ import type { Server, ServerWebSocket } from 'bun'
 import { isApprovalPromptText, quickReplyKey, type QuickReplyAction } from '../shared/quickReply'
 import { createReadStream } from 'node:fs'
 import os from 'node:os'
+import si from 'systeminformation'
+import { createSystemMetricsSampler } from './systemMetrics'
 import path from 'node:path'
 import fs from 'node:fs/promises'
 import { createInterface } from 'node:readline'
@@ -49,6 +51,7 @@ import {
   type SessionKillSource,
   type WakeError,
   type Session,
+  type SystemMetrics,
 } from '../shared/types'
 import { logger, logLevel } from './logger'
 import {
@@ -808,6 +811,22 @@ interface WSData {
 }
 
 const sockets = new Set<ServerWebSocket<WSData>>()
+const SYSTEM_METRICS_POLL_MS = 2_000
+const systemMetricsSampler = createSystemMetricsSampler({
+  currentLoad: () => si.currentLoad(),
+  mem: () => si.mem(),
+  fsSize: () => si.fsSize(),
+  loadavg: () => os.loadavg(),
+  cores: () => os.cpus().length,
+})
+let latestSystemMetrics: SystemMetrics | null = null
+
+/** Sampling costs a process spawn now and then, so it only runs for an audience. */
+async function publishSystemMetrics() {
+  if (sockets.size === 0) return
+  latestSystemMetrics = await systemMetricsSampler.sample()
+  broadcast({ type: 'system-metrics', metrics: latestSystemMetrics })
+}
 // Owner scope (system user + slot) of every broadcast session, so removals
 // reach only the sockets that could see the session.
 const sessionOwnerById = new Map<string, string>()
@@ -1698,6 +1717,7 @@ setTimeout(resumeSessionsKilledByTmuxRestart, 0)
 setInterval(refreshSessions, config.refreshIntervalMs) // Async for periodic
 setInterval(pollTurnLogs, TURN_LOG_POLL_MS)
 setInterval(() => void refreshAgentRuntime(), AGENT_RUNTIME_POLL_MS)
+setInterval(() => void publishSystemMetrics(), SYSTEM_METRICS_POLL_MS)
 
 // Event loop lag monitor — detects when spawnSync or other blocking work
 // starves the event loop, causing typing lag and slow WebSocket delivery.
@@ -2890,6 +2910,7 @@ const websocketHandlers = {
       hibernating: visible(agentSessions.hibernating),
       history: visible(agentSessions.history),
     })
+    if (latestSystemMetrics) send(ws, { type: 'system-metrics', metrics: latestSystemMetrics })
     if (!routedSystemUser) initializePersistentTerminal(ws)
   },
   message(ws: ServerWebSocket<WSData>, message: string | BufferSource) {
@@ -3278,7 +3299,7 @@ function handleMessage(
 	      fireAndForget(attachTerminalPersistent(ws, message, ws.data.terminalAttachSeq), 'attachTerminalPersistent')
 	      return
 	    case 'session-peek':
-      fireAndForget(handleSessionPeek(ws, message.sessionId), 'handleSessionPeek')
+      fireAndForget(handleSessionPeek(ws, message.sessionId, message.knownHash), 'handleSessionPeek')
       return
     case 'session-quick-reply':
       fireAndForget(handleSessionQuickReply(ws, message.sessionId, message.action), 'handleSessionQuickReply')
@@ -3562,16 +3583,21 @@ async function handleRemoteCreate(
   }
 }
 
-async function handleSessionPeek(ws: ServerWebSocket<WSData>, sessionId: string) {
+const PEEK_SCROLLBACK_LINES = 1000
+
+async function handleSessionPeek(ws: ServerWebSocket<WSData>, sessionId: string, knownHash?: string) {
   const session = registry.get(sessionId)
   if (!session || !canSocketAccessSession(ws, session) || !canAttachSession(session)) return
   if (!isValidTmuxTarget(session.tmuxWindow)) return
-  const args = ['capture-pane', '-t', session.tmuxWindow, '-p', '-J']
+  const args = ['capture-pane', '-t', session.tmuxWindow, '-p', '-J', '-e', '-S', `-${PEEK_SCROLLBACK_LINES}`]
   const sshTarget = getSessionSshTarget(session)
   const text = sshTarget
     ? (await runRemoteTmux(sshTarget, args, session.systemUser)).stdout
     : await readTmuxCapture(args)
-  if (text !== null) send(ws, { type: 'session-peek-result', sessionId, text })
+  if (text === null) return
+  // Polled every second, so an unchanged screen costs nothing to resend.
+  const hash = String(Bun.hash(text))
+  if (hash !== knownHash) send(ws, { type: 'session-peek-result', sessionId, text, hash })
 }
 
 async function handleSessionQuickReply(

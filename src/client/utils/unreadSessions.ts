@@ -9,6 +9,12 @@ import type { Session } from '@shared/types'
  * user is looking at right now (selected and page visible), or null.
  * Returns `unread` itself when nothing changed.
  */
+/** The agent's turn ended, even if background work keeps the session busy. */
+export function turnJustEnded(before: Session | undefined, session: Session): boolean {
+  if (before?.status !== 'working') return false
+  return session.status === 'waiting' || (session.backgroundOnly === true && !before.backgroundOnly)
+}
+
 export function nextUnreadSessionIds(
   unread: string[],
   previous: Session[],
@@ -18,16 +24,10 @@ export function nextUnreadSessionIds(
   const previousById = new Map(previous.map((session) => [session.id, session]))
   const result = new Set(unread)
   for (const session of next) {
-    const before = previousById.get(session.id)
-    const wasWorking = before?.status === 'working'
     const foregroundRunning = session.status === 'working' && !session.backgroundOnly
-    const foregroundJustEnded = session.backgroundOnly === true && wasWorking && !before?.backgroundOnly
     if (foregroundRunning) {
       result.delete(session.id)
-    } else if (
-      session.id !== viewingId &&
-      ((wasWorking && session.status === 'waiting') || foregroundJustEnded)
-    ) {
+    } else if (session.id !== viewingId && turnJustEnded(previousById.get(session.id), session)) {
       result.add(session.id)
     }
   }

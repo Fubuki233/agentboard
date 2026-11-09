@@ -49,7 +49,7 @@ import {
   normalizeSessionSidebarPreferences,
   useSessionSidebarStore,
 } from '../stores/sessionSidebarStore'
-import { getEffectiveModifier, getModifierDisplay, isIOSDevice } from '../utils/device'
+import { isIOSDevice } from '../utils/device'
 import { useCounterBump } from '../hooks/useCounterBump'
 import { useExitCleanup } from '../hooks/useExitCleanup'
 import AgentIcon from './AgentIcon'
@@ -220,8 +220,6 @@ export default function SessionList({
     return () => clearTimeout(timer)
   }, [newlyActiveIds])
 
-  const shortcutModifier = useSettingsStore((state) => state.shortcutModifier)
-  const modDisplay = getModifierDisplay(getEffectiveModifier(shortcutModifier))
   const sessionSortMode = useSettingsStore((state) => state.sessionSortMode)
   const setSessionSortMode = useSettingsStore((state) => state.setSessionSortMode)
   const sessionSortDirection = useSettingsStore(
@@ -566,18 +564,40 @@ export default function SessionList({
     setEditingSessionId(null)
   }
 
+  const renderFilters = (compact: boolean) => (
+    <>
+      {showHostInfo && (
+        <HostFilterDropdown
+          hosts={uniqueHosts}
+          selectedHosts={hostFilters}
+          onSelect={setHostFilters}
+          statuses={hostStatuses}
+          compact={compact}
+        />
+      )}
+      <ProjectFilterDropdown
+        projects={uniqueProjects}
+        selectedProjects={projectFilters}
+        onSelect={setProjectFilters}
+        hasHiddenPermissions={hiddenPermissionCount > 0}
+        compact={compact}
+      />
+    </>
+  )
+
   return (
     <aside className={`flex min-h-0 flex-1 flex-col border-r border-border ${isSidebar ? 'bg-sidebar' : 'bg-elevated'}`}>
       {isSidebar && (
-        <div className="flex shrink-0 flex-col gap-2 px-3 pt-3">
+        <div className="flex shrink-0 items-center gap-1.5 px-3 pt-3">
           <input
             type="search"
             value={searchQuery}
             onChange={(event) => setSearchQuery(event.target.value)}
             placeholder={t('workspace.search')}
             aria-label={t('workspace.search')}
-            className="rounded-lg border-0 bg-surface px-2.5 py-1.5 text-xs text-primary outline-none placeholder:text-muted focus:ring-1 focus:ring-accent"
+            className="min-w-0 flex-1 rounded-lg border-0 bg-surface px-2.5 py-1.5 text-xs text-primary outline-none placeholder:text-muted focus:ring-1 focus:ring-accent"
           />
+          {renderFilters(true)}
         </div>
       )}
       {error && (
@@ -587,22 +607,11 @@ export default function SessionList({
       )}
 
       <div className="mobile-scroll-y min-h-0 flex-1 overflow-y-auto">
-        <div className={`sticky top-0 z-10 flex h-10 items-center justify-start gap-2 border-b border-border px-3 ${isSidebar ? 'bg-sidebar' : 'bg-elevated'}`}>
-          {showHostInfo && (
-            <HostFilterDropdown
-              hosts={uniqueHosts}
-              selectedHosts={hostFilters}
-              onSelect={setHostFilters}
-              statuses={hostStatuses}
-            />
-          )}
-          <ProjectFilterDropdown
-            projects={uniqueProjects}
-            selectedProjects={projectFilters}
-            onSelect={setProjectFilters}
-            hasHiddenPermissions={hiddenPermissionCount > 0}
-          />
-        </div>
+        {!isSidebar && (
+          <div className="sticky top-0 z-10 flex h-10 items-center justify-start gap-2 border-b border-border bg-elevated px-3">
+            {renderFilters(false)}
+          </div>
+        )}
         {loading ? (
           <div className="space-y-1 p-2">
             {[0, 1, 2].map((i) => (
@@ -897,15 +906,6 @@ export default function SessionList({
             )}
           </div>
         )}
-      </div>
-
-      {/* Keyboard shortcuts hint */}
-      <div className="hidden shrink-0 border-t border-border px-3 py-2 md:block">
-        <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[10px] text-muted">
-          <span>{modDisplay}[ ] nav</span>
-          <span>{modDisplay}N new</span>
-          <span>{modDisplay}X kill</span>
-        </div>
       </div>
 
       {previewSession && (

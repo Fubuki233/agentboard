@@ -8,6 +8,7 @@ import { useEffect, useRef } from 'react'
 import { useReducedMotion } from 'motion/react'
 import type { AgentSession, Session } from '@shared/types'
 import SessionList from './SessionList'
+import { ResourceLine } from './ResourceMeters'
 import SwitchHorizontal01Icon from '@untitledui-icons/react/line/esm/SwitchHorizontal01Icon'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import { useWorkspaceStore } from '../stores/workspaceStore'
@@ -212,6 +213,7 @@ export default function SessionDrawer({
           className="shrink-0 border-t border-border px-2 pt-2"
           style={{ paddingBottom: 'max(0.5rem, env(safe-area-inset-bottom, 0.5rem))' }}
         >
+          <ResourceLine />
           {onSwitchSlot && (
             <button
               type="button"

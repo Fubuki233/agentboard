@@ -8,6 +8,7 @@ import { useWorkspaceStore } from '../stores/workspaceStore'
 import { getSessionDisplayName } from '../utils/sessionLabel'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import StatusGlyph from './StatusGlyph'
+import ResourceMeters from './ResourceMeters'
 import { FolderIcon } from './LocalIcons'
 
 interface WorkspaceTopBarProps {
@@ -20,7 +21,6 @@ export default function WorkspaceTopBar({ sessions, selectedSessionId, onOpen }:
   const { t } = useAppTranslation()
   const unreadIds = useSessionStore((state) => state.unreadSessionIds)
   const view = useWorkspaceStore((state) => state.view)
-  const paneCount = useWorkspaceStore((state) => state.panes.length)
   const filePanelOpen = useWorkspaceStore((state) => state.filePanelOpen)
   const toggleFilePanel = useWorkspaceStore((state) => state.toggleFilePanel)
   const groups = groupSessionsByColumn(sessions, unreadIds)
@@ -35,13 +35,13 @@ export default function WorkspaceTopBar({ sessions, selectedSessionId, onOpen }:
         </span>
       ))}
       <div className="min-w-0 flex-1 truncate text-xs text-muted">
-        {view === 'terminal' && !next && t('workspace.gridHint', { count: paneCount })}
         {view === 'terminal' && next && (
           <button type="button" className="truncate text-secondary hover:text-primary" onClick={() => onOpen(next.id)}>
             {t('workspace.nextAttention', { name: getSessionDisplayName(next) })}
           </button>
         )}
       </div>
+      <ResourceMeters />
       {view === 'terminal' && (
         <button
           type="button"

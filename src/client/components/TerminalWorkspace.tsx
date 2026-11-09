@@ -24,10 +24,13 @@ import { createDockCompass } from '../lib/dockCompass'
 import { SESSION_DRAG_TYPE, readSessionDragFromEvent, setSessionDragImage } from '../lib/sessionDrag'
 import { getSessionDisplayName } from '../utils/sessionLabel'
 import { useAppTranslation } from '../i18n/useAppTranslation'
+import { useCompletionHighlight } from '../hooks/useCompletionHighlight'
+import { playPaneAnimation } from '../lib/completionHighlight'
 import TerminalPane from './TerminalPane'
 import TerminalTab from './TerminalTab'
 import HibernatingSessionView from './HibernatingSessionView'
 import SashRatioTag from './SashRatioTag'
+import PaneDim from './PaneDim'
 import {
   WorkspaceContext,
   hibernatingPanelId,
@@ -47,23 +50,25 @@ function LivePanel({ params, api }: IDockviewPanelProps<TabParams>) {
   return (
     // Typing into a preview means the user is staying, as with editing in VS Code.
     <div
-      className="h-full"
+      className="relative h-full"
       onKeyDownCapture={() => {
         if (params.preview) api.updateParameters({ preview: false })
       }}
     >
       <TerminalPane session={session} isSelected={session.id === selectedSessionId} systemUser={systemUser} />
+      <PaneDim api={api} />
     </div>
   )
 }
 
-function HibernatingPanel({ params }: IDockviewPanelProps<TabParams>) {
+function HibernatingPanel({ params, api }: IDockviewPanelProps<TabParams>) {
   const { hibernatingSessions, onResume, onMoveToHistory } = useWorkspaceActions()
   const session = hibernatingSessions.find((item) => item.sessionId === params.sessionId)
   if (!session) return null
   return (
     <div className="relative h-full">
       <HibernatingSessionView session={session} onResume={onResume} onMoveToHistory={onMoveToHistory} />
+      <PaneDim api={api} />
     </div>
   )
 }
@@ -127,6 +132,7 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
   const colorScheme = useThemeStore((state) => state.theme)
   const apiRef = useRef<DockviewApi | null>(null)
   const [ready, setReady] = useState(false)
+  const syncCompletionMarks = useCompletionHighlight(apiRef, ready)
   const containerRef = useRef<HTMLDivElement>(null)
   const [compass] = useState(createDockCompass)
   const theme = useMemo<DockviewTheme>(
@@ -165,7 +171,10 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
     syncPanes()
     api.onDidAddPanel(syncPanes)
     api.onDidRemovePanel(syncPanes)
-    api.onDidLayoutChange(() => store().setDockLayout(api.toJSON()))
+    api.onDidLayoutChange(() => {
+      store().setDockLayout(api.toJSON())
+      syncCompletionMarks()
+    })
     api.onUnhandledDragOver(acceptSessionDrag)
     // This event replays its last value on subscribe. That value is the restored tab,
     // which must not override a session the user just chose from the board or sidebar.
@@ -190,7 +199,7 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
       }
     })
     setReady(true)
-  }, [])
+  }, [syncCompletionMarks])
 
   // Sessions that ended leave the store; ones added from outside become tabs.
   useEffect(() => {
@@ -245,12 +254,7 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
     const panel = api.getPanel(flashRequest.id)
     if (!panel) return
     panel.api.setActive()
-    const element = panel.group.element
-    element.classList.remove('ab-pane-flash')
-    void element.offsetWidth // Restarts the animation on repeat clicks.
-    element.classList.add('ab-pane-flash')
-    const timer = window.setTimeout(() => element.classList.remove('ab-pane-flash'), PANE_FLASH_MS)
-    return () => window.clearTimeout(timer)
+    return playPaneAnimation(panel.group.element, 'ab-pane-flash', PANE_FLASH_MS)
   }, [flashRequest, ready])
 
   useEffect(() => {

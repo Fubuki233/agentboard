@@ -28,6 +28,7 @@ import { setClientLogLevel } from './utils/clientLog'
 import { getEffectiveModifier, matchesModifier } from './utils/device'
 import { playPermissionSound, playIdleSound, playFailureSound, primeAudio, needsUserGesture } from './utils/sound'
 import { useWorkspaceStore } from './stores/workspaceStore'
+import { useSystemMetricsStore } from './stores/systemMetricsStore'
 import { isIOSDevice } from './utils/device'
 import type { QuickReplyAction } from '@shared/quickReply'
 import { useIsMobileLayout } from './hooks/useMobileLayout'
@@ -439,6 +440,9 @@ export default function App({
         if (nextSessions.length !== currentSessions.length) {
           setSessions(nextSessions)
         }
+      }
+      if (message.type === 'system-metrics') {
+        useSystemMetricsStore.getState().apply(message.metrics)
       }
       if (message.type === 'agent-sessions') {
         const active = Array.isArray(message.active) ? message.active : []

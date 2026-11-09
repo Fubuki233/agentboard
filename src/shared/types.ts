@@ -125,6 +125,27 @@ export interface ManagedFileListing {
   truncated: boolean
 }
 
+export interface DiskUsage {
+  mount: string
+  totalBytes: number
+  usedBytes: number
+}
+
+/** A host reading. A section is null when its source could not be read. */
+export interface SystemMetrics {
+  sampledAt: number
+  cpu: { percent: number; cores: number; load: [number, number, number] } | null
+  memory: {
+    totalBytes: number
+    usedBytes: number
+    availableBytes: number
+    cacheBytes: number
+    swapTotalBytes: number
+    swapUsedBytes: number
+  } | null
+  disks: DiskUsage[] | null
+}
+
 export type ServerMessage =
   | { type: 'sessions'; sessions: Session[] }
   | { type: 'session-update'; session: Session }
@@ -184,7 +205,8 @@ export type ServerMessage =
       body: string
     }
   | { type: 'error'; message: string }
-  | { type: 'session-peek-result'; sessionId: string; text: string }
+  | { type: 'session-peek-result'; sessionId: string; text: string; hash: string }
+  | { type: 'system-metrics'; metrics: SystemMetrics }
   | { type: 'kill-failed'; sessionId: string; message: string }
 
 export interface WakeError {
@@ -215,7 +237,7 @@ export type ClientMessage =
   /** Answer a yes/no agent approval without attaching a terminal. */
   | { type: 'session-quick-reply'; sessionId: string; action: 'allow' | 'deny' }
   /** Read-only snapshot of a pane, without attaching or resizing it. */
-  | { type: 'session-peek'; sessionId: string }
+  | { type: 'session-peek'; sessionId: string; knownHash?: string }
   | {
       type: 'session-create'
       projectPath: string

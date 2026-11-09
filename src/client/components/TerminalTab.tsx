@@ -15,6 +15,8 @@ import { useWorkspaceActions, type TabParams } from './workspaceContext'
 import ProjectBadge from './ProjectBadge'
 import StatusGlyph from './StatusGlyph'
 
+const TAB_PULSE_MS = 1800
+
 export default function TerminalTab({ api, containerApi, params }: IDockviewPanelHeaderProps<TabParams>) {
   const { t } = useAppTranslation()
   const actions = useWorkspaceActions()
@@ -27,12 +29,35 @@ export default function TerminalTab({ api, containerApi, params }: IDockviewPane
   const [renameValue, setRenameValue] = useState<string | null>(null)
   const [confirmingEnd, setConfirmingEnd] = useState(false)
   const menuRef = useRef<HTMLDivElement>(null)
+  const [isVisible, setIsVisible] = useState(() => api.isVisible)
+  const [isPulsing, setIsPulsing] = useState(false)
+  const finishedBehind = isUnread && !isVisible
+  const wasFinishedBehind = useRef(finishedBehind)
   useEscapeToClose(confirmingEnd, () => setConfirmingEnd(false))
 
   useEffect(() => {
     const subscription = containerApi.onDidMaximizedGroupChange(() => setIsMaximized(api.isMaximized()))
     return () => subscription.dispose()
   }, [api, containerApi])
+
+  useEffect(() => {
+    const subscription = api.onDidVisibilityChange(({ isVisible: visible }) => setIsVisible(visible))
+    return () => subscription.dispose()
+  }, [api])
+
+  // Only a finish that happens while the tab exists flashes; older ones just stay green.
+  useEffect(() => {
+    const started = finishedBehind && !wasFinishedBehind.current
+    wasFinishedBehind.current = finishedBehind
+    if (!finishedBehind) {
+      setIsPulsing(false)
+      return
+    }
+    if (!started) return
+    setIsPulsing(true)
+    const timer = window.setTimeout(() => setIsPulsing(false), TAB_PULSE_MS)
+    return () => window.clearTimeout(timer)
+  }, [finishedBehind])
 
   useEffect(() => {
     if (!menu) return
@@ -83,7 +108,7 @@ export default function TerminalTab({ api, containerApi, params }: IDockviewPane
 
   return (
     <div
-      className="ab-tab flex h-full items-center gap-1.5 pl-2.5 pr-1"
+      className={`ab-tab flex h-full items-center gap-1.5 pl-2.5 pr-1 ${finishedBehind ? 'ab-tab-done' : ''} ${isPulsing ? 'ab-tab-pulse' : ''}`}
       data-testid="terminal-pane-header"
       data-session-id={params.sessionId}
       data-preview={params.preview ? 'true' : undefined}
@@ -96,7 +121,7 @@ export default function TerminalTab({ api, containerApi, params }: IDockviewPane
         if (event.button === 1) close()
       }}
     >
-      <span className="ab-tab-glyph inline-flex p-px">
+      <span className="inline-flex p-px">
         {live ? <StatusGlyph column={getBoardColumn(live.status, isUnread, live.backgroundOnly)} /> : <StatusGlyph column="idle" />}
       </span>
       {renameValue !== null ? (

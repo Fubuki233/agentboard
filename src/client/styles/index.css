@@ -710,22 +710,26 @@ body {
 
 /* Dockview, in the workspace palette */
 [data-theme="dark"] {
-  --tab-bar: #1e1e24;
-  --tab-bar-focus: #2a2a32;
-  --tab: #26262d;
-  --tab-focus: #343440;
-  --pane-border: #55555f;
+  --warn: #f0a93c;
+  --terminal-bg: #181818;
+  --pane-dim: rgb(0 0 0 / 0.35);
+  --tab-bar: #141414;
+  --tab-bar-focus: #1e1e1e;
+  --tab: #141414;
+  --pane-border: #2b2b2b;
   --compass-plate: #101015;
   --compass-cell: #2c2c35;
   --compass-line: #5a5a66;
 }
 
 [data-theme="light"] {
-  --tab-bar: #dadad0;
-  --tab-bar-focus: #cfcfc3;
-  --tab: #e8e8df;
-  --tab-focus: #f1f1e9;
-  --pane-border: #a5a598;
+  --warn: #c98414;
+  --terminal-bg: #fafafa;
+  --pane-dim: rgb(255 255 255 / 0.4);
+  --tab-bar: #e4e4dc;
+  --tab-bar-focus: #dadad0;
+  --tab: #e4e4dc;
+  --pane-border: #cfcfc5;
   --compass-plate: #f4f4ec;
   --compass-cell: #ffffff;
   --compass-line: #8b8c5a;
@@ -736,14 +740,14 @@ body {
   --dv-tabs-and-actions-container-background-color: var(--tab-bar);
   --dv-tabs-and-actions-container-height: 34px;
   --dv-tabs-and-actions-container-font-size: 12px;
-  --dv-activegroup-visiblepanel-tab-background-color: var(--accent);
-  --dv-activegroup-visiblepanel-tab-color: var(--accent-foreground);
-  --dv-activegroup-hiddenpanel-tab-background-color: var(--tab-focus);
-  --dv-activegroup-hiddenpanel-tab-color: var(--text-primary);
-  --dv-inactivegroup-visiblepanel-tab-background-color: var(--tab-bar-focus);
+  --dv-activegroup-visiblepanel-tab-background-color: var(--terminal-bg);
+  --dv-activegroup-visiblepanel-tab-color: var(--text-primary);
+  --dv-activegroup-hiddenpanel-tab-background-color: var(--tab);
+  --dv-activegroup-hiddenpanel-tab-color: var(--text-secondary);
+  --dv-inactivegroup-visiblepanel-tab-background-color: var(--terminal-bg);
   --dv-inactivegroup-visiblepanel-tab-color: var(--text-primary);
   --dv-inactivegroup-hiddenpanel-tab-background-color: var(--tab);
-  --dv-inactivegroup-hiddenpanel-tab-color: var(--text-primary);
+  --dv-inactivegroup-hiddenpanel-tab-color: var(--text-secondary);
   --dv-tab-divider-color: transparent;
   --dv-separator-border: transparent;
   --dv-paneview-header-border-color: var(--border);
@@ -755,36 +759,26 @@ body {
 }
 
 .dockview-theme-agentboard .dv-groupview {
-  border: 1.5px solid var(--pane-border);
+  border: 1px solid var(--pane-border);
   border-radius: 8px;
   overflow: hidden;
 }
 
-.dockview-theme-agentboard .dv-groupview.dv-active-group {
-  border: 2px solid var(--accent);
-}
-
-.dockview-theme-agentboard .dv-groupview.dv-active-group > .dv-tabs-and-actions-container {
-  background-color: var(--tab-bar-focus);
-}
-
-/* The selected tab in other panes keeps a mark without competing with the focused one. */
-.dockview-theme-agentboard .dv-groupview.dv-inactive-group .dv-tab.dv-active-tab {
+/* Focus is shown by dimming the other panes, with one thin line on the focused tab. */
+.dockview-theme-agentboard .dv-groupview.dv-active-group .dv-tab.dv-active-tab {
   box-shadow: inset 0 2px 0 var(--accent);
 }
 
-.dockview-theme-agentboard .dv-groupview.dv-active-group .dv-tab.dv-active-tab .ab-tab-glyph {
-  background: var(--accent-foreground);
-  border-radius: 999px;
+.dockview-theme-agentboard .dv-groupview.dv-inactive-group > .dv-tabs-and-actions-container {
+  opacity: 0.65;
 }
 
-.dockview-theme-agentboard .dv-groupview.dv-active-group .dv-tab.dv-active-tab .ab-tab-close {
-  color: var(--accent-foreground);
-}
-
-.dockview-theme-agentboard .dv-groupview.dv-active-group .dv-tab.dv-active-tab .project-badge {
-  background: var(--accent-foreground) !important;
-  color: var(--accent) !important;
+.ab-pane-dim {
+  background: var(--pane-dim);
+  inset: 0;
+  pointer-events: none;
+  position: absolute;
+  z-index: 40;
 }
 
 .ab-tab-close {
@@ -802,9 +796,49 @@ body {
 }
 
 .dockview-theme-agentboard .dv-groupview.ab-pane-flash {
+  /* No z-index here: terminals are drawn in an overlay above the panes, and raising
+     a pane would hide its terminal for as long as the animation runs. */
   animation: ab-pane-flash 1.2s ease-in-out;
-  position: relative;
-  z-index: 50;
+}
+
+/* A session finished. Green says done; the yellow flash above says "it is here". */
+@keyframes ab-pane-done {
+  0%, 100% { box-shadow: 0 0 0 0 transparent; }
+  50% { box-shadow: 0 0 0 3px var(--waiting), 0 0 18px 4px var(--waiting); }
+}
+
+@keyframes ab-tab-done {
+  0%, 100% { filter: brightness(1); }
+  50% { filter: brightness(1.7); }
+}
+
+.dockview-theme-agentboard .dv-groupview.ab-pane-done {
+  border: 2px solid var(--waiting);
+}
+
+.dockview-theme-agentboard .dv-groupview.ab-pane-done-pulse {
+  animation: ab-pane-done 0.6s ease-in-out 3;
+}
+
+.dockview-theme-agentboard .dv-groupview.ab-pane-done-once {
+  animation: ab-pane-done 0.6s ease-in-out 1;
+}
+
+.dockview-theme-agentboard .dv-tab:has(.ab-tab-done) {
+  background-color: color-mix(in srgb, var(--waiting) 30%, var(--tab));
+  box-shadow: inset 0 2px 0 var(--waiting);
+}
+
+.dockview-theme-agentboard .dv-tab:has(.ab-tab-pulse) {
+  animation: ab-tab-done 0.6s ease-in-out 3;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .dockview-theme-agentboard .dv-groupview.ab-pane-done-pulse,
+  .dockview-theme-agentboard .dv-groupview.ab-pane-done-once,
+  .dockview-theme-agentboard .dv-tab:has(.ab-tab-pulse) {
+    animation: none;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
