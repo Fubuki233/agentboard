@@ -1,8 +1,6 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import { useWorkspaceStore } from '../stores/workspaceStore'
 
-const initialState = useWorkspaceStore.getState()
-
 beforeEach(() => {
   useWorkspaceStore.setState({
     view: 'single',
@@ -16,6 +14,9 @@ const slots = () => useWorkspaceStore.getState().slots
 
 describe('workspaceStore defaults', () => {
   test('starts in single view with a 2x2 layout and 4 empty slots', () => {
+    // getInitialState, not a module-load snapshot: other test files may mutate
+    // the shared store before this file's tests run.
+    const initialState = useWorkspaceStore.getInitialState()
     expect(initialState.view).toBe('single')
     expect(initialState.layout).toBe('2x2')
     expect(initialState.slots).toHaveLength(4)
