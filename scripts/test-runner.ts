@@ -97,6 +97,9 @@ async function main() {
     // (e.g. on Linux ext4) the modal test sees the stub and breaks.
     const ISOLATED_CLIENT_FILES = new Set([
       'app.test.tsx',
+      // Stubs ../hooks/useTerminal and ../hooks/usePaneConnection, which
+      // useTerminal.test.tsx and the Terminal tests import for real.
+      'terminalPane.test.tsx',
       // Files that render motion/react (framer-motion) components. The
       // library keeps module-level projection state (a root node per
       // document) and schedules async frame callbacks on the global rAF;
