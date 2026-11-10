@@ -906,8 +906,8 @@ export function useTerminal({
       const sanitized = hint ? text.trim() : sanitizeLink(text)
       if (!sanitized) return
       const rect = terminal.element.getBoundingClientRect()
-      // Truncate long URLs
-      const displayUrl = sanitized.length > 60 ? sanitized.slice(0, 57) + '...' : sanitized
+      // Shorten long links in the middle so the file name or last path part stays visible.
+      const displayUrl = sanitized.length > 60 ? `${sanitized.slice(0, 24)}…${sanitized.slice(-35)}` : sanitized
       tooltipUrl.textContent = displayUrl
       tooltipHint.textContent = hint ?? `${getIsMac() ? '⌘' : 'Ctrl'}+click to open`
       tooltip.style.maxWidth = `${Math.max(120, rect.width - 8)}px`
