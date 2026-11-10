@@ -530,6 +530,7 @@ function createConnectionId(): string {
   return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`
 }
 
+const db = initDatabase()
 const auth = new AuthManager({
   username: config.authUsername,
   passwordHash: config.authPasswordHash,
@@ -538,6 +539,7 @@ const auth = new AuthManager({
   allowedHosts: config.authAllowedHosts,
   allowedOrigins: config.authAllowedOrigins,
   bindHostname: config.hostname,
+  sessionStore: db.authSessions,
 })
 auth.assertSafeDeployment(config.hostname)
 
@@ -598,7 +600,6 @@ app.use('/api/*', async (c, next) => {
   await next()
   if (auth.required) c.header('Cache-Control', 'no-store')
 })
-const db = initDatabase()
 const slotStore = createWorkspaceSlotStore(db.db)
 const windowsNotifications = new WindowsNotificationService()
 

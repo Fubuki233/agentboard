@@ -6,6 +6,22 @@ import type {
 
 export const AUTH_REQUIRED_EVENT = 'agentboard:auth-required'
 
+/** A sign-in request the server answered with an error status. */
+export class AuthRequestError extends Error {
+  readonly status: number | null
+
+  constructor(message: string, status: number | null) {
+    super(message)
+    this.name = 'AuthRequestError'
+    this.status = status
+  }
+}
+
+/** Only a 401 means the saved password is wrong; anything else is worth retrying. */
+export function isCredentialRejection(error: unknown): boolean {
+  return error instanceof AuthRequestError && error.status === 401
+}
+
 async function readError(response: Response, fallback: string): Promise<string> {
   try {
     const body = await response.json() as AuthErrorResponse
@@ -34,7 +50,7 @@ export async function login(credentials: LoginRequest): Promise<AuthStatusRespon
     body: JSON.stringify(credentials),
   })
   if (!response.ok) {
-    throw new Error(await readError(response, 'Sign in failed.'))
+    throw new AuthRequestError(await readError(response, 'Sign in failed.'), response.status)
   }
   return response.json() as Promise<AuthStatusResponse>
 }

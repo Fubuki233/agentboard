@@ -34,7 +34,7 @@ import type { ClientMessage, SendClientMessage, ServerMessage, ServerMessageWith
 import type { ConnectionStatus } from '../stores/sessionStore'
 import { useSessionStore } from '../stores/sessionStore'
 import { clientLog } from '../utils/clientLog'
-import { notifyAuthRequired } from '../lib/auth'
+import { getAuthStatus, notifyAuthRequired } from '../lib/auth'
 import { useSettingsStore } from '../stores/settingsStore'
 import { appPath } from '../lib/basePath'
 import { getSelectedSlot } from '../lib/workspaceSlot'
@@ -70,6 +70,9 @@ const WAKE_CHECK_INTERVAL_MS = 5_000
 
 /** How often to send an application-level ping to detect dead sockets. */
 const HEARTBEAT_INTERVAL_MS = 20_000
+
+/** Minimum gap between auth checks after refused handshakes. */
+const AUTH_CHECK_INTERVAL_MS = 10_000
 
 /** How long to wait for a pong before declaring the socket dead. */
 const PONG_TIMEOUT_MS = 10_000
@@ -112,6 +115,9 @@ export class WebSocketManager {
   private error: string | null = null
   private reconnectAttempts = 0
   private reconnectTimer: number | null = null
+  /** Sockets that reached onopen; a close without it means the handshake was refused. */
+  private openedSockets = new WeakSet<WebSocket>()
+  private lastAuthCheckAt = Number.NEGATIVE_INFINITY
   private connectTimer: number | null = null
   private manualClose = false
   private lastTick = Date.now()
@@ -226,6 +232,7 @@ export class WebSocketManager {
         return
       }
       clientLog('ws_onopen', this.wsSnap(), 'info')
+      this.openedSockets.add(ws)
       this.clearConnectTimer()
       this.reconnectAttempts = 0
       this.consecutiveFailures = 0
@@ -292,16 +299,45 @@ export class WebSocketManager {
       this.consecutiveFailures += 1
       this.ws = null
       if (e.code === 4401) {
-        this.manualClose = true
-        this.setStatus('disconnected', 'Authentication required')
-        notifyAuthRequired()
+        this.handleAuthRequired()
         return
       }
+      if (!this.openedSockets.has(ws)) void this.checkAuthAfterRefusedHandshake()
       if (!this.manualClose) {
         this.scheduleReconnect()
       } else {
         this.setStatus('disconnected')
       }
+    }
+  }
+
+  private handleAuthRequired() {
+    this.manualClose = true
+    if (this.reconnectTimer) {
+      window.clearTimeout(this.reconnectTimer)
+      this.reconnectTimer = null
+    }
+    this.setStatus('disconnected', 'Authentication required')
+    notifyAuthRequired()
+  }
+
+  /**
+   * A refused handshake (for example an expired cookie after a server restart)
+   * reaches the browser as a plain 1006 close, so ask the server whether the
+   * session is still signed in instead of reconnecting forever.
+   */
+  private async checkAuthAfterRefusedHandshake() {
+    const now = Date.now()
+    if (now - this.lastAuthCheckAt < AUTH_CHECK_INTERVAL_MS) return
+    this.lastAuthCheckAt = now
+    try {
+      const status = await getAuthStatus()
+      if (status.required && !status.authenticated && !this.manualClose) {
+        clientLog('ws_handshake_unauthenticated', this.wsSnap(), 'info')
+        this.handleAuthRequired()
+      }
+    } catch {
+      // Server unreachable: keep reconnecting as before.
     }
   }
 

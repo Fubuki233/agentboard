@@ -3,6 +3,7 @@ import path from 'node:path'
 import { Database as SQLiteDatabase } from 'bun:sqlite'
 import type { AgentType } from '../shared/types'
 import { resolveProjectPath } from './paths'
+import { createSqliteAuthSessionStore, type AuthSessionStore } from './authSessionStore'
 
 export interface AgentSessionRecord {
   id: number
@@ -122,6 +123,8 @@ export interface SessionDatabase {
     clientType: SettingsClientType,
     settingsJson: string
   ) => UserSettingsRecord
+  /** Sign-in sessions, so a restart does not sign browsers out. */
+  authSessions: AuthSessionStore
   /** Run fn in one SQLite transaction (commit on return, rollback + rethrow on throw). */
   transaction: <T>(fn: () => T) => T
   close: () => void
@@ -556,6 +559,7 @@ export function initDatabase(options: { path?: string } = {}): SessionDatabase {
       if (!row) throw new Error('Failed to persist user settings')
       return mapUserSettingsRow(row)
     },
+    authSessions: createSqliteAuthSessionStore(db),
     transaction: <T>(fn: () => T): T => {
       // Nested calls join the outer transaction instead of failing on BEGIN.
       if (db.inTransaction) return fn()

@@ -1,5 +1,6 @@
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto'
 import { isIP } from 'node:net'
+import type { AuthSessionStore } from './authSessionStore'
 
 const COOKIE_NAME = 'agentboard_session'
 const DEFAULT_SESSION_TTL_MS = 12 * 60 * 60 * 1000
@@ -29,6 +30,8 @@ export interface AuthManagerOptions {
   now?: () => number
   randomToken?: () => string
   verifyPassword?: (password: string, hash: string) => Promise<boolean>
+  /** Persists sessions so they outlive a restart. */
+  sessionStore?: AuthSessionStore
 }
 
 export interface AuthIdentity {
@@ -115,6 +118,7 @@ export class AuthManager {
   private readonly now: () => number
   private readonly randomToken: () => string
   private readonly verifyPassword: (password: string, hash: string) => Promise<boolean>
+  private readonly store: AuthSessionStore | null
 
   constructor(options: AuthManagerOptions = {}) {
     this.username = options.username?.trim() || 'agentboard'
@@ -127,11 +131,22 @@ export class AuthManager {
     this.now = options.now ?? Date.now
     this.randomToken = options.randomToken ?? (() => randomBytes(32).toString('base64url'))
     this.verifyPassword = options.verifyPassword ?? ((password, hash) => Bun.password.verify(password, hash))
+    this.store = options.sessionStore ?? null
 
     if (this.required && !isSupportedPasswordHash(this.passwordHash)) {
       throw new Error(
         'AGENTBOARD_AUTH_PASSWORD_HASH must be an Argon2id or bcrypt hash; plaintext passwords are not accepted.',
       )
+    }
+
+    if (this.required && this.store) {
+      try {
+        for (const stored of this.store.load(this.now())) {
+          this.sessions.set(stored.id, { username: stored.username, expiresAt: stored.expiresAt })
+        }
+      } catch {
+        // A broken store only costs persistence; sign-in keeps working in memory.
+      }
     }
 
     this.explicitAllowedHosts = options.allowedHosts ?? []
@@ -206,7 +221,7 @@ export class AuthManager {
     const session = this.sessions.get(sessionId)
     if (!session) return { authenticated: false, sessionId: null }
     if (session.expiresAt <= this.now()) {
-      this.sessions.delete(sessionId)
+      this.forget(sessionId)
       return { authenticated: false, sessionId: null }
     }
     return { authenticated: true, username: session.username, sessionId }
@@ -217,7 +232,7 @@ export class AuthManager {
     if (!sessionId) return false
     const session = this.sessions.get(sessionId)
     if (!session || session.expiresAt <= this.now()) {
-      if (session) this.sessions.delete(sessionId)
+      if (session) this.forget(sessionId)
       return false
     }
     return true
@@ -268,19 +283,31 @@ export class AuthManager {
     const token = this.randomToken()
     if (this.sessions.size >= MAX_SESSIONS) {
       const oldestSessionId = this.sessions.keys().next().value
-      if (oldestSessionId) this.sessions.delete(oldestSessionId)
+      if (oldestSessionId) this.forget(oldestSessionId)
     }
-    this.sessions.set(tokenDigest(token), {
-      username: this.username,
-      expiresAt: now + this.sessionTtlMs,
-    })
+    const session = { id: tokenDigest(token), username: this.username, expiresAt: now + this.sessionTtlMs }
+    this.sessions.set(session.id, { username: session.username, expiresAt: session.expiresAt })
+    this.persist(() => this.store?.save(session))
     return { ok: true, token, username: this.username }
   }
 
   logout(request: Request): string | null {
     const identity = this.authenticate(request)
-    if (identity.sessionId) this.sessions.delete(identity.sessionId)
+    if (identity.sessionId) this.forget(identity.sessionId)
     return identity.sessionId
+  }
+
+  private forget(sessionId: string): void {
+    this.sessions.delete(sessionId)
+    this.persist(() => this.store?.delete(sessionId))
+  }
+
+  private persist(write: () => void): void {
+    try {
+      write()
+    } catch {
+      // Persistence is best effort; the in-memory session stays authoritative.
+    }
   }
 
   sessionCookie(token: string): string {

@@ -5,6 +5,7 @@ import App from '../App'
 import {
   AUTH_REQUIRED_EVENT,
   getAuthStatus,
+  isCredentialRejection,
   login,
   logout,
 } from '../lib/auth'
@@ -32,6 +33,7 @@ import {
   saveLogin,
   type SavedLogin,
 } from '../lib/savedLogin'
+import { autoLoginRetryDelayMs } from '../lib/autoLoginRetry'
 
 type GateState = 'loading' | 'authenticated' | 'unauthenticated' | 'error'
 // 'checking' validates the tab's stored slot; 'picking' shows the slot picker.
@@ -62,6 +64,9 @@ export default function AuthGate() {
   const autoLoginAttemptedRef = useRef(false)
   const autoLoginBlockedRef = useRef(false)
   const loginInFlightRef = useRef(false)
+  const autoRetryAttemptRef = useRef(0)
+  const autoRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const [autoRetryTick, setAutoRetryTick] = useState(0)
   const [slotState, setSlotState] = useState<SlotState>({ kind: 'checking' })
   const selectedSystemUser = useSettingsStore((state) => state.selectedSystemUser)
   const setSelectedSystemUser = useSettingsStore((state) => state.setSelectedSystemUser)
@@ -181,15 +186,30 @@ export default function AuthGate() {
       applyAvailableSystemUser(nextStatus)
       setStatus(nextStatus)
       setPassword('')
-      // Every sign-in starts at the slot picker, like choosing a profile.
-      clearSelectedSlot()
-      setSlotState({ kind: 'picking' })
+      autoRetryAttemptRef.current = 0
+      if (automatic) {
+        // Signing back in on its own (expired session, restarted server) keeps the slot in use.
+        setSlotState({ kind: 'checking' })
+      } else {
+        // A deliberate sign-in starts at the slot picker, like choosing a profile.
+        clearSelectedSlot()
+        setSlotState({ kind: 'picking' })
+      }
       setGateState('authenticated')
     } catch (cause) {
-      if (automatic) {
+      if (automatic && isCredentialRejection(cause)) {
         await disableAutomaticLogin()
         setRememberPassword(false)
         setPassword('')
+      } else if (automatic) {
+        // The server is restarting or unreachable; the saved password is still good.
+        autoRetryAttemptRef.current += 1
+        if (autoRetryTimerRef.current) clearTimeout(autoRetryTimerRef.current)
+        autoRetryTimerRef.current = setTimeout(() => {
+          autoRetryTimerRef.current = null
+          autoLoginAttemptedRef.current = false
+          setAutoRetryTick((tick) => tick + 1)
+        }, autoLoginRetryDelayMs(autoRetryAttemptRef.current))
       }
       setError(cause instanceof Error ? cause.message : t('auth.signInFailed'))
     } finally {
@@ -215,7 +235,11 @@ export default function AuthGate() {
       setRememberPassword(true)
       void performLogin(savedLogin, true, true)
     })
-  }, [gateState, performLogin, submitting])
+  }, [gateState, performLogin, submitting, autoRetryTick])
+
+  useEffect(() => () => {
+    if (autoRetryTimerRef.current) clearTimeout(autoRetryTimerRef.current)
+  }, [])
 
   const handleSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault()
