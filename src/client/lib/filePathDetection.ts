@@ -1,7 +1,7 @@
 // Detects clickable file/directory references in terminal text, including
 // source locations (`:12:5`, `(12,5)`, `:12-20`, `#L12`), CJK prose around them
-// and middles that TUIs elide (`…/hooks/x.ts`, `src/…/x.ts`); the server
-// resolves an elided reference by searching the project.
+// and middles or endings that TUIs elide (`…/hooks/x.ts`, `src/…/x.ts`,
+// `reports/truth-au…`); the server resolves an elided reference by searching.
 export interface DetectedFilePath {
   display: string
   path: string
@@ -128,7 +128,12 @@ export function detectFilePaths(line: string): DetectedFilePath[] {
   for (const match of masked.matchAll(FILE_PATH_CANDIDATE)) {
     const start = match.index
     if (isWebUrlPath(masked, start)) continue
-    const display = restoreElided(stripTrailingSyntax(match[0]))
+    const raw = restoreElided(match[0])
+    let display = restoreElided(stripTrailingSyntax(match[0]))
+    // A name cut short at the end keeps its ellipsis so the server can complete it.
+    if (display === raw && !display.endsWith('/') && display.includes('/') && line.charAt(start + raw.length) === '…') {
+      display += '…'
+    }
     const reference = parseLocation(display)
     if (!reference.path || !isPathReference(reference.path)) continue
     matches.push({

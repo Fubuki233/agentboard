@@ -910,9 +910,19 @@ export function useTerminal({
       const displayUrl = sanitized.length > 60 ? sanitized.slice(0, 57) + '...' : sanitized
       tooltipUrl.textContent = displayUrl
       tooltipHint.textContent = hint ?? `${getIsMac() ? '⌘' : 'Ctrl'}+click to open`
-      tooltip.style.left = `${event.clientX - rect.left + 10}px`
-      tooltip.style.top = `${event.clientY - rect.top + 10}px`
+      tooltip.style.maxWidth = `${Math.max(120, rect.width - 8)}px`
+      tooltip.style.left = '0px'
+      tooltip.style.top = '0px'
       tooltip.style.display = 'block'
+      // Keep the tooltip inside the pane, which clips anything past its edges.
+      const width = tooltip.offsetWidth
+      const height = tooltip.offsetHeight
+      const pointerX = event.clientX - rect.left
+      const pointerY = event.clientY - rect.top
+      const left = Math.min(pointerX + 10, rect.width - width - 4)
+      const top = pointerY + 10 + height > rect.height ? pointerY - height - 10 : pointerY + 10
+      tooltip.style.left = `${Math.max(4, left)}px`
+      tooltip.style.top = `${Math.max(4, top)}px`
     }
 
     const hideTooltip = () => {

@@ -4,8 +4,12 @@
 // file names, which a root-relative lookup alone cannot open. TUIs also elide
 // the middle of long paths (`…/hooks/x.ts`, `src/…/x.ts`); the part after the
 // last `…` is searched and the part before the first one must lead the match.
+// A name cut short at the end (`reports/truth-au…`) resolves to the one entry
+// in that directory starting with the visible stem, or to the directory itself
+// when several do.
 import path from 'node:path'
 import fs from 'node:fs/promises'
+import os from 'node:os'
 
 export const REFERENCE_SEARCH_SKIP_DIRS = [
   '.git', 'node_modules', 'dist', 'build', '.next', 'target', '.venv', 'venv', '__pycache__',
@@ -51,7 +55,43 @@ function compareMatches(left: string, right: string): number {
   return left.length - right.length || (left < right ? -1 : left > right ? 1 : 0)
 }
 
+/** Directory and visible stem of a reference whose last name is cut short with `…`. */
+export function tailElision(requested: string): { directory: string; stem: string } | null {
+  if (!requested.endsWith(ELIDED_SEGMENT)) return null
+  const body = requested.slice(0, -ELIDED_SEGMENT.length)
+  const slash = body.lastIndexOf('/')
+  if (slash < 0) return null
+  const stem = body.slice(slash + 1)
+  if (!stem || stem.includes(ELIDED_SEGMENT)) return null
+  return { directory: body.slice(0, slash) || '/', stem }
+}
+
+async function resolveTailElided(root: string, requested: string): Promise<string | null> {
+  const elision = tailElision(requested)
+  if (!elision) return null
+  let directory = elision.directory
+  if (directory.includes(ELIDED_SEGMENT)) {
+    const found = await searchFileReference(root, `${directory}/`)
+    if (!found) return null
+    directory = found
+  }
+  const expanded = directory === '~'
+    ? os.homedir()
+    : directory.startsWith('~/') ? path.join(os.homedir(), directory.slice(2)) : directory
+  const absolute = path.resolve(root, expanded)
+  let names: string[]
+  try {
+    names = await fs.readdir(absolute)
+  } catch {
+    return null
+  }
+  const matches = names.filter((name) => name.startsWith(elision.stem)).sort()
+  if (matches.length === 1) return path.join(absolute, matches[0])
+  return matches.length > 1 ? absolute : null
+}
+
 export async function searchFileReference(root: string, requested: string): Promise<string | null> {
+  if (requested.endsWith(ELIDED_SEGMENT)) return resolveTailElided(root, requested)
   const query = referenceSearchSuffix(requested)
   if (!query) return null
   const skip = new Set(REFERENCE_SEARCH_SKIP_DIRS)
@@ -88,6 +128,26 @@ export async function searchFileReference(root: string, requested: string): Prom
 /** Python twin of searchFileReference for the SSH file helper script. */
 export const REMOTE_REFERENCE_SEARCH_PY = String.raw`
 def search_reference(requested):
+    if requested.endswith("\u2026"):
+        body = requested[:-1]
+        slash = body.rfind("/")
+        stem = body[slash + 1:]
+        if slash < 0 or not stem or "\u2026" in stem:
+            return None
+        directory = body[:slash] or "/"
+        if "\u2026" in directory:
+            directory = search_reference(directory + "/")
+            if not directory:
+                return None
+        directory = os.path.join(root, os.path.expanduser(directory))
+        try:
+            names = sorted(os.listdir(directory))
+        except OSError:
+            return None
+        matches = [name for name in names if name.startswith(stem)]
+        if len(matches) == 1:
+            return os.path.join(directory, matches[0])
+        return directory if matches else None
     absolute = requested.startswith("/") or requested.startswith("~")
     segments = [s for s in requested.replace("\\", "/").split("/") if s and s != "."]
     directory_only = requested.endswith("/") or requested.endswith("\\")
