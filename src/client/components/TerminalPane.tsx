@@ -67,6 +67,8 @@ export default function TerminalPane({ session, isSelected, systemUser }: Termin
     onScrollChange: (isAtBottom) => setShowScrollButton(!isAtBottom),
     onFilePathOpen: fileViewer.openPreview,
     filePathHint: t('files.pathDetected'),
+    // Only the selected pane may take focus; background panes keep streaming.
+    focusOnAttach: isSelected,
   })
 
   const { sendMessage: sendPaneMessage } = connection

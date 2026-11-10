@@ -403,6 +403,7 @@ function TerminalHarness(props: {
   onScrollChange?: (isAtBottom: boolean) => void
   onFilePathOpen?: (path: string, line?: number, column?: number) => void
   filePathHint?: string
+  focusOnAttach?: boolean
 }) {
   const { containerRef, isTmuxCopyMode } = useTerminal({
     ...props,
@@ -1522,6 +1523,183 @@ describe('useTerminal', () => {
 
     expect(terminal.scrollCalls).toBe(0)
     expect(terminal.focusCalls).toBe(1)
+  })
+
+  describe('focus after attach', () => {
+    type FocusProps = {
+      sessionId: string | null
+      tmuxTarget?: string
+      connectionStatus?: ConnectionStatus
+      connectionEpoch?: number
+      focusOnAttach?: boolean
+    }
+
+    // Renders the hook with deferred timers so each attach can be flushed,
+    // and exposes a way to deliver server messages.
+    async function renderFocusHarness(initial: FocusProps) {
+      const pendingTimers = new Map<number, () => void>()
+      let nextTimerId = 1
+      globalAny.window = {
+        setTimeout: ((callback: () => void) => {
+          const id = nextTimerId++
+          pendingTimers.set(id, callback)
+          return id as unknown as ReturnType<typeof setTimeout>
+        }) as typeof setTimeout,
+        clearTimeout: ((id: ReturnType<typeof setTimeout>) => {
+          pendingTimers.delete(id as unknown as number)
+        }) as typeof clearTimeout,
+        devicePixelRatio: 1,
+        addEventListener: () => {},
+        removeEventListener: () => {},
+      } as unknown as Window & typeof globalThis
+      globalAny.navigator = {
+        userAgent: 'Chrome',
+        platform: 'MacIntel',
+        maxTouchPoints: 0,
+        clipboard: { writeText: () => Promise.resolve() },
+      } as unknown as Navigator
+
+      const sendCalls: Array<Record<string, unknown>> = []
+      const listeners: Array<(message: ServerMessage) => void> = []
+      const { container } = createContainerMock()
+      const element = (props: FocusProps) => (
+        <TerminalHarness
+          sessionId={props.sessionId}
+          tmuxTarget={props.tmuxTarget ?? 'agentboard:@1'}
+          connectionStatus={props.connectionStatus ?? 'connected'}
+          connectionEpoch={props.connectionEpoch ?? 1}
+          focusOnAttach={props.focusOnAttach}
+          sendMessage={(message) => sendCalls.push(message)}
+          subscribe={(listener) => {
+            listeners.push(listener)
+            return () => {}
+          }}
+          theme={{ background: '#000' }}
+          fontSize={12}
+        />
+      )
+
+      let renderer!: TestRenderer.ReactTestRenderer
+      const flushTimers = () => {
+        while (pendingTimers.size > 0) {
+          const callbacks = [...pendingTimers.values()]
+          pendingTimers.clear()
+          for (const callback of callbacks) callback()
+        }
+      }
+      await act(async () => {
+        renderer = TestRenderer.create(element(initial), { createNodeMock: () => container })
+        await Promise.resolve()
+      })
+      flushTimers()
+
+      const terminal = TerminalMock.instances[0]
+      if (!terminal) throw new Error('Expected terminal instance')
+
+      return {
+        terminal,
+        attachCount: () => sendCalls.filter((call) => call.type === 'terminal-attach').length,
+        update: async (props: FocusProps) => {
+          await act(async () => {
+            renderer.update(element(props))
+            await Promise.resolve()
+          })
+          flushTimers()
+        },
+        ready: (sessionId: string) => {
+          act(() => {
+            for (const listener of listeners) listener({ type: 'terminal-ready', sessionId })
+          })
+        },
+        unmount: () => act(() => renderer.unmount()),
+      }
+    }
+
+    test('a websocket reconnect re-attaches without stealing focus', async () => {
+      const harness = await renderFocusHarness({ sessionId: 'session-1' })
+      harness.ready('session-1')
+      expect(harness.terminal.focusCalls).toBe(1)
+
+      // Disconnect clears the attachment; the reconnect attaches again.
+      await harness.update({ sessionId: 'session-1', connectionStatus: 'reconnecting' })
+      await harness.update({ sessionId: 'session-1', connectionEpoch: 2 })
+      expect(harness.attachCount()).toBe(2)
+      harness.ready('session-1')
+
+      // An epoch bump without a status change re-attaches too.
+      await harness.update({ sessionId: 'session-1', connectionEpoch: 3 })
+      expect(harness.attachCount()).toBe(3)
+      harness.ready('session-1')
+
+      expect(harness.terminal.focusCalls).toBe(1)
+      harness.unmount()
+    })
+
+    test('a tmux re-target re-attaches without stealing focus', async () => {
+      const harness = await renderFocusHarness({ sessionId: 'session-1' })
+      harness.ready('session-1')
+      expect(harness.terminal.focusCalls).toBe(1)
+
+      await harness.update({ sessionId: 'session-1', tmuxTarget: 'agentboard:@2' })
+      expect(harness.attachCount()).toBe(2)
+      harness.ready('session-1')
+
+      expect(harness.terminal.focusCalls).toBe(1)
+      harness.unmount()
+    })
+
+    test('a pane that is not selected never takes focus on attach', async () => {
+      const harness = await renderFocusHarness({ sessionId: 'session-1', focusOnAttach: false })
+      expect(harness.attachCount()).toBe(1)
+      harness.ready('session-1')
+
+      await harness.update({ sessionId: 'session-1', focusOnAttach: false, connectionStatus: 'reconnecting' })
+      await harness.update({ sessionId: 'session-1', focusOnAttach: false, connectionEpoch: 2 })
+      harness.ready('session-1')
+
+      expect(harness.terminal.focusCalls).toBe(0)
+      harness.unmount()
+    })
+
+    test('a pane selected before its terminal is ready takes focus', async () => {
+      const harness = await renderFocusHarness({ sessionId: 'session-1', focusOnAttach: false })
+      await harness.update({ sessionId: 'session-1', focusOnAttach: true })
+      harness.ready('session-1')
+
+      expect(harness.terminal.focusCalls).toBe(1)
+      harness.unmount()
+    })
+
+    test('switching the selected session focuses once the new one is ready', async () => {
+      const harness = await renderFocusHarness({ sessionId: 'session-1' })
+      harness.ready('session-1')
+      expect(harness.terminal.focusCalls).toBe(1)
+
+      await harness.update({ sessionId: 'session-2', tmuxTarget: 'agentboard:@2' })
+      expect(harness.terminal.focusCalls).toBe(1)
+      harness.ready('session-2')
+      expect(harness.terminal.focusCalls).toBe(2)
+
+      // Deselecting then picking the same session again is a user switch too.
+      await harness.update({ sessionId: null })
+      await harness.update({ sessionId: 'session-2', tmuxTarget: 'agentboard:@2' })
+      harness.ready('session-2')
+      expect(harness.terminal.focusCalls).toBe(3)
+      harness.unmount()
+    })
+
+    test('a session switch while disconnected still focuses after reconnecting', async () => {
+      const harness = await renderFocusHarness({ sessionId: 'session-1' })
+      harness.ready('session-1')
+
+      await harness.update({ sessionId: 'session-1', connectionStatus: 'reconnecting' })
+      await harness.update({ sessionId: 'session-2', tmuxTarget: 'agentboard:@2', connectionStatus: 'reconnecting' })
+      await harness.update({ sessionId: 'session-2', tmuxTarget: 'agentboard:@2', connectionEpoch: 2 })
+      harness.ready('session-2')
+
+      expect(harness.terminal.focusCalls).toBe(2)
+      harness.unmount()
+    })
   })
 
   test('Cmd+V triggers paste via capture-phase listener', async () => {

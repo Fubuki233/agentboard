@@ -443,6 +443,12 @@ interface UseTerminalOptions {
   onScrollChange?: (isAtBottom: boolean) => void
   onFilePathOpen?: (path: string, line?: number, column?: number) => void
   filePathHint?: string
+  /**
+   * Whether this terminal may take keyboard focus once a newly selected session
+   * is ready. Multi-pane callers pass their selection state so a background pane
+   * never steals focus. Defaults to true for the single terminal.
+   */
+  focusOnAttach?: boolean
 }
 
 /**
@@ -477,6 +483,7 @@ export function useTerminal({
   onScrollChange,
   onFilePathOpen,
   filePathHint = 'Click to preview',
+  focusOnAttach = true,
 }: UseTerminalOptions) {
   const allowAttach = enabled && requestedAllowAttach
   const isiOS = isIOSDevice()
@@ -544,7 +551,13 @@ export function useTerminal({
   )
   const attachedTargetRef = useRef<string | null>(null)
   const attachedConnectionEpochRef = useRef<number>(-1)
+  // Post-attach focus is armed only when the session itself changes. Reconnects
+  // clear attachedSessionRef, so the last attached session is kept separately to
+  // tell a reconnect or re-target re-attach apart from a genuine switch.
   const focusAfterAttachSessionRef = useRef<string | null>(null)
+  const lastAttachedSessionRef = useRef<string | null>(null)
+  const focusOnAttachRef = useRef(focusOnAttach)
+  focusOnAttachRef.current = focusOnAttach
   const switchStartRef = useRef<number | null>(null)
   const sendMessageRef = useRef(sendMessage)
   const agentTypeRef = useRef(agentType)
@@ -1464,6 +1477,8 @@ export function useTerminal({
 
     const prevAttached = attachedSessionRef.current
     const prevTarget = attachedTargetRef.current
+    // Deselecting forgets the session, so selecting it again counts as a switch.
+    if (!sessionId) lastAttachedSessionRef.current = null
 
     if (!allowAttach) {
       readySessionRef.current = null
@@ -1590,7 +1605,12 @@ export function useTerminal({
       attachedSessionRef.current = sessionId
       attachedTargetRef.current = tmuxTarget ?? null
       attachedConnectionEpochRef.current = connectionEpoch
-      focusAfterAttachSessionRef.current = sessionId
+      // Reconnects and tmux re-targets re-attach the same session; only a new
+      // session (including the first attach) earns focus once it is ready.
+      if (sessionId !== lastAttachedSessionRef.current) {
+        focusAfterAttachSessionRef.current = sessionId
+      }
+      lastAttachedSessionRef.current = sessionId
 
       // Store the start time so the output subscriber can measure end-to-end
       switchStartRef.current = switchStart
@@ -1870,8 +1890,10 @@ export function useTerminal({
         }
 
         if (focusAfterAttachSessionRef.current === message.sessionId) {
-          terminalRef.current?.focus()
           focusAfterAttachSessionRef.current = null
+          // Read at ready time: a pane selected after attaching may take focus,
+          // one deselected meanwhile must not.
+          if (focusOnAttachRef.current) terminalRef.current?.focus()
         }
 
         // Force iOS compositor repaint after reconnect data delivery.
