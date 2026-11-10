@@ -154,10 +154,10 @@ export default function MonitorPopover({ initialHostId, anchor, onClose }: Monit
               {host.error ?? t('workspace.monitor.status.error')}
             </div>
           )}
-          <ResourceDetails metrics={metrics} history={cpuHistory.slice(-CPU_HISTORY_LENGTH)} />
+          <ResourceDetails metrics={metrics} history={cpuHistory.slice(-CPU_HISTORY_LENGTH)} title={host?.name} showRefresh={false} />
           <ExtraDetails metrics={metrics} />
           <div className="border-t border-border pt-2 text-[11px] text-muted">
-            {hostId === LOCAL_HOST_ID ? t('workspace.monitor.viaLocal') : `${t('workspace.monitor.via')} · ${host?.target ?? ''}`}
+            {t('workspace.resources.refresh')} · {hostId === LOCAL_HOST_ID ? t('workspace.monitor.viaLocal') : `${t('workspace.monitor.via')} · ${host?.target ?? ''}`}
           </div>
         </div>
       )}

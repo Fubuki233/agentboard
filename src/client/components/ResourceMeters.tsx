@@ -80,7 +80,13 @@ function CpuHistory({ history }: { history: number[] }) {
   )
 }
 
-export function ResourceDetails({ metrics, history }: { metrics: SystemMetrics | null; history: number[] }) {
+export function ResourceDetails({ metrics, history, title, showRefresh = true }: {
+  metrics: SystemMetrics | null
+  history: number[]
+  /** Heading; defaults to the generic "System resources". */
+  title?: string
+  showRefresh?: boolean
+}) {
   const { t } = useAppTranslation()
   const memory = metrics?.memory ?? null
   const memoryPercent = memory ? percentOf(memory.usedBytes, memory.totalBytes) : null
@@ -89,7 +95,7 @@ export function ResourceDetails({ metrics, history }: { metrics: SystemMetrics |
   return (
     <div className="space-y-3.5">
       <div className="flex items-center justify-between">
-        <span className="text-sm font-medium text-primary">{t('workspace.resources.title')}</span>
+        <span className="text-sm font-medium text-primary">{title ?? t('workspace.resources.title')}</span>
         {cpu && <span className="text-xs text-muted">{t('workspace.resources.cores', { count: cpu.cores })}</span>}
       </div>
       <section className="space-y-1.5">
@@ -129,7 +135,7 @@ export function ResourceDetails({ metrics, history }: { metrics: SystemMetrics |
           <div className="text-xs text-muted">--</div>
         )}
       </section>
-      <div className="text-xs text-muted">{t('workspace.resources.refresh')}</div>
+      {showRefresh && <div className="text-xs text-muted">{t('workspace.resources.refresh')}</div>}
     </div>
   )
 }

@@ -42,7 +42,7 @@ function HostGroup({ hostId, current, onOpen }: { hostId: string; current: boole
       data-testid={`host-meter-${hostId}`}
       onClick={() => ref.current && onOpen(ref.current.getBoundingClientRect())}
       title={host?.error ?? host?.name}
-      className={`flex shrink-0 items-center gap-2 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] hover:bg-hover ${current ? 'border-[color:var(--accent)]/30 bg-hover/60' : 'border-transparent'}`}
+      className={`flex shrink-0 items-center gap-2.5 whitespace-nowrap rounded-md border px-2 py-0.5 text-[11px] hover:bg-hover ${current ? 'border-[color:var(--accent)]/30 bg-hover/60' : 'border-transparent'}`}
     >
       <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${STATUS_DOT[status]}`} />
       <span className="max-w-[9em] truncate text-secondary">{host?.name ?? hostId}</span>
