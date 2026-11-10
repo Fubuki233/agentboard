@@ -10,10 +10,12 @@ import { installBasePathFetch } from './lib/basePath'
 import { adoptManualBackendSelection } from './lib/backendAddresses'
 import { reloadOnServiceWorkerUpdate } from './utils/serviceWorkerUpdate'
 import { installFrameJankMonitor } from './lib/frameJankMonitor'
+import { installFocusTrace } from './lib/focusTrace'
 
 installBasePathFetch()
 adoptManualBackendSelection()
 installFrameJankMonitor()
+installFocusTrace()
 
 // Add class for iOS safe area handling
 if (isIOSDevice()) {
