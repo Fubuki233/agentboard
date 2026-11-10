@@ -52,3 +52,43 @@ describe('detectFilePaths with elided middles', () => {
     expect(detectFilePaths('https://example.com/…/page.html')).toEqual([])
   })
 })
+
+describe('detectFilePaths with a name cut short at the end', () => {
+  test('keeps the trailing … on an absolute path whose last name was cut', () => {
+    const line = '• Ran python3 /a/b/reports/truth-au…'
+    const [match] = detectFilePaths(line)
+    expect(match?.path).toBe('/a/b/reports/truth-au…')
+    expect(match?.display).toBe('/a/b/reports/truth-au…')
+    expect(line.slice(match!.start, match!.end)).toBe('/a/b/reports/truth-au…')
+  })
+
+  test('keeps both ellipses when the directory is elided and the name is cut', () => {
+    const line = 'Ran …/reports/truth-au…'
+    const [match] = detectFilePaths(line)
+    expect(match?.path).toBe('…/reports/truth-au…')
+    expect(line.slice(match!.start, match!.end)).toBe('…/reports/truth-au…')
+  })
+
+  test('a bare word with no slash and a trailing … is just the file name', () => {
+    const line = 'opened foo.ts… now'
+    const [match] = detectFilePaths(line)
+    expect(match?.path).toBe('foo.ts')
+    expect(match?.display).toBe('foo.ts')
+    expect(line.slice(match!.start, match!.end)).toBe('foo.ts')
+  })
+
+  test('prose ending in … is not a path', () => {
+    expect(detectFilePaths('and so on…')).toEqual([])
+    expect(detectFilePaths('Loading…')).toEqual([])
+  })
+
+  test('a location followed by … opens the whole file name at that line, without the ellipsis', () => {
+    // After a line number the file name is complete; only the location may be
+    // cut, so the link opens src/a.ts at line 12 instead of searching a stem.
+    const line = 'see src/a.ts:12…'
+    const [match] = detectFilePaths(line)
+    expect(match?.path).toBe('src/a.ts')
+    expect(match?.line).toBe(12)
+    expect(line.slice(match!.start, match!.end)).toBe(match!.display)
+  })
+})

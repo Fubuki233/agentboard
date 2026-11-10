@@ -131,7 +131,9 @@ export function detectFilePaths(line: string): DetectedFilePath[] {
     const raw = restoreElided(match[0])
     let display = restoreElided(stripTrailingSyntax(match[0]))
     // A name cut short at the end keeps its ellipsis so the server can complete it.
-    if (display === raw && !display.endsWith('/') && display.includes('/') && line.charAt(start + raw.length) === '…') {
+    // After a line number the name is whole; only the location may be cut, so drop the ….
+    const cutShort = line.charAt(start + raw.length) === '…'
+    if (cutShort && display === raw && !display.endsWith('/') && display.includes('/') && !parseLocation(display).line) {
       display += '…'
     }
     const reference = parseLocation(display)
