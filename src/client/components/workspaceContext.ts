@@ -14,6 +14,8 @@ export interface WorkspaceActions {
   onKill: (sessionId: string, source: SessionKillSource) => void
   onResume: (sessionId: string) => void
   onMoveToHistory: (sessionId: string) => void
+  /** Opens the new-session dialog; the created session opens in the active group. */
+  onNewSession: () => boolean | void
 }
 
 export const WorkspaceContext = createContext<WorkspaceActions | null>(null)

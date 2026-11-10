@@ -30,6 +30,7 @@ const actions = {
   onKill: () => {},
   onResume: () => {},
   onMoveToHistory: () => {},
+  onNewSession: () => {},
 }
 
 type TabProps = Parameters<typeof TerminalTab>[0]

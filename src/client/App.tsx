@@ -1228,6 +1228,7 @@ export default function App({
               onKill={handleKillSession}
               onResume={handleResumeSession}
               onMoveToHistory={handleMoveToHistory}
+              onNewSession={handleNewSession}
             />
           )}
           {!usesClassicTerminal && filePanelOpen && filePanelSession && workspaceView === 'terminal' && (

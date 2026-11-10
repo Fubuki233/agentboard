@@ -2,6 +2,7 @@
  * TerminalWorkspace.tsx - Desktop terminals as VS Code style tabs and split groups.
  * Dockview owns the arrangement and is the one source of order. Clicking a session
  * opens a preview tab in the active group; dragging one onto the compass splits.
+ * Each group's tab row ends in a "+" that starts a new session in that group.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import 'dockview-react/dist/styles/dockview.css'
@@ -16,6 +17,7 @@ import {
   type IDockviewPanelProps,
   type SerializedDockview,
 } from 'dockview-react'
+import { PlusIcon } from '@untitledui-icons/react/line'
 import type { Session } from '@shared/types'
 import { MAX_PANES, useWorkspaceStore } from '../stores/workspaceStore'
 import { useSessionStore } from '../stores/sessionStore'
@@ -28,6 +30,7 @@ import { useCompletionHighlight } from '../hooks/useCompletionHighlight'
 import { playPaneAnimation } from '../lib/completionHighlight'
 import TerminalPane from './TerminalPane'
 import TerminalTab from './TerminalTab'
+import NewTabButton from './NewTabButton'
 import HibernatingSessionView from './HibernatingSessionView'
 import SashRatioTag from './SashRatioTag'
 import PaneDim from './PaneDim'
@@ -75,9 +78,19 @@ function HibernatingPanel({ params, api }: IDockviewPanelProps<TabParams>) {
 
 function EmptyWorkspace() {
   const { t } = useAppTranslation()
+  const { onNewSession } = useWorkspaceActions()
   return (
-    <div className="flex h-full items-center justify-center text-sm text-muted" data-testid="terminal-grid-empty">
-      {t('workspace.dragIn')}
+    <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted" data-testid="terminal-grid-empty">
+      <span>{t('workspace.dragIn')}</span>
+      <button
+        type="button"
+        className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground hover:bg-accent/90"
+        data-testid="workspace-empty-new-session"
+        onClick={() => onNewSession()}
+      >
+        <PlusIcon width={15} height={15} />
+        {t('header.newSession')}
+      </button>
     </div>
   )
 }
@@ -290,6 +303,7 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
           theme={theme}
           components={COMPONENTS}
           tabComponents={TAB_COMPONENTS}
+          leftHeaderActionsComponent={NewTabButton}
           watermarkComponent={EmptyWorkspace}
           defaultRenderer="always"
           dropPositionResolver={compass.resolver}
