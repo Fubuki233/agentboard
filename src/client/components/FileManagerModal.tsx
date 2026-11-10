@@ -12,6 +12,7 @@ import { FolderIcon, XCloseIcon } from './LocalIcons'
 import type { Session } from '@shared/types'
 import { useThemeStore } from '../stores/themeStore'
 import { useAppTranslation } from '../i18n/useAppTranslation'
+import { useModalFocusRestore } from '../hooks/useModalFocusRestore'
 import FilePreviewModal, { fileUrl, type FilePreviewTarget, type ResolvedFileReference } from './FilePreviewModal'
 import FilePathInput from './FilePathInput'
 import FileManagerActions, { type FileClipboard } from './FileManagerActions'
@@ -307,15 +308,8 @@ export default function FileManagerModal({
     }
   }, [currentPath, navigateTo, resolveReference, t])
 
-  useEffect(() => {
-    const textarea = document.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement | null
-    textarea?.blur()
-    textarea?.setAttribute('disabled', 'true')
-    return () => {
-      textarea?.removeAttribute('disabled')
-      textarea?.focus()
-    }
-  }, [])
+  // Mounted only while open, so the restore runs on unmount.
+  useModalFocusRestore(true)
 
   useEffect(() => {
     const handleKeyDown = (event: KeyboardEvent) => {

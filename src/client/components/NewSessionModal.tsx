@@ -4,6 +4,7 @@ import { DirectoryBrowser } from './DirectoryBrowser'
 import AgentIcon from './AgentIcon'
 import type { HostStatus } from '@shared/types'
 import { useAppTranslation } from '../i18n/useAppTranslation'
+import { useModalFocusRestore } from '../hooks/useModalFocusRestore'
 
 interface NewSessionModalProps {
   isOpen: boolean
@@ -51,6 +52,7 @@ export default function NewSessionModal({
   const defaultButtonRef = useRef<HTMLButtonElement>(null)
 
   const showHostPicker = remoteAllowControl && remoteHosts.length > 0
+  useModalFocusRestore(isOpen)
 
   useEffect(() => {
     if (!isOpen) {
@@ -60,24 +62,7 @@ export default function NewSessionModal({
       setCommand('')
       setShowBrowser(false)
       setSelectedHost(initialHost ?? '')
-      // Focus terminal after modal closes
-      setTimeout(() => {
-        if (typeof document === 'undefined' || typeof document.querySelector !== 'function') return
-        const textarea = document.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement | null
-        if (textarea) {
-          textarea.removeAttribute('disabled')
-          textarea.focus()
-        }
-      }, 300)
       return
-    }
-    // Disable terminal textarea when modal opens to prevent keyboard capture
-    if (typeof document !== 'undefined' && typeof document.querySelector === 'function') {
-      const textarea = document.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement | null
-      if (textarea && typeof textarea.setAttribute === 'function') {
-        if (typeof textarea.blur === 'function') textarea.blur()
-        textarea.setAttribute('disabled', 'true')
-      }
     }
     // Initialize state when opening
     const basePath =

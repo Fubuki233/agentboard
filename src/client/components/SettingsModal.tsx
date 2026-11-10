@@ -19,6 +19,7 @@ import { Switch } from './Switch'
 import { playPermissionSound, playIdleSound, primeAudio } from '../utils/sound'
 import SoundOptions from './SoundOptions'
 import { useAppTranslation } from '../i18n/useAppTranslation'
+import { useModalFocusRestore } from '../hooks/useModalFocusRestore'
 import LanguageSelect from './LanguageSelect'
 import {
   getCompletionNotificationPermissionState,
@@ -195,8 +196,9 @@ export default function SettingsModal({
   const [newLabel, setNewLabel] = useState('')
   const [newCommand, setNewCommand] = useState('')
   const [newAgentType, setNewAgentType] = useState<'claude' | 'codex' | ''>('')
-  const reenableTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const terminalColorsLoadIdRef = useRef(0)
+
+  useModalFocusRestore(isOpen)
 
   useEffect(() => {
     if (!isOpen) return
@@ -205,10 +207,6 @@ export default function SettingsModal({
 
   useEffect(() => {
     const terminalColorsLoadId = ++terminalColorsLoadIdRef.current
-    if (reenableTimeoutRef.current) {
-      clearTimeout(reenableTimeoutRef.current)
-      reenableTimeoutRef.current = null
-    }
 
     if (isOpen) {
       setDraftSystemUser(selectedSystemUser ?? systemUser ?? systemUsers[0] ?? '')
@@ -266,34 +264,6 @@ export default function SettingsModal({
         .then((res) => res.json())
         .then((data: { enabled: boolean }) => setPreferWindowName(data.enabled))
         .catch(() => {})
-      // Disable terminal textarea when modal opens to prevent keyboard capture
-      if (typeof document !== 'undefined') {
-        const textarea = document.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement | null
-        if (textarea && typeof textarea.setAttribute === 'function') {
-          if (typeof textarea.blur === 'function') textarea.blur()
-          textarea.setAttribute('disabled', 'true')
-        }
-      }
-    } else {
-      // Re-enable terminal textarea when modal closes
-      if (typeof document !== 'undefined') {
-        reenableTimeoutRef.current = setTimeout(() => {
-          if (typeof document === 'undefined') {
-            return
-          }
-          const textarea = document.querySelector('.xterm-helper-textarea') as HTMLTextAreaElement | null
-          if (textarea) {
-            textarea.removeAttribute('disabled')
-            textarea.focus()
-          }
-        }, 300)
-      }
-    }
-    return () => {
-      if (reenableTimeoutRef.current) {
-        clearTimeout(reenableTimeoutRef.current)
-        reenableTimeoutRef.current = null
-      }
     }
   }, [
     commandPresets,
