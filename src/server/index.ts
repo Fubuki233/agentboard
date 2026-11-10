@@ -129,7 +129,6 @@ import { TurnLogStatus } from './turnLogStatus'
 import { AgentRuntimeState } from './agentRuntimeState'
 import { parseScrollback, scrollbackCommands } from './terminal/scrollback'
 import { extractSessionModel } from './sessionModel'
-import { MAX_UPLOAD_REQUEST_BYTES } from '../shared/fileLimits'
 
 function checkPortAvailable(port: number): void {
   let result: ReturnType<typeof Bun.spawnSync>
@@ -557,7 +556,7 @@ const requestClientKeys = new WeakMap<Request, string>()
 app.use('*', async (c, next) => {
   await next()
   c.header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' http: https: ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' http: https:")
-  c.header('Referrer-Policy', 'no-referrer')
+  c.header('Referrer-Policy', 'strict-origin-when-cross-origin')
   c.header('X-Content-Type-Options', 'nosniff')
   c.header('X-Frame-Options', 'DENY')
   if (config.tlsCert && config.tlsKey) {
@@ -2405,6 +2404,7 @@ app.get('/api/directories', async (c) => {
 
   return c.json(response)
 })
+
 async function createDirectoryForSystemUser(
   username: string,
   parentPath: string,
@@ -2469,7 +2469,6 @@ app.post('/api/directories', async (c) => {
   logger.info('directory_created', { path: result.path, systemUser })
   return c.json(result, 201)
 })
-
 
 registerFileManagerRoutes(app, {
   getSession: (sessionId) => registry.get(sessionId),
@@ -2849,10 +2848,12 @@ function serverFetch(req: Request, server: Server<WSData>) {
     typeof server.requestIP === 'function' ? server.requestIP(req) : null
   requestClientKeys.set(req, requestIp?.address ?? 'unknown')
 
-  // Uploads go quiet while the server writes the file (over SSH for remote
-  // sessions), which can outlast Bun's default 10s idle timeout.
-  if (url.pathname === '/api/files/upload' && typeof server.timeout === 'function') {
-    server.timeout(req, 0)
+  if (url.pathname === '/api/files/upload') {
+    // Uploads stream to disk at any size and may go quiet while the remote
+    // write finishes, which can outlast Bun's default 10s idle timeout.
+    if (typeof server.timeout === 'function') server.timeout(req, 0)
+  } else if (Number(req.headers.get('content-length')) > MAX_REQUEST_BODY_BYTES) {
+    return new Response('Request body is too large', { status: 413 })
   }
 
   if (url.pathname === '/ws') {
@@ -2903,9 +2904,10 @@ function serverFetch(req: Request, server: Server<WSData>) {
   return app.fetch(req)
 }
 
-// Bun rejects larger bodies before routing (default 128 MB), so the cap must
-// cover the biggest upload any route accepts.
-const maxRequestBodySize = Math.max(MAX_UPLOAD_REQUEST_BYTES, config.pasteImageMaxBytes + 1024 * 1024)
+// Bun's own body cap is lifted so file uploads can stream at any size;
+// serverFetch keeps Bun's former 128 MB default for every other route.
+const maxRequestBodySize = Number.MAX_SAFE_INTEGER
+const MAX_REQUEST_BODY_BYTES = Math.max(128 * 1024 * 1024, config.pasteImageMaxBytes + 1024 * 1024)
 
 const websocketHandlers = {
   idleTimeout: 40,

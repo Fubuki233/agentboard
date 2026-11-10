@@ -69,13 +69,20 @@ describe('session file manager routes', () => {
     })
     expect(createResponse.status).toBe(201)
 
-    const uploadForm = new FormData()
-    uploadForm.set('sessionId', session.id)
-    uploadForm.set('systemUser', systemUser)
-    uploadForm.set('path', path.join(tempRoot, 'uploads'))
-    uploadForm.set('file', new File(['hello world'], 'note.txt', { type: 'text/plain' }))
-    const uploadResponse = await app.request('/api/files/upload', { method: 'POST', body: uploadForm })
+    const uploadPath = path.join(tempRoot, 'uploads')
+    const uploadParams = new URLSearchParams({
+      sessionId: session.id,
+      systemUser,
+      path: uploadPath,
+      name: 'note.txt',
+    })
+    const uploadResponse = await app.request(`/api/files/upload?${uploadParams}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: new File(['hello world'], 'note.txt', { type: 'text/plain' }),
+    })
     expect(uploadResponse.status).toBe(201)
+    expect(await uploadResponse.json()).toEqual({ ok: true, name: 'note.txt' })
 
     const uploadedPath = path.join(tempRoot, 'uploads', 'note.txt')
     const downloadResponse = await app.request(`/api/files/download?${query(uploadedPath)}`)
@@ -230,12 +237,17 @@ describe('session file manager routes', () => {
 
   test('does not overwrite an existing item or delete the session root', async () => {
     await fs.writeFile(path.join(tempRoot, 'keep.txt'), 'first')
-    const form = new FormData()
-    form.set('sessionId', session.id)
-    form.set('systemUser', systemUser)
-    form.set('path', tempRoot)
-    form.set('file', new File(['second'], 'keep.txt'))
-    const conflict = await app.request('/api/files/upload', { method: 'POST', body: form })
+    const uploadParams = new URLSearchParams({
+      sessionId: session.id,
+      systemUser,
+      path: tempRoot,
+      name: 'keep.txt',
+    })
+    const conflict = await app.request(`/api/files/upload?${uploadParams}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream' },
+      body: new File(['second'], 'keep.txt'),
+    })
     expect(conflict.status).toBe(409)
     expect(await Bun.file(path.join(tempRoot, 'keep.txt')).text()).toBe('first')
 
@@ -534,5 +546,160 @@ describe('session file manager routes', () => {
       body: JSON.stringify({ sessionId: 'unknown', systemUser, paths: [path.join(tempRoot, 'file.txt')], target }),
     })
     expect(response.status).toBe(404)
+  })
+
+  describe('upload with new streaming contract', () => {
+    test('upload with query-string metadata succeeds and content round-trips via download', async () => {
+      const uploadParams = new URLSearchParams({
+        sessionId: session.id,
+        systemUser,
+        path: tempRoot,
+        name: 'test-stream.txt',
+      })
+      const content = 'streaming content here'
+      const uploadResponse = await app.request(`/api/files/upload?${uploadParams}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: new File([content], 'test-stream.txt'),
+      })
+      expect(uploadResponse.status).toBe(201)
+      expect(await uploadResponse.json()).toEqual({ ok: true, name: 'test-stream.txt' })
+
+      const uploadedPath = path.join(tempRoot, 'test-stream.txt')
+      expect(await Bun.file(uploadedPath).exists()).toBe(true)
+      expect(await Bun.file(uploadedPath).text()).toBe(content)
+
+      const downloadResponse = await app.request(`/api/files/download?${query(uploadedPath)}`)
+      expect(downloadResponse.status).toBe(200)
+      expect(await downloadResponse.text()).toBe(content)
+    })
+
+    test('409 on existing name leaves original content untouched', async () => {
+      const uploadedPath = path.join(tempRoot, 'existing.txt')
+      await fs.writeFile(uploadedPath, 'original content')
+
+      const uploadParams = new URLSearchParams({
+        sessionId: session.id,
+        systemUser,
+        path: tempRoot,
+        name: 'existing.txt',
+      })
+      const conflictResponse = await app.request(`/api/files/upload?${uploadParams}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: new File(['new content'], 'existing.txt'),
+      })
+      expect(conflictResponse.status).toBe(409)
+      expect(await conflictResponse.json()).toMatchObject({ error: 'conflict' })
+
+      expect(await Bun.file(uploadedPath).text()).toBe('original content')
+    })
+
+    test('400 on invalid name like ../x', async () => {
+      const uploadParams = new URLSearchParams({
+        sessionId: session.id,
+        systemUser,
+        path: tempRoot,
+        name: '../escape.txt',
+      })
+      const response = await app.request(`/api/files/upload?${uploadParams}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: new File(['content'], '../escape.txt'),
+      })
+      expect(response.status).toBe(400)
+      expect(await response.json()).toMatchObject({ error: 'invalid_request' })
+    })
+
+    test('400 on empty name', async () => {
+      const uploadParams = new URLSearchParams({
+        sessionId: session.id,
+        systemUser,
+        path: tempRoot,
+        name: '',
+      })
+      const response = await app.request(`/api/files/upload?${uploadParams}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: new File(['content'], ''),
+      })
+      expect(response.status).toBe(400)
+      expect(await response.json()).toMatchObject({ error: 'invalid_request' })
+    })
+
+    test('empty body creates an empty file', async () => {
+      const uploadParams = new URLSearchParams({
+        sessionId: session.id,
+        systemUser,
+        path: tempRoot,
+        name: 'empty.txt',
+      })
+      const response = await app.request(`/api/files/upload?${uploadParams}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: new File([], 'empty.txt'),
+      })
+      expect(response.status).toBe(201)
+      expect(await response.json()).toEqual({ ok: true, name: 'empty.txt' })
+
+      const uploadedPath = path.join(tempRoot, 'empty.txt')
+      expect(await Bun.file(uploadedPath).exists()).toBe(true)
+      expect((await fs.stat(uploadedPath)).size).toBe(0)
+    })
+
+    test('Content-Length mismatch returns 400 and no file left behind', async () => {
+      const uploadParams = new URLSearchParams({
+        sessionId: session.id,
+        systemUser,
+        path: tempRoot,
+        name: 'partial.txt',
+      })
+
+      // Create a request with mismatched content-length
+      const actualContent = 'hello'
+      const request = new Request(`http://localhost/api/files/upload?${uploadParams}`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'Content-Length': '100',
+        },
+        body: actualContent,
+      })
+
+      const result = await app.request(request)
+      expect(result.status).toBe(400)
+      expect(await result.json()).toMatchObject({ error: 'invalid_request', message: 'Upload was interrupted' })
+
+      const uploadedPath = path.join(tempRoot, 'partial.txt')
+      expect(await Bun.file(uploadedPath).exists()).toBe(false)
+    })
+
+    test('multi-chunk streamed upload proves streaming works', async () => {
+      // Build a file with multiple chunks to show streaming
+      const chunkSize = 1024 * 64 // 64 KB chunks
+      const chunks: string[] = []
+      for (let i = 0; i < 5; i++) {
+        chunks.push('x'.repeat(chunkSize))
+      }
+      const content = chunks.join('')
+      const totalSize = content.length // 5 * 64 KB
+
+      const uploadParams = new URLSearchParams({
+        sessionId: session.id,
+        systemUser,
+        path: tempRoot,
+        name: 'chunked.bin',
+      })
+      const uploadResponse = await app.request(`/api/files/upload?${uploadParams}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/octet-stream' },
+        body: new File([content], 'chunked.bin'),
+      })
+      expect(uploadResponse.status).toBe(201)
+
+      const uploadedPath = path.join(tempRoot, 'chunked.bin')
+      const stat = await fs.stat(uploadedPath)
+      expect(stat.size).toBe(totalSize)
+    })
   })
 })

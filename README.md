@@ -94,7 +94,7 @@ The Agentboard service account needs passwordless localhost SSH access to each l
 
 ## File management
 
-Open an active session, select the three-dot menu in the terminal header, then choose **File manager**. The manager opens as a dialog over the terminal and starts in that session's project directory. It supports drag-and-drop uploads up to 200 MB per file, downloads, folders, rename, and delete. File access follows the selected Unix user and cannot leave the session directory.
+Open an active session, select the three-dot menu in the terminal header, then choose **File manager**. The manager opens as a dialog over the terminal and starts in that session's project directory. It supports drag-and-drop uploads of any size (streamed to disk), downloads, folders, rename, and delete. File access follows the selected Unix user and cannot leave the session directory.
 
 ## Android APK
 

@@ -1,6 +1,5 @@
 // Thin client for the session-scoped /api/files routes used by the file manager.
 import type { ManagedFileListing } from '@shared/types'
-import { MAX_FILE_TRANSFER_BYTES } from '@shared/fileLimits'
 import { appPath } from './basePath'
 
 export interface FileApiContext {
@@ -8,8 +7,8 @@ export interface FileApiContext {
   systemUser: string
 }
 
-// Raised for files over the upload cap, whether caught locally or rejected
-// with 413 by the server or a proxy in front of it (whose body is not JSON).
+// Raised when a proxy in front of the server rejects the upload with 413
+// (its body is not JSON, so the generic message would hide the cause).
 export class UploadTooLargeError extends Error {
   constructor() {
     super('File is too large')
@@ -90,21 +89,19 @@ export function moveEntries(ctx: FileApiContext, paths: string[], target: string
 }
 
 // XMLHttpRequest instead of fetch: fetch exposes no upload progress events.
+// The file is the raw body so the server can stream it to disk at any size.
 export function uploadFile(
   ctx: FileApiContext,
   parent: string,
   file: File,
   onProgress?: (loaded: number, total: number) => void
 ): Promise<void> {
-  if (file.size > MAX_FILE_TRANSFER_BYTES) return Promise.reject(new UploadTooLargeError())
-  const form = new FormData()
-  form.set('sessionId', ctx.sessionId)
-  form.set('systemUser', ctx.systemUser)
-  form.set('path', parent)
-  form.set('file', file)
+  const params = new URLSearchParams(query(ctx, parent))
+  params.set('name', file.name)
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
-    xhr.open('POST', appPath('/api/files/upload'))
+    xhr.open('POST', appPath(`/api/files/upload?${params}`))
+    xhr.setRequestHeader('Content-Type', 'application/octet-stream')
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress?.(event.loaded, event.total)
     }
@@ -114,7 +111,7 @@ export function uploadFile(
       else reject(new Error(errorMessage(xhr.responseText, 'Failed to upload')))
     }
     xhr.onerror = () => reject(new Error('Failed to upload'))
-    xhr.send(form)
+    xhr.send(file)
   })
 }
 

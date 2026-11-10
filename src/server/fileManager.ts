@@ -4,14 +4,12 @@ import os from 'node:os'
 import type { Context, Hono } from 'hono'
 import type { ManagedFileEntry, ManagedFileListing, Session } from '../shared/types'
 import { describeFilePreview } from '../shared/filePreview'
-import { MAX_FILE_TRANSFER_BYTES, MAX_UPLOAD_REQUEST_BYTES } from '../shared/fileLimits'
 import { shellQuote } from './shellQuote'
 import { REMOTE_REFERENCE_SEARCH_PY, searchFileReference } from './fileReferenceSearch'
 import { REMOTE_TRANSFER_PY, TransferError, transferLocal, type TransferMode } from './fileTransfer'
 
 const MAX_FILE_ENTRIES = 500
 const MAX_TRANSFER_ITEMS = 1000
-const MAX_FILE_BYTES = MAX_FILE_TRANSFER_BYTES
 const MAX_TEXT_PREVIEW_BYTES = 1024 * 1024
 const MAX_BINARY_PREVIEW_BYTES = 20 * 1024 * 1024
 const REMOTE_TIMEOUT_MS = 120_000
@@ -147,11 +145,25 @@ try:
         destination = os.path.join(target, name)
         if os.path.lexists(destination):
             fail("conflict", "A file or folder with that name already exists", 5)
-        data = sys.stdin.buffer.read(${MAX_FILE_BYTES + 1})
-        if len(data) > ${MAX_FILE_BYTES}:
-            fail("too_large", "File is too large", 6)
-        with open(destination, "xb") as output:
-            output.write(data)
+        expected = int(sys.argv[5]) if len(sys.argv) > 5 else -1
+        written = 0
+        try:
+            with open(destination, "xb") as output:
+                while True:
+                    chunk = sys.stdin.buffer.read(1048576)
+                    if not chunk:
+                        break
+                    output.write(chunk)
+                    written += len(chunk)
+        except BaseException:
+            try:
+                os.unlink(destination)
+            except OSError:
+                pass
+            raise
+        if expected >= 0 and written != expected:
+            os.unlink(destination)
+            fail("invalid_request", "Upload was interrupted", 2)
         print(json.dumps({"ok": True}))
     elif action == "resolve":
         if not os.path.isfile(target) and not os.path.isdir(target):
@@ -162,8 +174,6 @@ try:
         if not os.path.isfile(target):
             fail("not_found", "Path is not a file", 4)
         size = os.path.getsize(target)
-        if size > ${MAX_FILE_BYTES}:
-            fail("too_large", "File is too large to download", 6)
         print(json.dumps({"path": target, "name": os.path.basename(target), "size": size}))
     elif action == "read":
         if not os.path.isfile(target):
@@ -282,27 +292,27 @@ async function listLocal(rootValue: string, requestedValue: string): Promise<Man
   }
 }
 
-async function runRemote(
+function spawnRemote(
   target: NonNullable<FileTarget['remote']>,
-  action: string,
-  root: string,
-  requestedPath: string,
-  name?: string,
-  input?: Uint8Array
-): Promise<RemoteResult> {
-  const command = ['python3', '-c', REMOTE_FILE_SCRIPT, action, root, requestedPath, ...(name ? [name] : [])]
-    .map(shellQuote)
-    .join(' ')
-  const proc = Bun.spawn(['ssh', ...target.options, target.host, command], {
-    stdin: input ? 'pipe' : 'ignore',
+  args: string[],
+  stdin?: ReadableStream<Uint8Array>
+) {
+  const command = ['python3', '-c', REMOTE_FILE_SCRIPT, ...args].map(shellQuote).join(' ')
+  return Bun.spawn(['ssh', ...target.options, target.host, command], {
+    stdin: stdin ?? 'ignore',
     stdout: 'pipe',
     stderr: 'pipe',
   })
-  if (input && proc.stdin) {
-    proc.stdin.write(input)
-    proc.stdin.end()
-  }
-  const timer = setTimeout(() => { try { proc.kill() } catch {} }, REMOTE_TIMEOUT_MS)
+}
+
+// `timeoutMs` is omitted for transfers whose duration scales with file size.
+async function collectRemote(
+  proc: ReturnType<typeof spawnRemote>,
+  timeoutMs?: number
+): Promise<RemoteResult> {
+  const timer = timeoutMs === undefined
+    ? undefined
+    : setTimeout(() => { try { proc.kill() } catch {} }, timeoutMs)
   try {
     const [exitCode, stdout, stderr] = await Promise.all([
       proc.exited,
@@ -313,6 +323,16 @@ async function runRemote(
   } finally {
     clearTimeout(timer)
   }
+}
+
+function runRemote(
+  target: NonNullable<FileTarget['remote']>,
+  action: string,
+  root: string,
+  requestedPath: string,
+  name?: string
+): Promise<RemoteResult> {
+  return collectRemote(spawnRemote(target, [action, root, requestedPath, ...(name ? [name] : [])]), REMOTE_TIMEOUT_MS)
 }
 
 function parseRemoteJson<T>(result: RemoteResult): T {
@@ -356,26 +376,74 @@ function previewHeaders(
   }
 }
 
+async function localChildPath(target: FileTarget, requestedPath: string, name: string): Promise<string> {
+  const resolved = await localExisting(target.root, requestedPath)
+  if (!validName(name)) throw new FileManagerError('invalid_request', 'Invalid file name', 400)
+  const stats = await fs.stat(resolved.path)
+  if (!stats.isDirectory()) throw new FileManagerError('not_found', 'Path is not a directory', 404)
+  return path.join(resolved.path, name)
+}
+
+async function* streamChunks(body: ReadableStream<Uint8Array> | null): AsyncGenerator<Uint8Array> {
+  if (!body) return
+  const reader = body.getReader()
+  for (;;) {
+    const { done, value } = await reader.read()
+    if (done) return
+    yield value
+  }
+}
+
+// Streams the request body to disk so upload size is bounded by disk space,
+// not memory. A short body (client disconnect) leaves no partial file behind.
+async function localUpload(
+  target: FileTarget,
+  requestedPath: string,
+  name: string,
+  body: ReadableStream<Uint8Array> | null,
+  expectedBytes: number | null
+): Promise<void> {
+  const destination = await localChildPath(target, requestedPath, name)
+  // Claim the name exclusively first so an existing item is never overwritten.
+  try {
+    await (await fs.open(destination, 'wx')).close()
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      throw new FileManagerError('conflict', 'A file or folder with that name already exists', 409)
+    }
+    throw error
+  }
+  // Bun's FileSink, flushed per chunk, keeps memory flat; Node write streams
+  // let the whole body pile up in memory when the disk is slower than the network.
+  const writer = Bun.file(destination).writer()
+  let written = 0
+  try {
+    for await (const chunk of streamChunks(body)) {
+      writer.write(chunk)
+      await writer.flush()
+      written += chunk.byteLength
+    }
+    await writer.end()
+    if (expectedBytes !== null && written !== expectedBytes) {
+      throw new FileManagerError('invalid_request', 'Upload was interrupted', 400)
+    }
+  } catch (error) {
+    try { await writer.end() } catch {}
+    await fs.rm(destination, { force: true })
+    throw error
+  }
+}
+
 async function localMutation(
   target: FileTarget,
-  action: 'mkdir' | 'rename' | 'delete' | 'upload',
+  action: 'mkdir' | 'rename' | 'delete',
   requestedPath: string,
-  name?: string,
-  bytes?: Uint8Array
+  name?: string
 ): Promise<void> {
-  const resolved = await localExisting(
-    target.root,
-    requestedPath,
-    action !== 'rename' && action !== 'delete'
-  )
-  if (action === 'mkdir' || action === 'upload') {
-    if (!validName(name ?? '')) throw new FileManagerError('invalid_request', 'Invalid file name', 400)
-    const stats = await fs.stat(resolved.path)
-    if (!stats.isDirectory()) throw new FileManagerError('not_found', 'Path is not a directory', 404)
-    const destination = path.join(resolved.path, name!)
+  if (action === 'mkdir') {
+    const destination = await localChildPath(target, requestedPath, name ?? '')
     try {
-      if (action === 'mkdir') await fs.mkdir(destination)
-      else await fs.writeFile(destination, bytes!, { flag: 'wx' })
+      await fs.mkdir(destination)
     } catch (error) {
       if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
         throw new FileManagerError('conflict', 'A file or folder with that name already exists', 409)
@@ -384,6 +452,7 @@ async function localMutation(
     }
     return
   }
+  const resolved = await localExisting(target.root, requestedPath, false)
   if (resolved.path === resolved.root || parentOf(resolved.path) === null) {
     throw new FileManagerError('forbidden', 'The session or filesystem root cannot be changed', 403)
   }
@@ -550,22 +619,23 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
   app.post('/api/files/copy', transferRoute('copy'))
   app.post('/api/files/move', transferRoute('move'))
 
+  // The raw request body is the file; metadata rides in the query string so
+  // the body can be streamed to its destination without buffering.
   app.post('/api/files/upload', async (c) => {
     try {
-      const contentLength = Number(c.req.header('content-length'))
-      if (Number.isFinite(contentLength) && contentLength > MAX_UPLOAD_REQUEST_BYTES) {
-        throw new FileManagerError('too_large', 'File is too large', 413)
+      const target = resolveTarget(c.req.query('sessionId') ?? '', c.req.query('systemUser') ?? '')
+      const requestedPath = c.req.query('path')?.trim() || target.root
+      const name = c.req.query('name') ?? ''
+      const declaredLength = c.req.header('content-length')
+      const expectedBytes = declaredLength && /^\d+$/.test(declaredLength) ? Number(declaredLength) : null
+      const body = c.req.raw.body
+      if (target.remote) {
+        const args = ['upload', target.root, requestedPath, name, String(expectedBytes ?? -1)]
+        parseRemoteJson(await collectRemote(spawnRemote(target.remote, args, body ?? undefined)))
+      } else {
+        await localUpload(target, requestedPath, name, body, expectedBytes)
       }
-      const form = await c.req.formData()
-      const file = form.get('file')
-      if (!(file instanceof File)) throw new FileManagerError('invalid_request', 'No file provided', 400)
-      if (file.size > MAX_FILE_BYTES) throw new FileManagerError('too_large', 'File is too large', 413)
-      const target = resolveTarget(String(form.get('sessionId') ?? ''), String(form.get('systemUser') ?? ''))
-      const requestedPath = String(form.get('path') ?? '').trim() || target.root
-      const bytes = new Uint8Array(await file.arrayBuffer())
-      if (target.remote) parseRemoteJson(await runRemote(target.remote, 'upload', target.root, requestedPath, file.name, bytes))
-      else await localMutation(target, 'upload', requestedPath, file.name, bytes)
-      return c.json({ ok: true, name: file.name }, 201)
+      return c.json({ ok: true, name }, 201)
     } catch (error) {
       return respondError(c, error)
     }
@@ -612,9 +682,12 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
       const requestedPath = c.req.query('path')?.trim() || ''
       if (target.remote) {
         const info = parseRemoteJson<{ name: string; size: number }>(await runRemote(target.remote, 'stat', target.root, requestedPath))
-        const result = await runRemote(target.remote, 'read', target.root, requestedPath)
-        if (result.exitCode !== 0) throw new FileManagerError('internal_error', result.stderr.trim() || 'Download failed', 500)
-        return new Response(result.stdout, {
+        // Stream straight from ssh; a failure mid-transfer surfaces to the
+        // browser as a body shorter than Content-Length.
+        const proc = spawnRemote(target.remote, ['read', target.root, requestedPath])
+        void new Response(proc.stderr).text()
+        c.req.raw.signal.addEventListener('abort', () => { try { proc.kill() } catch {} })
+        return new Response(proc.stdout, {
           headers: {
             'Content-Type': 'application/octet-stream',
             'Content-Length': String(info.size),
@@ -626,7 +699,6 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
       const resolved = await localExisting(target.root, requestedPath)
       const stats = await fs.stat(resolved.path)
       if (!stats.isFile()) throw new FileManagerError('not_found', 'Path is not a file', 404)
-      if (stats.size > MAX_FILE_BYTES) throw new FileManagerError('too_large', 'File is too large to download', 413)
       const file = Bun.file(resolved.path)
       return new Response(file.stream(), {
         headers: {

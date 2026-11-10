@@ -6,6 +6,9 @@ import type { AgentType } from '../shared/types'
 export const INTERACTIVE_SHELL_COMMAND = 'exec "${SHELL:-/bin/sh}" -i'
 const SESSION_SHELL_GUARD_PREFIX = "trap ':' INT; "
 const SESSION_SHELL_FALLBACK_SUFFIX = `; trap - INT; ${INTERACTIVE_SHELL_COMMAND}`
+// tmux 3.6 reports #{pane_start_command} with `$` escaped, and launch commands
+// already stored in SQLite keep that escaped form.
+const ESCAPED_SESSION_SHELL_FALLBACK_SUFFIX = SESSION_SHELL_FALLBACK_SUFFIX.replace('$', '\\$')
 
 const LEGACY_TERMINAL_COMMANDS = new Set([
   'bash -l',
@@ -48,8 +51,8 @@ function unquoteShellString(value: string): string {
       return trimmed.slice(1, -1).replace(/'\\''/g, "'")
     }
     if (first === '"' && last === '"') {
-      // Best-effort: handle basic escapes.
-      return trimmed.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, '\\')
+      // Best-effort: undo the escapes bash honors inside double quotes.
+      return trimmed.slice(1, -1).replace(/\\([$`"\\])/g, '$1')
     }
   }
   return trimmed
@@ -114,16 +117,11 @@ export function normalizePaneStartCommand(command: string): string {
   const unquoted = unquoteShellString(trimmed)
   const unwrapped = unwrapBashLoginWrapper(unquoted)
   const normalized = unwrapped ?? unquoted
-  return (
-    normalized.startsWith(SESSION_SHELL_GUARD_PREFIX) &&
-    normalized.endsWith(SESSION_SHELL_FALLBACK_SUFFIX)
-  )
-    ? normalized
-      .slice(
-        SESSION_SHELL_GUARD_PREFIX.length,
-        -SESSION_SHELL_FALLBACK_SUFFIX.length
-      )
-      .trim()
+  if (!normalized.startsWith(SESSION_SHELL_GUARD_PREFIX)) return normalized
+  const suffix = [SESSION_SHELL_FALLBACK_SUFFIX, ESCAPED_SESSION_SHELL_FALLBACK_SUFFIX]
+    .find((candidate) => normalized.endsWith(candidate))
+  return suffix
+    ? normalized.slice(SESSION_SHELL_GUARD_PREFIX.length, -suffix.length).trim()
     : normalized
 }
 

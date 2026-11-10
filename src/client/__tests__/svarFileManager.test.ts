@@ -704,20 +704,22 @@ describe('fileManagerApi', () => {
       globalThis.XMLHttpRequest = originalXHR
     })
 
-    test('calls POST /api/files/upload with FormData', async () => {
+    test('calls POST /api/files/upload with query string metadata and raw File body', async () => {
       let capturedUrl: string | undefined
       let capturedMethod: string | undefined
-      let capturedFormData: FormData | undefined
+      let capturedHeaders: Record<string, string> = {}
+      let capturedBody: any
 
       class MockXHR {
         url: string = ''
         method: string = ''
+        headers: Record<string, string> = {}
         upload = {
           onprogress: null as any,
         }
         onload: (() => void) | null = null
         onerror: (() => void) | null = null
-        status = 200
+        status = 201
         responseText = '{}'
 
         open(method: string, url: string) {
@@ -727,8 +729,13 @@ describe('fileManagerApi', () => {
           capturedUrl = url
         }
 
+        setRequestHeader(name: string, value: string) {
+          this.headers[name] = value
+          capturedHeaders[name] = value
+        }
+
         send(data: any) {
-          capturedFormData = data
+          capturedBody = data
           if (this.onload) {
             this.onload()
           }
@@ -745,14 +752,102 @@ describe('fileManagerApi', () => {
       expect(capturedUrl).toBeDefined()
       const url = new URL(capturedUrl!, 'http://x')
       expect(url.pathname).toBe('/api/files/upload')
-      expect(capturedFormData).toBeDefined()
-      expect(capturedFormData?.get('sessionId')).toBe('session-1')
-      expect(capturedFormData?.get('systemUser')).toBe('tester')
-      expect(capturedFormData?.get('path')).toBe('/home/user/project')
-      const uploaded = capturedFormData?.get('file')
-      expect(uploaded).toBeInstanceOf(File)
-      expect((uploaded as File).name).toBe('test.txt')
-      expect(await (uploaded as File).text()).toBe('content')
+      expect(url.searchParams.get('sessionId')).toBe('session-1')
+      expect(url.searchParams.get('systemUser')).toBe('tester')
+      expect(url.searchParams.get('path')).toBe('/home/user/project')
+      expect(url.searchParams.get('name')).toBe('test.txt')
+      expect(capturedHeaders['Content-Type']).toBe('application/octet-stream')
+      expect(capturedBody).toBe(file)
+    })
+
+    test('URL query contains sessionId, systemUser, path, and name', async () => {
+      let capturedUrl: string | undefined
+
+      class MockXHR {
+        upload = { onprogress: null as any }
+        onload: (() => void) | null = null
+        status = 201
+        responseText = '{}'
+
+        open(_method: string, url: string) {
+          capturedUrl = url
+        }
+
+        setRequestHeader() {}
+        send() {
+          if (this.onload) this.onload()
+        }
+      }
+
+      globalThis.XMLHttpRequest = MockXHR as any
+
+      const { uploadFile } = await import('../lib/fileManagerApi')
+      const file = new File(['data'], 'myfile.bin')
+      await uploadFile(ctx, '/some/path', file)
+
+      expect(capturedUrl).toBeDefined()
+      const url = new URL(capturedUrl!, 'http://x')
+      expect(url.searchParams.get('sessionId')).toBe('session-1')
+      expect(url.searchParams.get('systemUser')).toBe('tester')
+      expect(url.searchParams.get('path')).toBe('/some/path')
+      expect(url.searchParams.get('name')).toBe('myfile.bin')
+    })
+
+    test('Content-Type header is set to application/octet-stream', async () => {
+      let contentTypeHeader: string | undefined
+
+      class MockXHR {
+        upload = { onprogress: null as any }
+        onload: (() => void) | null = null
+        status = 201
+        responseText = '{}'
+
+        open() {}
+        setRequestHeader(name: string, value: string) {
+          if (name === 'Content-Type') {
+            contentTypeHeader = value
+          }
+        }
+
+        send() {
+          if (this.onload) this.onload()
+        }
+      }
+
+      globalThis.XMLHttpRequest = MockXHR as any
+
+      const { uploadFile } = await import('../lib/fileManagerApi')
+      const file = new File(['data'], 'test.bin')
+      await uploadFile(ctx, '/path', file)
+
+      expect(contentTypeHeader).toBe('application/octet-stream')
+    })
+
+    test('send receives the File itself, not FormData', async () => {
+      let sentData: any
+
+      class MockXHR {
+        upload = { onprogress: null as any }
+        onload: (() => void) | null = null
+        status = 201
+        responseText = '{}'
+
+        open() {}
+        setRequestHeader() {}
+        send(data: any) {
+          sentData = data
+          if (this.onload) this.onload()
+        }
+      }
+
+      globalThis.XMLHttpRequest = MockXHR as any
+
+      const { uploadFile } = await import('../lib/fileManagerApi')
+      const file = new File(['raw bytes'], 'test.bin', { type: 'application/octet-stream' })
+      await uploadFile(ctx, '/path', file)
+
+      expect(sentData).toBe(file)
+      expect(sentData).toBeInstanceOf(File)
     })
 
     test('calls onProgress callback when lengthComputable', async () => {
@@ -763,10 +858,11 @@ describe('fileManagerApi', () => {
           onprogress: null as any,
         }
         onload: (() => void) | null = null
-        status = 200
+        status = 201
         responseText = '{}'
 
         open() {}
+        setRequestHeader() {}
         send() {
           if (this.upload.onprogress) {
             this.upload.onprogress({
@@ -799,7 +895,32 @@ describe('fileManagerApi', () => {
       expect(progressEvents[1]).toEqual({ loaded: 100, total: 100 })
     })
 
-    test('throws error with message from JSON payload', async () => {
+    test('413 response rejects with UploadTooLargeError (instanceof)', async () => {
+      class MockXHR {
+        upload = { onprogress: null as any }
+        onload: (() => void) | null = null
+        status = 413
+        responseText = ''
+
+        open() {}
+        setRequestHeader() {}
+        send() {
+          if (this.onload) this.onload()
+        }
+      }
+
+      globalThis.XMLHttpRequest = MockXHR as any
+
+      const { uploadFile, UploadTooLargeError } = await import('../lib/fileManagerApi')
+      const file = new File(['data'], 'large.bin')
+      const error = await uploadFile(ctx, '/path', file).catch((e) => e)
+
+      expect(error).toBeInstanceOf(UploadTooLargeError)
+      expect(error.name).toBe('UploadTooLargeError')
+      expect(error.message).toBe('File is too large')
+    })
+
+    test('throws error with message from JSON payload on non-2xx non-413 status', async () => {
       class MockXHR {
         upload = { onprogress: null as any }
         onload: (() => void) | null = null
@@ -807,6 +928,7 @@ describe('fileManagerApi', () => {
         responseText = '{"message":"Upload failed"}'
 
         open() {}
+        setRequestHeader() {}
         send() {
           if (this.onload) {
             this.onload()
@@ -829,6 +951,7 @@ describe('fileManagerApi', () => {
         responseText = '{"error":"Bad request"}'
 
         open() {}
+        setRequestHeader() {}
         send() {
           if (this.onload) {
             this.onload()
@@ -849,6 +972,7 @@ describe('fileManagerApi', () => {
         onerror: (() => void) | null = null
 
         open() {}
+        setRequestHeader() {}
         send() {
           if (this.onerror) {
             this.onerror()
@@ -871,6 +995,7 @@ describe('fileManagerApi', () => {
         responseText = 'Internal Server Error'
 
         open() {}
+        setRequestHeader() {}
         send() {
           if (this.onload) {
             this.onload()

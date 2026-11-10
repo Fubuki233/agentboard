@@ -3258,7 +3258,7 @@ describe('useTerminal', () => {
     globalThis.fetch = originalFetch
   })
 
-  test('Cmd+V with macOS clipboard image path sends literal Ctrl+V for Codex', async () => {
+  test('Cmd+V with macOS clipboard image path sends the raw path for Codex', async () => {
     jest.useFakeTimers()
     globalAny.navigator = {
       userAgent: 'Chrome',
@@ -3324,7 +3324,7 @@ describe('useTerminal', () => {
     expect(sendCalls).toContainEqual({
       type: 'terminal-input',
       sessionId: 'session-1',
-      data: '\x16',
+      data: '/Users/test/Documents/Screenshots/CleanShot 2026-06-13 at 10.41.52@2x.png',
     })
     expect(terminal.pasteCalls).toEqual([])
 
@@ -3427,7 +3427,7 @@ describe('useTerminal', () => {
     expect(sendCalls).toContainEqual({
       type: 'terminal-input',
       sessionId: 'session-2',
-      data: '\x16',
+      data: '/Users/test/Documents/Screenshots/paste.png',
     })
     expect(sendCalls).not.toContainEqual({
       type: 'terminal-input',
@@ -3806,7 +3806,7 @@ describe('useTerminal', () => {
     globalThis.fetch = originalFetch
   })
 
-  test('Cmd+V with image clipboard metadata sends literal Ctrl+V for Codex', async () => {
+  test('Cmd+V with image clipboard metadata falls back to literal Ctrl+V for Codex', async () => {
     jest.useFakeTimers()
     globalAny.navigator = {
       userAgent: 'Chrome',
@@ -3871,7 +3871,89 @@ describe('useTerminal', () => {
       sessionId: 'session-1',
       data: '\x16',
     })
+    expect(fetchCalls).toContain('/api/clipboard-file-path')
+    expect(terminal.pasteCalls).toEqual([])
+
+    act(() => { renderer.unmount() })
+    globalThis.fetch = originalFetch
+  })
+
+  test('Cmd+V with a readable image blob uploads it for Codex instead of sending Ctrl+V', async () => {
+    jest.useFakeTimers()
+    globalAny.navigator = {
+      userAgent: 'Chrome',
+      platform: 'MacIntel',
+      maxTouchPoints: 0,
+      clipboard: {
+        writeText: () => Promise.resolve(),
+        readText: () => Promise.resolve(''),
+      },
+    } as unknown as Navigator
+
+    const uploadedPath = '/tmp/paste-codex-readable.png'
+    const originalFetch = globalThis.fetch
+    const fetchCalls: string[] = []
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      fetchCalls.push(String(input))
+      if (String(input) === '/api/paste-image') {
+        return { ok: true, json: async () => ({ path: uploadedPath }) } as Response
+      }
+      return originalFetch(input)
+    }) as typeof fetch
+
+    const sendCalls: Array<Record<string, unknown>> = []
+    const { container, dispatchEvent } = createContainerMock()
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <TerminalHarness
+          sessionId="session-1"
+          tmuxTarget="agentboard:@1"
+          agentType="codex"
+          sendMessage={(message) => sendCalls.push(message)}
+          subscribe={() => () => {}}
+          theme={{ background: '#000' }}
+          fontSize={12}
+        />,
+        { createNodeMock: () => container },
+      )
+      await Promise.resolve()
+    })
+
+    const terminal = TerminalMock.instances[0]
+    if (!terminal) throw new Error('Expected terminal instance')
+
+    terminal.emitKey({ key: 'v', type: 'keydown', metaKey: true, ctrlKey: false })
+
+    const blob = new Blob([new Uint8Array([1, 2, 3, 4])], { type: 'image/png' })
+    dispatchEvent('paste', {
+      type: 'paste',
+      preventDefault: () => {},
+      stopPropagation: () => {},
+      clipboardData: {
+        files: [blob],
+        items: [{ kind: 'file', type: 'image/png', getAsFile: () => blob }],
+        getData: () => '',
+      },
+    })
+
+    await act(async () => {
+      jest.advanceTimersByTime(100)
+    })
+
+    expect(fetchCalls).toContain('/api/paste-image')
     expect(fetchCalls).not.toContain('/api/clipboard-file-path')
+    expect(sendCalls).toContainEqual({
+      type: 'terminal-input',
+      sessionId: 'session-1',
+      data: uploadedPath,
+    })
+    expect(sendCalls).not.toContainEqual({
+      type: 'terminal-input',
+      sessionId: 'session-1',
+      data: '\x16',
+    })
     expect(terminal.pasteCalls).toEqual([])
 
     act(() => { renderer.unmount() })

@@ -290,10 +290,18 @@ async function resolveImagePasteData(
   agentType: AgentType | undefined,
   source: { blob?: Blob | null; path?: string | null }
 ): Promise<string | null> {
-  if (agentType === 'codex') return CTRL_V
   let path = source.path ?? null
   if (!path && source.blob) path = await uploadImageBlob(source.blob)
   if (!path) path = await fetchClipboardImagePath()
+
+  // Codex normally handles Ctrl+V itself, but that requires the Codex
+  // process to access the same desktop clipboard as the browser. In remote
+  // or headless setups (for example a browser connected without X11), that
+  // lookup fails even though the browser already gave us the image. Prefer
+  // the uploaded/resolved path whenever one is available and only fall back
+  // to native clipboard handling when the path cannot be resolved.
+  if (agentType === 'codex') return path ? sanitizeImagePath(path) : CTRL_V
+
   // Fall back to the empty-bracket signal so the classic renderer's native
   // clipboard read still works when no path could be resolved.
   return path ? bracketedPaste(sanitizeImagePath(path)) : BRACKET_PASTE_EMPTY
