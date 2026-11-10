@@ -1,7 +1,9 @@
 // Finds a relative file reference that does not exist at the session root by
 // searching the project tree for an entry ending with that path. Agents print
 // paths relative to a subdirectory (`src/x.ts` inside `packages/web`) or bare
-// file names, which a root-relative lookup alone cannot open.
+// file names, which a root-relative lookup alone cannot open. TUIs also elide
+// the middle of long paths (`…/hooks/x.ts`, `src/…/x.ts`); the part after the
+// last `…` is searched and the part before the first one must lead the match.
 import path from 'node:path'
 import fs from 'node:fs/promises'
 
@@ -11,12 +13,37 @@ export const REFERENCE_SEARCH_SKIP_DIRS = [
 export const REFERENCE_SEARCH_MAX_DEPTH = 12
 export const REFERENCE_SEARCH_MAX_ENTRIES = 20_000
 
+export const ELIDED_SEGMENT = '…'
+
+export interface ReferenceQuery {
+  suffix: string
+  /** Leading root-relative segments an elided reference must start with. */
+  prefix: string | null
+  directoryOnly: boolean
+}
+
 /** Normalized root-relative suffix to search for, or null when not searchable. */
-export function referenceSearchSuffix(requested: string): { suffix: string; directoryOnly: boolean } | null {
-  if (requested.startsWith('/') || requested.startsWith('~')) return null
+export function referenceSearchSuffix(requested: string): ReferenceQuery | null {
+  const absolute = requested.startsWith('/') || requested.startsWith('~')
   const segments = requested.split(/[\\/]/).filter((segment) => segment && segment !== '.')
-  if (segments.length === 0 || segments.includes('..')) return null
-  return { suffix: segments.join('/'), directoryOnly: /[\\/]$/.test(requested) }
+  const directoryOnly = /[\\/]$/.test(requested)
+  const lastElided = segments.lastIndexOf(ELIDED_SEGMENT)
+  if (lastElided >= 0) {
+    const suffix = segments.slice(lastElided + 1)
+    // An absolute prefix points outside the project; only the visible tail is usable.
+    const prefix = absolute ? [] : segments.slice(0, segments.indexOf(ELIDED_SEGMENT))
+    const usable = (part: string[]) => !part.includes('..') && !part.some((segment) => segment.includes(ELIDED_SEGMENT))
+    if (suffix.length === 0 || !usable(suffix) || !usable(prefix) || prefix[0] === '~') return null
+    return { suffix: suffix.join('/'), prefix: prefix.length ? prefix.join('/') : null, directoryOnly }
+  }
+  if (absolute || segments.length === 0 || segments.includes('..')) return null
+  return { suffix: segments.join('/'), prefix: null, directoryOnly }
+}
+
+export function matchesReference(relative: string, query: ReferenceQuery): boolean {
+  if (relative !== query.suffix && !relative.endsWith(`/${query.suffix}`)) return false
+  if (!query.prefix) return true
+  return relative.startsWith(`${query.prefix}/`) && relative.length > query.prefix.length + query.suffix.length + 1
 }
 
 /** Shortest root-relative match first; ties resolve alphabetically. */
@@ -45,8 +72,7 @@ export async function searchFileReference(root: string, requested: string): Prom
       if (visited > REFERENCE_SEARCH_MAX_ENTRIES) break
       const relative = current.relative ? `${current.relative}/${entry.name}` : entry.name
       const isDirectory = entry.isDirectory()
-      if ((relative === query.suffix || relative.endsWith(`/${query.suffix}`))
-        && (!query.directoryOnly || isDirectory)) {
+      if (matchesReference(relative, query) && (!query.directoryOnly || isDirectory)) {
         matches.push(relative)
       }
       if (isDirectory && !skip.has(entry.name) && current.depth < REFERENCE_SEARCH_MAX_DEPTH) {
@@ -62,13 +88,25 @@ export async function searchFileReference(root: string, requested: string): Prom
 /** Python twin of searchFileReference for the SSH file helper script. */
 export const REMOTE_REFERENCE_SEARCH_PY = String.raw`
 def search_reference(requested):
-    if requested.startswith("/") or requested.startswith("~"):
-        return None
+    absolute = requested.startswith("/") or requested.startswith("~")
     segments = [s for s in requested.replace("\\", "/").split("/") if s and s != "."]
-    if not segments or ".." in segments:
-        return None
-    suffix = "/".join(segments)
     directory_only = requested.endswith("/") or requested.endswith("\\")
+    elided = "\u2026"
+    prefix = ""
+    if elided in segments:
+        last = len(segments) - 1 - segments[::-1].index(elided)
+        tail = segments[last + 1:]
+        head = [] if absolute else segments[:segments.index(elided)]
+        def usable(part):
+            return ".." not in part and not any(elided in s for s in part)
+        if not tail or not usable(tail) or not usable(head) or (head and head[0] == "~"):
+            return None
+        suffix = "/".join(tail)
+        prefix = "/".join(head)
+    else:
+        if absolute or not segments or ".." in segments:
+            return None
+        suffix = "/".join(segments)
     skip = set(${JSON.stringify(REFERENCE_SEARCH_SKIP_DIRS)})
     matches = []
     queue = [(root, "", 0)]
@@ -86,7 +124,10 @@ def search_reference(requested):
             relative = relative_dir + "/" + name if relative_dir else name
             full = os.path.join(directory, name)
             is_dir = os.path.isdir(full) and not os.path.islink(full)
-            if (relative == suffix or relative.endswith("/" + suffix)) and (not directory_only or is_dir):
+            matched = relative == suffix or relative.endswith("/" + suffix)
+            if matched and prefix:
+                matched = relative.startswith(prefix + "/") and len(relative) > len(prefix) + len(suffix) + 1
+            if matched and (not directory_only or is_dir):
                 matches.append(relative)
             if is_dir and name not in skip and depth < ${REFERENCE_SEARCH_MAX_DEPTH}:
                 queue.append((full, relative, depth + 1))

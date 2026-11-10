@@ -1,5 +1,7 @@
 // Detects clickable file/directory references in terminal text, including
-// source locations (`:12:5`, `(12,5)`, `:12-20`, `#L12`) and CJK prose around them.
+// source locations (`:12:5`, `(12,5)`, `:12-20`, `#L12`), CJK prose around them
+// and middles that TUIs elide (`…/hooks/x.ts`, `src/…/x.ts`); the server
+// resolves an elided reference by searching the project.
 export interface DetectedFilePath {
   display: string
   path: string
@@ -13,9 +15,13 @@ export interface DetectedFilePath {
 // directly after file names (`修改了 src/a.ts。`).
 const FULL_WIDTH_STOPS = '。，、；：！？（）【】「」『』《》“”‘’…'
 const PATH_CHAR = `[^\\s"'\`<>|*${FULL_WIDTH_STOPS}]`
+/** Stands in for an elided `…/` segment so it stays inside a match; same length as `…`. */
+const ELIDED_MARK = '\uE000'
+const ELIDED_SEGMENT = /…(?=\/)/g
+const restoreElided = (value: string) => value.replaceAll(ELIDED_MARK, '…')
 const LOCATION_SUFFIX = String.raw`(?::\d+(?::\d+|-\d+)?|\(\d+(?:,\d+)?\)|#L\d+(?:C\d+)?(?:-L?\d+(?:C\d+)?)?)?`
 const FILE_PATH_CANDIDATE = new RegExp(
-  String.raw`(?:~\/|\.{1,2}\/|\/|(?:[A-Za-z0-9_.@+-]+\/)+)${PATH_CHAR}*` +
+  String.raw`(?:~\/|\.{1,2}\/|\/|${ELIDED_MARK}\/|(?:[A-Za-z0-9_.@+-]+\/)+)${PATH_CHAR}*` +
   String.raw`|[A-Za-z0-9_@+-][A-Za-z0-9_.@+-]*\.[A-Za-z][A-Za-z0-9]{0,9}${LOCATION_SUFFIX}`,
   'g'
 )
@@ -117,11 +123,12 @@ function isPathReference(path: string): boolean {
 
 export function detectFilePaths(line: string): DetectedFilePath[] {
   const matches: DetectedFilePath[] = []
+  const masked = line.replace(ELIDED_SEGMENT, ELIDED_MARK)
   FILE_PATH_CANDIDATE.lastIndex = 0
-  for (const match of line.matchAll(FILE_PATH_CANDIDATE)) {
+  for (const match of masked.matchAll(FILE_PATH_CANDIDATE)) {
     const start = match.index
-    if (isWebUrlPath(line, start)) continue
-    const display = stripTrailingSyntax(match[0])
+    if (isWebUrlPath(masked, start)) continue
+    const display = restoreElided(stripTrailingSyntax(match[0]))
     const reference = parseLocation(display)
     if (!reference.path || !isPathReference(reference.path)) continue
     matches.push({

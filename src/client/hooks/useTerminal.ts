@@ -2,7 +2,6 @@ import { useEffect, useRef, useCallback, useLayoutEffect, useState } from 'react
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { WebglAddon } from '@xterm/addon-webgl'
-import { WebLinksAddon } from '@xterm/addon-web-links'
 import { ClipboardAddon, type ClipboardSelectionType, type IClipboardProvider } from '@xterm/addon-clipboard'
 import { SearchAddon } from '@xterm/addon-search'
 import { SerializeAddon } from '@xterm/addon-serialize'
@@ -16,6 +15,7 @@ import { copyText } from '../utils/copyText'
 import { getEffectiveModifier, matchesModifier } from '../utils/device'
 import { bracketedPaste, sanitizeImagePath } from '../utils/paste'
 import { detectFilePaths } from '../lib/filePathDetection'
+import { detectUrls } from '../lib/urlDetection'
 import { collectLinkRows, type LinkRow } from '../lib/terminalLinkRows'
 import { createInputLatencyProbe } from '../lib/inputLatencyProbe'
 
@@ -35,7 +35,6 @@ export function clearSnapshotCache(): void {
 }
 
 // URL regex that matches standard URLs and IP:port patterns
-const URL_REGEX = /https?:\/\/[^\s"'<>]+|\b(?:localhost|\d{1,3}(?:\.\d{1,3}){3}):\d{1,5}(?:\/[^\s"'<>]*)?\b/
 const TRAILING_PUNCTUATION_REGEX = /[.,;:!?]+$/
 const BRACKET_PAIRS: Array<[string, string]> = [
   ['(', ')'],
@@ -109,10 +108,22 @@ const INPUT_LATENCY_REPORT_MS = 30_000
 // TUIs pad their right margin by a cell or two before breaking a long path.
 const HARD_WRAP_EDGE_TOLERANCE = 2
 
-function createFilePathLinkProvider(
+interface JoinedLinkMatch {
+  start: number
+  end: number
+  /** What the link opens; shown by xterm as the link text. */
+  text: string
+}
+
+/**
+ * Links over rows joined into one logical line, so a URL or path that a TUI
+ * broke with a real newline (not xterm's soft wrap) is still one link.
+ */
+function createJoinedLinkProvider<T extends JoinedLinkMatch>(
   terminal: Terminal,
-  activate: (event: MouseEvent, path: string, line?: number, column?: number) => void,
-  hover: (event: MouseEvent, path: string, line?: number, column?: number) => void,
+  detect: (text: string) => T[],
+  activate: (event: MouseEvent, match: T) => void,
+  hover: (event: MouseEvent, match: T) => void,
   leave: () => void
 ): XtermLinkProvider {
   return {
@@ -150,7 +161,7 @@ function createFilePathLinkProvider(
         return [{ lineIndex: segment.index, line, start: segment.start, offset: segment.offset, length: end - segment.start }]
       })
 
-      const matches = detectFilePaths(text)
+      const matches = detect(text)
       if (matches.length === 0) {
         callback(undefined)
         return
@@ -189,9 +200,9 @@ function createFilePathLinkProvider(
         if (!start || !end) return []
         return [{
           range: { start, end },
-          text: match.path,
-          activate: (event: MouseEvent) => activate(event, match.path, match.line, match.column),
-          hover: (event: MouseEvent) => hover(event, match.path, match.line, match.column),
+          text: match.text,
+          activate: (event: MouseEvent) => activate(event, match),
+          hover: (event: MouseEvent) => hover(event, match),
           leave,
         }]
       })
@@ -492,7 +503,7 @@ export function useTerminal({
   const hasLoggedInitRef = useRef(false)
   const fitAddonRef = useRef<FitAddon | null>(null)
   const webglAddonRef = useRef<WebglAddon | null>(null)
-  const webLinksAddonRef = useRef<WebLinksAddon | null>(null)
+  const urlLinkProviderRef = useRef<ReturnType<Terminal['registerLinkProvider']> | null>(null)
   const filePathLinkProviderRef = useRef<ReturnType<Terminal['registerLinkProvider']> | null>(null)
   const linkTooltipRef = useRef<HTMLDivElement | null>(null)
   const searchAddonRef = useRef<SearchAddon | null>(null)
@@ -915,7 +926,7 @@ export function useTerminal({
     let linkOpenedOnMouseDown = false
     let linkOpenedResetTimer: ReturnType<typeof setTimeout> | null = null
 
-    // Link handler with hover/leave callbacks - used for both OSC 8 and WebLinksAddon
+    // Link handler with hover/leave callbacks - used for both OSC 8 and detected URLs
     const linkHandler = {
       activate: (event: MouseEvent, text: string) => {
         // Skip if already opened by mousedown handler (prevents double-open)
@@ -970,27 +981,27 @@ export function useTerminal({
     // Set linkHandler for OSC 8 hyperlinks
     terminal.options.linkHandler = linkHandler
 
-    // WebLinksAddon for auto-detected URLs (pass linkHandler for hover/leave)
-    const webLinksAddon = new WebLinksAddon(
-      (event, uri) => linkHandler.activate(event, uri),
-      {
-        urlRegex: URL_REGEX,
-        hover: (event, text) => linkHandler.hover(event, text),
-        leave: () => linkHandler.leave(),
-      }
-    )
-    terminal.loadAddon(webLinksAddon)
-    webLinksAddonRef.current = webLinksAddon
+    // Auto-detected URLs, joined across TUI-broken rows like file paths.
+    if (typeof terminal.registerLinkProvider === 'function') {
+      urlLinkProviderRef.current = terminal.registerLinkProvider(createJoinedLinkProvider(
+        terminal,
+        detectUrls,
+        (event, match) => linkHandler.activate(event, match.text),
+        (event, match) => linkHandler.hover(event, match.text),
+        () => linkHandler.leave()
+      ))
+    }
 
     if (onFilePathOpenRef.current && typeof terminal.registerLinkProvider === 'function') {
-      const filePathLinkProvider = terminal.registerLinkProvider(createFilePathLinkProvider(
+      const filePathLinkProvider = terminal.registerLinkProvider(createJoinedLinkProvider(
         terminal,
-        (event, path, line, column) => {
+        (text) => detectFilePaths(text).map((match) => ({ ...match, text: match.path })),
+        (event, { path, line, column }) => {
           if (linkOpenedOnMouseDown) return
           event.preventDefault()
           onFilePathOpenRef.current?.(path, line, column)
         },
-        (event, path, line, column) => {
+        (event, { path, line, column }) => {
           hoveredFilePath = { path, line, column }
           const location = line ? `${path}:${line}${column ? `:${column}` : ''}` : path
           showTooltip(event, location, filePathHintRef.current)
@@ -1334,13 +1345,13 @@ export function useTerminal({
         linkTooltipRef.current.remove()
         linkTooltipRef.current = null
       }
-      if (webLinksAddonRef.current) {
+      if (urlLinkProviderRef.current) {
         try {
-          webLinksAddonRef.current.dispose()
+          urlLinkProviderRef.current.dispose()
         } catch {
           // Ignore
         }
-        webLinksAddonRef.current = null
+        urlLinkProviderRef.current = null
       }
       if (filePathLinkProviderRef.current) {
         try {
