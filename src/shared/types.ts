@@ -144,6 +144,49 @@ export interface SystemMetrics {
     swapUsedBytes: number
   } | null
   disks: DiskUsage[] | null
+  /** Bytes per second over physical interfaces; null until two samples exist. */
+  network?: NetworkRate | null
+  /** One entry per NVIDIA GPU; null when the host has none or nvidia-smi failed. */
+  gpus?: GpuReading[] | null
+}
+
+export interface NetworkRate {
+  rxBytesPerSec: number
+  txBytesPerSec: number
+}
+
+export interface GpuReading {
+  index: number
+  name: string
+  utilPercent: number | null
+  memUsedBytes: number | null
+  memTotalBytes: number | null
+  temperatureC: number | null
+  powerW: number | null
+  powerLimitW: number | null
+  coreClockMhz: number | null
+  coreClockMaxMhz: number | null
+  memClockMhz: number | null
+  memClockMaxMhz: number | null
+}
+
+export type MonitorHostSource = 'local' | 'env' | 'manual'
+
+/** A machine the resource monitor samples: this server, or one reached over SSH. */
+export interface MonitorHost {
+  id: string
+  name: string
+  target: string
+  port: number
+  source: MonitorHostSource
+}
+
+export type MonitorHostStatus = 'ok' | 'connecting' | 'error' | 'idle'
+
+export interface MonitorHostState extends MonitorHost {
+  status: MonitorHostStatus
+  error?: string
+  lastSampleAt?: number
 }
 
 export type ServerMessage =
@@ -207,6 +250,8 @@ export type ServerMessage =
   | { type: 'error'; message: string }
   | { type: 'session-peek-result'; sessionId: string; text: string; hash: string }
   | { type: 'system-metrics'; metrics: SystemMetrics }
+  | { type: 'monitor-hosts'; hosts: MonitorHostState[] }
+  | { type: 'host-metrics'; hostId: string; metrics: SystemMetrics }
   | { type: 'kill-failed'; sessionId: string; message: string }
 
 export interface WakeError {

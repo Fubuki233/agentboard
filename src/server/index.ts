@@ -4,6 +4,11 @@ import { createReadStream } from 'node:fs'
 import os from 'node:os'
 import si from 'systeminformation'
 import { createSystemMetricsSampler } from './systemMetrics'
+import { createHostMetricsHub } from './hostMetrics/hub'
+import { createMonitorHostStore } from './hostMetrics/hostStore'
+import { createRemoteHostStream } from './hostMetrics/remoteStream'
+import { createLocalExtras } from './hostMetrics/localExtras'
+import { createSshProbe, registerMonitorHostRoutes } from './hostMetrics/routes'
 import path from 'node:path'
 import fs from 'node:fs/promises'
 import { createInterface } from 'node:readline'
@@ -820,11 +825,13 @@ const systemMetricsSampler = createSystemMetricsSampler({
   cores: () => os.cpus().length,
 })
 let latestSystemMetrics: SystemMetrics | null = null
+const localMetricsExtras = createLocalExtras()
 
 /** Sampling costs a process spawn now and then, so it only runs for an audience. */
 async function publishSystemMetrics() {
   if (sockets.size === 0) return
-  latestSystemMetrics = await systemMetricsSampler.sample()
+  const [base, extras] = await Promise.all([systemMetricsSampler.sample(), localMetricsExtras.sample()])
+  latestSystemMetrics = { ...base, ...extras }
   broadcast({ type: 'system-metrics', metrics: latestSystemMetrics })
 }
 // Owner scope (system user + slot) of every broadcast session, so removals
@@ -2102,6 +2109,27 @@ app.post('/api/notifications/windows/test', async (c) => {
   })
 })
 
+const monitorSshOptions = config.remoteSshOpts.split(/\s+/).filter(Boolean)
+const monitorHostStore = createMonitorHostStore({
+  getAppSetting: (key) => db.getAppSetting(key),
+  setAppSetting: (key, value) => db.setAppSetting(key, value),
+  envHosts: config.remoteHosts,
+  localName: config.hostLabel,
+})
+const hostMetricsHub = createHostMetricsHub({
+  store: monitorHostStore,
+  createStream: (host, handlers) => createRemoteHostStream(host, handlers, { sshOptions: monitorSshOptions }),
+  onMetrics: (hostId, metrics) => broadcast({ type: 'host-metrics', hostId, metrics }),
+  onHosts: (hosts) => broadcast({ type: 'monitor-hosts', hosts }),
+})
+hostMetricsHub.refresh()
+registerMonitorHostRoutes(app, {
+  store: monitorHostStore,
+  states: () => hostMetricsHub.states(),
+  onChange: () => hostMetricsHub.refresh(),
+  probe: createSshProbe(monitorSshOptions),
+})
+
 registerSlotRoutes(app, {
   store: slotStore,
   resolveSystemUser: resolveAllowedSystemUser,
@@ -2911,6 +2939,9 @@ const websocketHandlers = {
       history: visible(agentSessions.history),
     })
     if (latestSystemMetrics) send(ws, { type: 'system-metrics', metrics: latestSystemMetrics })
+    send(ws, { type: 'monitor-hosts', hosts: hostMetricsHub.states() })
+    for (const [hostId, metrics] of hostMetricsHub.latest()) send(ws, { type: 'host-metrics', hostId, metrics })
+    hostMetricsHub.setAudience(sockets.size)
     if (!routedSystemUser) initializePersistentTerminal(ws)
   },
   message(ws: ServerWebSocket<WSData>, message: string | BufferSource) {
@@ -2923,6 +2954,7 @@ const websocketHandlers = {
   close(ws: ServerWebSocket<WSData>) {
     cleanupTerminals(ws)
     sockets.delete(ws)
+    hostMetricsHub.setAudience(sockets.size)
   },
 }
 
@@ -3011,6 +3043,7 @@ async function cleanupAllTerminals() {
   logPoller.stop()
   remotePoller?.stop()
   systemUserPoller?.stop()
+  hostMetricsHub.stopAll()
   db.close()
 }
 
