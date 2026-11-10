@@ -45,12 +45,14 @@ function readGpus(
   mode: GpuMode,
   pick: (gpu: GpuReading) => { percent: number | null; raw: number | null },
   label: (raw: number) => string,
-  options: { withCards?: boolean; cardsLabel?: 'avg' | 'max' } = {}
+  options: { withCards?: boolean; cardsCombine?: 'avg' | 'max' } = {}
 ): MetricReading {
   const picked = gpus.map(pick).filter((entry): entry is { percent: number; raw: number } => entry.percent !== null && entry.raw !== null)
   if (picked.length === 0) return EMPTY
-  const percent = clamp(combine(picked.map((entry) => entry.percent), mode === 'cards' ? 'avg' : mode))
-  const raw = combine(picked.map((entry) => entry.raw), mode === 'cards' ? options.cardsLabel ?? 'avg' : mode)
+  // Per-card mode draws each card itself; the summary number is the mean, or the hottest card for temperature.
+  const summary = mode === 'cards' ? options.cardsCombine ?? 'avg' : mode
+  const percent = clamp(combine(picked.map((entry) => entry.percent), summary))
+  const raw = combine(picked.map((entry) => entry.raw), summary)
   return {
     percent,
     label: label(raw),
@@ -101,7 +103,7 @@ export function readMetric(metrics: SystemMetrics | null, key: MetricKey, gpuMod
       return readGpus(gpus, gpuMode, (gpu) => ({
         percent: gpu.temperatureC === null ? null : clamp((gpu.temperatureC / TEMP_FULL_SCALE_C) * 100),
         raw: gpu.temperatureC,
-      }), (raw) => `${Math.round(raw)}°`, { cardsLabel: 'max' })
+      }), (raw) => `${Math.round(raw)}°`, { cardsCombine: 'max' })
     case 'gpuPower':
       return readGpus(gpus, gpuMode, (gpu) => ({ percent: ratio(gpu.powerW, gpu.powerLimitW), raw: gpu.powerW }), (raw) => `${Math.round(raw)}W`)
     case 'gpuClock':
