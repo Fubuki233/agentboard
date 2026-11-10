@@ -1,5 +1,5 @@
 /**
- * WorkspaceTopBar.tsx - Status counts and the jump to the next waiting session.
+ * WorkspaceTopBar.tsx - Status counts, the jump to the next waiting session and the host monitor.
  */
 import type { Session } from '@shared/types'
 import { BOARD_COLUMNS, groupSessionsByColumn } from '../lib/sessionBoard'
@@ -8,7 +8,8 @@ import { useWorkspaceStore } from '../stores/workspaceStore'
 import { getSessionDisplayName } from '../utils/sessionLabel'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import StatusGlyph from './StatusGlyph'
-import ResourceMeters from './ResourceMeters'
+import HostMeters from './monitor/HostMeters'
+import { useMonitorPrefsStore } from '../stores/monitorPrefsStore'
 import { FolderIcon } from './LocalIcons'
 
 interface WorkspaceTopBarProps {
@@ -25,8 +26,10 @@ export default function WorkspaceTopBar({ sessions, selectedSessionId, onOpen }:
   const toggleFilePanel = useWorkspaceStore((state) => state.toggleFilePanel)
   const groups = groupSessionsByColumn(sessions, unreadIds)
   const next = groups.attention.find((session) => session.id !== selectedSessionId)
+  const placement = useMonitorPrefsStore((state) => state.placement)
 
   return (
+    <>
     <div className="hidden shrink-0 items-center gap-3.5 border-b border-border bg-base px-4 py-2 md:flex" data-testid="workspace-topbar">
       {BOARD_COLUMNS.map((column) => (
         <span key={column} className={`flex items-center gap-1.5 text-xs ${column === 'attention' ? 'font-medium text-approval' : 'text-secondary'}`}>
@@ -41,7 +44,7 @@ export default function WorkspaceTopBar({ sessions, selectedSessionId, onOpen }:
           </button>
         )}
       </div>
-      <ResourceMeters />
+      {placement === 'topbar' && <HostMeters sessions={sessions} selectedSessionId={selectedSessionId} />}
       {view === 'terminal' && (
         <button
           type="button"
@@ -55,5 +58,11 @@ export default function WorkspaceTopBar({ sessions, selectedSessionId, onOpen }:
         </button>
       )}
     </div>
+    {placement === 'strip' && (
+      <div className="hidden shrink-0 items-center border-b border-border bg-surface/40 px-3 py-1 md:flex" data-testid="monitor-strip">
+        <HostMeters sessions={sessions} selectedSessionId={selectedSessionId} variant="strip" />
+      </div>
+    )}
+    </>
   )
 }

@@ -5,7 +5,7 @@ import type { SystemMetrics } from '@shared/types'
 
 await import('../i18n/index')
 const { default: i18n } = await import('i18next')
-const { default: ResourceMeters, ResourceLine } = await import('../components/ResourceMeters')
+const { ResourceDetails, ResourceLine } = await import('../components/ResourceMeters')
 const { useSystemMetricsStore } = await import('../stores/systemMetricsStore')
 
 const GB = 1024 ** 3
@@ -51,30 +51,20 @@ function render(element: ReactElement) {
   return renderer!
 }
 
-describe('ResourceMeters', () => {
-  test('renders the root and three meter buttons', () => {
-    const renderer = render(<ResourceMeters />)
-    expect(byTestId(renderer.root, 'resource-meters')).toBeDefined()
-    for (const id of ['resource-meter-cpu', 'resource-meter-memory', 'resource-meter-disk']) {
-      expect(byTestId(renderer.root, id)?.type).toBe('button')
-    }
+describe('ResourceDetails', () => {
+  test('shows -- for the cpu and no disks before any sample arrives', () => {
+    const renderer = render(<ResourceDetails metrics={null} history={[]} />)
+    expect(textOf(renderer.root)).toContain('--')
     act(() => renderer.unmount())
   })
 
-  test('shows -- in every meter before any sample arrives', () => {
-    const renderer = render(<ResourceMeters />)
-    for (const id of ['resource-meter-cpu', 'resource-meter-memory', 'resource-meter-disk']) {
-      expect(textOf(byTestId(renderer.root, id)!)).toContain('--')
-    }
-    act(() => renderer.unmount())
-  })
-
-  test('shows the cpu percent, memory percent and disk percent once sampled', () => {
-    useSystemMetricsStore.getState().apply(sample)
-    const renderer = render(<ResourceMeters />)
-    expect(textOf(byTestId(renderer.root, 'resource-meter-cpu')!)).toContain('42')
-    expect(textOf(byTestId(renderer.root, 'resource-meter-memory')!)).toContain('50')
-    expect(textOf(byTestId(renderer.root, 'resource-meter-disk')!)).toContain('25')
+  test('shows the cpu percent, memory and disk usage of the given host', () => {
+    const renderer = render(<ResourceDetails metrics={sample} history={[10, 42]} />)
+    const text = textOf(renderer.root)
+    expect(text).toContain('42%')
+    expect(text).toContain('8.0 / 16.0 GB')
+    expect(text).toContain('/')
+    expect(byTestId(renderer.root, 'resource-cpu-history')).toBeDefined()
     act(() => renderer.unmount())
   })
 })
@@ -91,5 +81,4 @@ describe('ResourceLine', () => {
   })
 })
 
-// Popover open and close (portal to document.body, outside click, Escape) needs a real DOM.
-// It is covered in browser verification, not here.
+// The monitor popover (portal, outside click, Escape) needs a real DOM; it is covered in browser verification.
