@@ -1,13 +1,10 @@
 /**
- * ResourceMeters.tsx - CPU, memory and disk gauges with a detail popover.
+ * ResourceMeters.tsx - CPU, memory and disk detail for one host, and the phone drawer line.
  */
-import { useEffect, useRef, useState } from 'react'
-import { createPortal } from 'react-dom'
 import type { DiskUsage, SystemMetrics } from '@shared/types'
 import { CPU_HISTORY_LENGTH, useSystemMetricsStore } from '../stores/systemMetricsStore'
 import { formatGb, meterTone, percentOf, primaryDisk, type MeterTone } from '../lib/systemMetrics'
 import { useAppTranslation } from '../i18n/useAppTranslation'
-import { useEscapeToClose } from '../hooks/useEscapeToClose'
 
 const BAR_CLASS: Record<MeterTone, string> = {
   normal: 'bg-accent',
@@ -22,8 +19,6 @@ const VALUE_CLASS: Record<MeterTone, string> = {
   danger: 'font-medium text-danger',
   empty: 'text-muted',
 }
-
-const POPOVER_GAP = 4
 
 function readings(metrics: SystemMetrics | null) {
   const disk = primaryDisk(metrics?.disks ?? null)
@@ -85,7 +80,13 @@ function CpuHistory({ history }: { history: number[] }) {
   )
 }
 
-function ResourceDetails({ metrics, history }: { metrics: SystemMetrics | null; history: number[] }) {
+export function ResourceDetails({ metrics, history, title, showRefresh = true }: {
+  metrics: SystemMetrics | null
+  history: number[]
+  /** Heading; defaults to the generic "System resources". */
+  title?: string
+  showRefresh?: boolean
+}) {
   const { t } = useAppTranslation()
   const memory = metrics?.memory ?? null
   const memoryPercent = memory ? percentOf(memory.usedBytes, memory.totalBytes) : null
@@ -94,7 +95,7 @@ function ResourceDetails({ metrics, history }: { metrics: SystemMetrics | null; 
   return (
     <div className="space-y-3.5">
       <div className="flex items-center justify-between">
-        <span className="text-sm font-medium text-primary">{t('workspace.resources.title')}</span>
+        <span className="text-sm font-medium text-primary">{title ?? t('workspace.resources.title')}</span>
         {cpu && <span className="text-xs text-muted">{t('workspace.resources.cores', { count: cpu.cores })}</span>}
       </div>
       <section className="space-y-1.5">
@@ -134,69 +135,7 @@ function ResourceDetails({ metrics, history }: { metrics: SystemMetrics | null; 
           <div className="text-xs text-muted">--</div>
         )}
       </section>
-      <div className="text-xs text-muted">{t('workspace.resources.refresh')}</div>
-    </div>
-  )
-}
-
-export default function ResourceMeters() {
-  const { t } = useAppTranslation()
-  const metrics = useSystemMetricsStore((state) => state.metrics)
-  const history = useSystemMetricsStore((state) => state.cpuHistory)
-  const [anchor, setAnchor] = useState<DOMRect | null>(null)
-  const rootRef = useRef<HTMLDivElement>(null)
-  const popoverRef = useRef<HTMLDivElement>(null)
-  const open = anchor !== null
-  useEscapeToClose(open, () => setAnchor(null))
-
-  useEffect(() => {
-    if (!open) return
-    const close = (event: MouseEvent) => {
-      const target = event.target as Node
-      if (!rootRef.current?.contains(target) && !popoverRef.current?.contains(target)) setAnchor(null)
-    }
-    document.addEventListener('mousedown', close)
-    return () => document.removeEventListener('mousedown', close)
-  }, [open])
-
-  const toggle = () => setAnchor(open ? null : rootRef.current?.getBoundingClientRect() ?? null)
-  const values = readings(metrics)
-  const meters = [
-    { key: 'cpu', label: t('workspace.resources.cpu'), percent: values.cpu },
-    { key: 'memory', label: t('workspace.resources.memory'), percent: values.memory },
-    { key: 'disk', label: t('workspace.resources.disk'), percent: values.disk },
-  ]
-
-  return (
-    <div ref={rootRef} data-testid="resource-meters" className={`flex shrink-0 items-center gap-1 rounded-md px-1 ${open ? 'bg-hover' : ''}`}>
-      {meters.map(({ key, label, percent }) => (
-        <button
-          key={key}
-          type="button"
-          data-testid={`resource-meter-${key}`}
-          aria-expanded={open}
-          onClick={toggle}
-          className="flex items-center gap-1.5 rounded px-1.5 py-0.5 text-[11px] hover:bg-hover"
-        >
-          <span className="text-secondary">{label}</span>
-          <span className="hidden xl:block">
-            <Bar percent={percent} />
-          </span>
-          <span className={`tabular-nums ${VALUE_CLASS[meterTone(percent)]}`}>{formatPercent(percent)}</span>
-        </button>
-      ))}
-      {anchor &&
-        createPortal(
-          <div
-            ref={popoverRef}
-            data-testid="resource-popover"
-            className="fixed z-[80] w-[340px] rounded-xl border-[1.5px] border-border bg-elevated px-3.5 py-3 shadow-2xl"
-            style={{ right: Math.max(8, window.innerWidth - anchor.right), top: anchor.bottom + POPOVER_GAP }}
-          >
-            <ResourceDetails metrics={metrics} history={history} />
-          </div>,
-          document.body
-        )}
+      {showRefresh && <div className="text-xs text-muted">{t('workspace.resources.refresh')}</div>}
     </div>
   )
 }

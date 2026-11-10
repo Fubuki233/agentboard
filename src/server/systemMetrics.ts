@@ -10,7 +10,7 @@ const SOURCE_TIMEOUT_MS = 5_000
 const IGNORED_TYPES = new Set(['overlay', 'tmpfs', 'devtmpfs', 'squashfs'])
 const IGNORED_MOUNTS = ['/usr/lib', '/boot/efi', '/snap', '/run', '/sys', '/proc', '/dev']
 
-interface RawDisk {
+export interface RawDisk {
   fs: string
   type: string
   mount: string
