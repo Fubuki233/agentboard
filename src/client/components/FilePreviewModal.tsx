@@ -5,6 +5,7 @@ import { DownloadIcon, FileIcon, FolderIcon, XCloseIcon } from './LocalIcons'
 import MarkdownDocumentContent from './MarkdownDocumentContent'
 import FilePathInput from './FilePathInput'
 import { appPath } from '../lib/basePath'
+import { useDraggableDialog } from '../hooks/useDraggableDialog'
 
 const MonacoFilePreview = lazy(() => import('./MonacoFilePreview'))
 
@@ -93,6 +94,7 @@ export default function FilePreviewModal({
   onShowInFileManager,
 }: FilePreviewModalProps) {
   const { t } = useAppTranslation()
+  const drag = useDraggableDialog<HTMLDivElement>()
   const onOpenDirectoryRef = useRef(onOpenDirectory)
   onOpenDirectoryRef.current = onOpenDirectory
   const [resolvedPath, setResolvedPath] = useState<string | null>(path.startsWith('/') ? path : null)
@@ -244,8 +246,17 @@ export default function FilePreviewModal({
         if (event.target === event.currentTarget) onClose()
       }}
     >
-      <div className="flex h-[100dvh] w-full max-w-5xl flex-col overflow-hidden border-0 bg-elevated shadow-2xl sm:h-[min(92dvh,900px)] sm:rounded-lg sm:border">
-        <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:gap-3 md:px-4 md:py-3">
+      <div
+        ref={drag.dialogRef}
+        style={drag.dialogStyle}
+        data-testid="file-preview-dialog"
+        className="flex h-[100dvh] w-full max-w-5xl flex-col overflow-hidden border-0 bg-elevated shadow-2xl sm:h-[min(92dvh,900px)] sm:rounded-lg sm:border"
+      >
+        <div
+          className={`flex shrink-0 items-center gap-2 border-b border-border px-3 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:cursor-grab sm:touch-none sm:gap-3 md:px-4 md:py-3 ${drag.dragging ? 'select-none sm:cursor-grabbing' : ''}`}
+          data-testid="file-preview-drag-handle"
+          {...drag.handleProps}
+        >
           <FileIcon width={17} height={17} className="text-accent" aria-hidden="true" />
           <div className="min-w-0 flex-1">
             <h2 id="file-preview-title" className="truncate text-sm font-semibold text-primary" title={resolvedName}>

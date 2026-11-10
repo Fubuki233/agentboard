@@ -2,8 +2,11 @@
  * useFileViewer.tsx - Opens file previews and the file manager for a session.
  * A file link shows only its preview; the manager opens on request, at the
  * file's own folder even when that lies outside the session's project.
+ * The dialogs render into document.body, so a split pane (whose layout makes
+ * it the containing block of fixed children) cannot clip them to its bounds.
  */
 import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import type { Session } from '@shared/types'
 import type { FilePreviewTarget } from '../components/FilePreviewModal'
 
@@ -61,5 +64,9 @@ export function useFileViewer(session: Session | null, systemUser: string, fallb
     </Suspense>
   ) : null
 
-  return { openPreview, openManager, viewer }
+  return { openPreview, openManager, viewer: viewer && portalToBody(viewer) }
+}
+
+function portalToBody(node: ReactNode): ReactNode {
+  return typeof document === 'undefined' ? node : createPortal(node, document.body)
 }
