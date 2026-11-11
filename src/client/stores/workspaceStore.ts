@@ -1,6 +1,7 @@
 /**
  * workspaceStore.ts - Desktop workspace view, sidebar state and terminal panes.
  * `panes` mirrors Dockview's open tabs; `dockLayout` is how they are arranged.
+ * Both are saved per identity by workspaceLayoutScope, the rest here.
  */
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
@@ -75,12 +76,11 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       name: 'agentboard-workspace',
       version: 2,
       storage: createJSONStorage(() => safeStorage),
-      partialize: ({ view, panes, sidebarCollapsed, filePanelOpen, dockLayout }) => ({
+      // Panes and the dock layout belong to one identity; workspaceLayoutScope saves them.
+      partialize: ({ view, sidebarCollapsed, filePanelOpen }) => ({
         view,
-        panes,
         sidebarCollapsed,
         filePanelOpen,
-        dockLayout,
       }),
       // v0 stored fixed slots with nulls; v0 and v1 had separate multi and single views.
       migrate: (persisted, version) => {

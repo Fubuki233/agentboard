@@ -11,6 +11,7 @@ import {
 } from '../lib/auth'
 import { disconnectWebSocket } from '../hooks/useWebSocket'
 import { useSettingsStore } from '../stores/settingsStore'
+import { enterWorkspaceLayout } from '../stores/workspaceLayoutScope'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import LanguageSelect from './LanguageSelect'
 import SlotPicker, { slotDisplayName } from './SlotPicker'
@@ -116,6 +117,12 @@ export default function AuthGate() {
     void refresh()
   }, [refresh])
 
+  // Each identity keeps its own terminal layout; load it before the workspace mounts.
+  const enterSlot = useCallback((slot: WorkspaceSlot) => {
+    enterWorkspaceLayout(activeSystemUser, slot.id)
+    setSlotState({ kind: 'selected', slot })
+  }, [activeSystemUser])
+
   useEffect(() => {
     if (gateState !== 'authenticated' || slotState.kind !== 'checking') return
     const storedSlot = getSelectedSlot()
@@ -130,7 +137,7 @@ export default function AuthGate() {
         if (cancelled) return
         const slot = slots.find((item) => item.id === storedSlot)
         if (slot) {
-          setSlotState({ kind: 'selected', slot })
+          enterSlot(slot)
         } else {
           clearSelectedSlot()
           setSlotState({ kind: 'picking' })
@@ -142,7 +149,7 @@ export default function AuthGate() {
     return () => {
       cancelled = true
     }
-  }, [activeSystemUser, gateState, slotState.kind])
+  }, [activeSystemUser, enterSlot, gateState, slotState.kind])
 
   useEffect(() => {
     const handleAuthRequired = () => {
@@ -285,7 +292,7 @@ export default function AuthGate() {
         systemUser={activeSystemUser}
         onSelect={(slot) => {
           setSelectedSlot(slot.id)
-          setSlotState({ kind: 'selected', slot })
+          enterSlot(slot)
         }}
         onSignOut={status?.required ? handleSignOut : undefined}
       />

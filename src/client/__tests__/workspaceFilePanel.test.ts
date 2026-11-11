@@ -48,7 +48,7 @@ describe('persistence', () => {
     state: ReturnType<typeof useWorkspaceStore.getState>
   ) => Record<string, unknown>
 
-  test('persists view, panes, sidebar, file panel and dock layout', () => {
+  test('persists view, sidebar and file panel; panes and dock layout are saved per identity', () => {
     const persisted = partialize({
       ...useWorkspaceStore.getInitialState(),
       view: 'board',
@@ -59,10 +59,8 @@ describe('persistence', () => {
     })
     expect(persisted).toEqual({
       view: 'board',
-      panes: ['a'],
       sidebarCollapsed: true,
       filePanelOpen: true,
-      dockLayout: { panels: ['a'] },
     })
   })
 
