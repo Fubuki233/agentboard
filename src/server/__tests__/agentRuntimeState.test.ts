@@ -84,6 +84,17 @@ describe('AgentRuntimeState', () => {
     expect(state.backgroundWork(session({}))).toBe(false)
   })
 
+  test('a Claude waiting status is a dialog waiting on the user', async () => {
+    const waiting = claudeState('waiting')
+    await waiting.refresh([])
+    expect(waiting.awaitingUser(session({}))).toBe(true)
+    const busy = claudeState('busy', 2)
+    await busy.refresh([])
+    expect(busy.awaitingUser(session({}))).toBe(false)
+    expect(busy.awaitingUser(session({ agentSessionId: 'other' }))).toBeUndefined()
+    expect(busy.awaitingUser(session({ agentType: 'codex' }))).toBeUndefined()
+  })
+
   test('cannot tell for unknown, remote or unmatched sessions', async () => {
     const state = claudeState('shell')
     await state.refresh([])

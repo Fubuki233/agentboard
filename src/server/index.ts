@@ -711,6 +711,7 @@ function turnLogPath(session: Session): string | null {
 const turnStatus = new TurnLogStatus({
   logPath: turnLogPath,
   turn: (logPath) => turnCompletions.turn(logPath),
+  awaitingUser: (session) => agentRuntime.awaitingUser(session),
 })
 
 /** Overlays log-based and Enter-forced status on freshly inferred sessions. */

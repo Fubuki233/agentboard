@@ -192,3 +192,40 @@ describe('TurnLogStatus', () => {
     expect(result[1]?.status).toBe('working') // Open, recent turn
   })
 })
+
+describe('TurnLogStatus with the agent report', () => {
+  const session: Session = {
+    id: 'session-1', name: 's', tmuxWindow: 'w:0', projectPath: '/tmp/p', status: 'working',
+    lastActivity: new Date().toISOString(), createdAt: new Date().toISOString(), source: 'managed',
+  }
+  const openTurn = () => ({ open: true, writtenAt: Date.now() })
+
+  test('an open dialog is permission even when the pane saw nothing', () => {
+    const tracker = new TurnLogStatus({ logPath: () => '/tmp/log', turn: openTurn, awaitingUser: () => true })
+    expect(tracker.apply([session])[0]?.status).toBe('permission')
+  })
+
+  test('prompt-like text the agent does not report is not permission', () => {
+    const tracker = new TurnLogStatus({ logPath: () => '/tmp/log', turn: openTurn, awaitingUser: () => false })
+    expect(tracker.apply([{ ...session, status: 'permission' }])[0]?.status).toBe('working')
+  })
+
+  test('without a report the pane still decides', () => {
+    const tracker = new TurnLogStatus({ logPath: () => '/tmp/log', turn: openTurn, awaitingUser: () => undefined })
+    expect(tracker.apply([{ ...session, status: 'permission' }])[0]?.status).toBe('permission')
+  })
+
+  test('sessions without a turn log follow the report too', () => {
+    const tracker = new TurnLogStatus({ logPath: () => null, turn: () => null, awaitingUser: () => true })
+    expect(tracker.apply([{ ...session, status: 'waiting' }])[0]?.status).toBe('permission')
+  })
+
+  test('a later poll picks up the report without a new pane capture', () => {
+    let awaiting: boolean | undefined = false
+    const tracker = new TurnLogStatus({ logPath: () => '/tmp/log', turn: openTurn, awaitingUser: () => awaiting })
+    tracker.apply([session])
+    awaiting = true
+    expect(tracker.resolve(session)).toBe('permission')
+  })
+})
+

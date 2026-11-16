@@ -29,6 +29,11 @@ export interface TurnLogStatusOptions {
   /** Local turn log of a session, or null when it has none. */
   logPath: (session: Session) => string | null
   turn: (logPath: string) => TurnSnapshot | null
+  /**
+   * Whether the agent itself reports a dialog waiting on the user; undefined
+   * when it does not say. It replaces the guess made from the pane.
+   */
+  awaitingUser?: (session: Session) => boolean | undefined
 }
 
 export class TurnLogStatus {
@@ -44,7 +49,8 @@ export class TurnLogStatus {
       live.add(session.id)
       if (!this.options.logPath(session)) {
         this.paneStatus.delete(session.id)
-        return session
+        const status = this.withAgentReport(session, session.status)
+        return status === session.status ? session : { ...session, status }
       }
       this.paneStatus.set(session.id, session.status)
       const status = this.resolve(session, now)
@@ -66,10 +72,19 @@ export class TurnLogStatus {
     return turn ? session.backgroundWork === true && !turn.open : session.backgroundOnly === true
   }
 
+  /** The pane's guess, corrected by what the agent reports about open dialogs. */
+  private withAgentReport(session: Session, paneStatus: SessionStatus): SessionStatus {
+    const awaiting = this.options.awaitingUser?.(session)
+    if (awaiting === true) return 'permission'
+    // The pane matched prompt-like text the agent says is not an open dialog
+    if (awaiting === false && paneStatus === 'permission') return 'waiting'
+    return paneStatus
+  }
+
   /** Status of a registry session, from its log and its last pane status. */
   resolve(session: Session, now = Date.now()): SessionStatus {
     const logPath = this.options.logPath(session)
-    const paneStatus = this.paneStatus.get(session.id) ?? session.status
+    const paneStatus = this.withAgentReport(session, this.paneStatus.get(session.id) ?? session.status)
     return logPath
       ? resolveTurnStatus(paneStatus, this.options.turn(logPath), now, session.backgroundWork === true)
       : paneStatus

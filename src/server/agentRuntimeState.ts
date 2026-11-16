@@ -1,7 +1,8 @@
 // agentRuntimeState.ts - Background work reported by the agents' own local state.
 //
 // Claude Code keeps one JSON file per live session whose status becomes "shell"
-// when its turn is over but background commands or subagents are still running.
+// when its turn is over but background commands or subagents are still running,
+// and "waiting" while a dialog (a permission prompt, a question) waits on the user.
 // Codex has no such file, so a subagent counts as running while its own rollout
 // has an open turn. Anything unknown here falls back to the pane footer.
 import fs from 'node:fs/promises'
@@ -125,6 +126,15 @@ export class AgentRuntimeState {
       return status === undefined ? undefined : status === 'shell'
     }
     return undefined
+  }
+
+  /** True or false when the agent says whether a dialog waits on the user; undefined when it cannot tell. */
+  awaitingUser(session: Session): boolean | undefined {
+    const id = session.agentSessionId?.trim()
+    if (session.remote || !id) return undefined
+    if (session.agentType !== 'claude' && session.agentType !== 'claude-rp') return undefined
+    const status = this.claudeStatuses.get(id)
+    return status === undefined ? undefined : status === 'waiting'
   }
 
   private async readClaudeStatuses(): Promise<Map<string, string>> {
