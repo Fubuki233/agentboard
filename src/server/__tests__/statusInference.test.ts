@@ -367,3 +367,23 @@ describe('view input hold', () => {
     expect(poll(idle.nextCache, prompt, 2_000, 1_500).status).toBe('permission')
   })
 })
+
+describe('blocking menus', () => {
+  const menu = ['Do you want to proceed?', '❯ 1. Yes', '  2. No', 'Esc to cancel']
+  test('a dialog stays permission while a subagent timer ticks below it', () => {
+    let prev: PaneCacheState | undefined
+    const statuses: string[] = []
+    for (let second = 0; second < 4; second++) {
+      const result = inferSessionStatus({
+        prev,
+        next: { content: [...menu, `  ◯ reviewer  Checking… 1m ${second}s`].join('\n'), width: 80, height: 24 },
+        now: second * 2000,
+        workingGracePeriodMs: 4000,
+      })
+      statuses.push(result.status)
+      prev = result.nextCache
+    }
+    expect(statuses).toEqual(['permission', 'permission', 'permission', 'permission'])
+  })
+})
+

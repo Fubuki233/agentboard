@@ -701,8 +701,9 @@ describe('enrichSessionsWithStatus', () => {
     ])
     enrichSessionsWithStatus(sessions, captures2, 10000, 4000)
 
-    // The content changed from 'initial' to the prompt, so this is 'working'
-    expect(sessions[0].status).toBe('working')
+    // An open dialog blocks all output, so it counts at once even though the
+    // screen just changed
+    expect(sessions[0].status).toBe('permission')
 
     // Third call — same permission prompt, unchanged, grace expired
     const captures3 = new Map([

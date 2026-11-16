@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test'
 import { detectsPermissionPrompt } from '../SessionManager'
+import { detectsBlockingMenu } from '../statusInference'
 
 describe('detectsPermissionPrompt', () => {
   test('matches prompts even with ansi escapes', () => {
@@ -51,4 +52,52 @@ describe('detectsPermissionPrompt', () => {
 
     expect(detectsPermissionPrompt(content)).toBe(true)
   })
+
+  test('matches a menu whose first option is far above the hint', () => {
+    const content = [
+      ' ☐ Naming',
+      '',
+      'Which one should I build?',
+      '',
+      '❯ 1. A side panel',
+      '     Lists subagents with Chinese task names',
+      '  2. Translate to English',
+      '     Calls a small model per spawn',
+      '  3. Pinyin',
+      '     No model call, harder to read',
+      '  4. Type something.',
+      '──────────────────────────',
+      '  5. Chat about this',
+      '',
+      'Enter to select · ↑/↓ to navigate · Esc to cancel',
+    ].join('\n')
+    expect(detectsPermissionPrompt(content)).toBe(true)
+  })
 })
+
+describe('detectsBlockingMenu', () => {
+  test('a hint line at the bottom is an open dialog', () => {
+    expect(detectsBlockingMenu('Do you want to proceed?\n❯ 1. Yes\n  2. No\n\nEsc to cancel · Tab to amend')).toBe(true)
+  })
+
+  test('background rows under the dialog do not hide it', () => {
+    const content = ['❯ 1. Yes', '  2. No', 'Esc to cancel', '  ◯ reviewer  Checking… 1m 2s'].join('\n')
+    expect(detectsBlockingMenu(content)).toBe(true)
+  })
+
+  test('hint text quoted above the input box is not a dialog', () => {
+    const content = [
+      '● Press Esc to cancel the menu.',
+      '──────────────',
+      '❯ ',
+      '──────────────',
+      '  ⏵⏵ auto mode on · esc to interrupt',
+    ].join('\n')
+    expect(detectsBlockingMenu(content)).toBe(false)
+  })
+
+  test('the working footer is not a dialog', () => {
+    expect(detectsBlockingMenu('✽ Flowing… (59s)\n──────\n❯ \n──────\n  esc to interrupt')).toBe(false)
+  })
+})
+

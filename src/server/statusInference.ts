@@ -55,8 +55,28 @@ export function detectsBackgroundWork(content: string): boolean {
   return BACKGROUND_WORK_PATTERN.test(footer) || SUBAGENT_ROW_PATTERN.test(footer)
 }
 
+// Claude Code's choice dialogs (permissions, AskUserQuestion) end with a key hint.
+// Option descriptions push a menu's first option well above the last ten lines.
+const MENU_HINT_PATTERN = /\b(?:esc to cancel|enter to select)\b|↑\/↓ to navigate/i
+const MENU_HINT_LINES = 6
+
+/**
+ * True when an open choice dialog sits at the bottom of the screen. Nothing else
+ * draws while it is open, so it outranks changes such as ticking subagent timers.
+ * A hint line followed by the input box is quoted transcript text instead.
+ */
+export function detectsBlockingMenu(content: string): boolean {
+  const lines = stripAnsi(content)
+    .split('\n')
+    .filter((line) => line.trim() !== '')
+    .slice(-MENU_HINT_LINES)
+  const hint = lines.findLastIndex((line) => MENU_HINT_PATTERN.test(line))
+  return hint !== -1 && !lines.slice(hint + 1).some((line) => INPUT_BOX_RULE.test(line))
+}
+
 // Detects if terminal content shows a permission prompt
 export function detectsPermissionPrompt(content: string): boolean {
+  if (detectsBlockingMenu(content)) return true
   const cleaned = stripAnsi(content)
   // Focus on the last ~10 lines where active prompts appear at the bottom
   // Narrow window avoids false positives from permission text quoted in earlier output
@@ -217,6 +237,7 @@ export function inferSessionStatus(args: InferSessionStatusArgs): InferSessionSt
   const { content, width, height } = next
 
   const hasPermissionPrompt = detectsPermissionPrompt(paneOutput(content))
+  const hasBlockingMenu = detectsBlockingMenu(paneOutput(content))
 
   // Determine if content has meaningfully changed
   let contentChanged = false
@@ -256,6 +277,7 @@ export function inferSessionStatus(args: InferSessionStatusArgs): InferSessionSt
   const status = pickStatus({
     contentChanged,
     hasPermissionPrompt,
+    hasBlockingMenu,
     firstSight: prev === undefined,
     inGracePeriod: hasEverChanged && now - lastChanged < workingGracePeriodMs,
     holdWorking,
@@ -276,13 +298,15 @@ export function inferSessionStatus(args: InferSessionStatusArgs): InferSessionSt
 function pickStatus(signals: {
   contentChanged: boolean
   hasPermissionPrompt: boolean
+  hasBlockingMenu: boolean
   firstSight: boolean
   inGracePeriod: boolean
   holdWorking: boolean
 }): SessionStatus {
   // If no previous content, assume waiting (just started monitoring)
   if (signals.firstSight && !signals.hasPermissionPrompt) return 'waiting'
-  // Working takes precedence over permission prompts
+  if (signals.hasBlockingMenu) return 'permission'
+  // Working takes precedence over prompts quoted in streaming output
   if (signals.contentChanged) return 'working'
   if (signals.hasPermissionPrompt) return 'permission'
   // Grace period: stay "working" if content changed recently

@@ -756,26 +756,15 @@ const completionEvents = new CompletionEventBroker({
   },
 })
 
-const completionsAwaitingBackground = new Set<string>()
-
 function pollTurnLogs(): void {
   const liveLogs = new Set<string>()
   for (const session of registry.getAll()) {
     const logPath = turnLogPath(session)
     if (!logPath) continue
     liveLogs.add(logPath)
-    const turnEnded = turnCompletions.poll(logPath) > 0
-    // A turn that leaves commands running isn't finished until they are. If the
-    // agent reopens a turn once they exit, that turn's own end reports instead.
-    if (turnEnded && session.backgroundWork) {
-      completionsAwaitingBackground.add(session.id)
-    } else if (
-      turnEnded ||
-      (completionsAwaitingBackground.has(session.id) &&
-        !session.backgroundWork &&
-        !turnCompletions.turn(logPath)?.open)
-    ) {
-      completionsAwaitingBackground.delete(session.id)
+    // The reply is ready when the turn ends, even with background work still
+    // running; if that work later wakes the agent, the new turn reports again.
+    if (turnCompletions.poll(logPath) > 0) {
       completionEvents.recordCompletion(
         session,
         getSessionSystemUser(session, config.localSystemUser)
