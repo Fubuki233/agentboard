@@ -268,6 +268,8 @@ export type ClientMessage =
       rows?: number
     }
   | { type: 'terminal-detach'; sessionId: string }
+  /** Frees a pane's terminal; the message names it with `channel`. */
+  | { type: 'terminal-channel-close' }
   | {
       type: 'terminal-input'
       sessionId: string
@@ -324,5 +326,13 @@ export interface DiagnosticMeta {
 export type ServerMessageWithDiagnostics = ServerMessage & DiagnosticMeta
 
 // Typed function signatures for client-side messaging
+/**
+ * Names which terminal on a shared connection a message is for. Each terminal
+ * pane is a channel; messages without one belong to the page's own terminal.
+ */
+export type TerminalChannel = { channel?: string }
+export type ClientEnvelope = ClientMessage & TerminalChannel
+export type ServerEnvelope = ServerMessage & TerminalChannel
+
 export type SendClientMessage = (message: ClientMessage) => void
 export type SubscribeServerMessage = (listener: (message: ServerMessage) => void) => () => void

@@ -30,7 +30,7 @@
  * - Resume delay (waits for iOS to restore network before first connect attempt)
  */
 import { useEffect, useMemo } from 'react'
-import type { ClientMessage, SendClientMessage, ServerMessage, ServerMessageWithDiagnostics } from '@shared/types'
+import type { SendClientMessage, ServerMessage, ServerMessageWithDiagnostics, ClientEnvelope, ServerEnvelope } from '@shared/types'
 import type { ConnectionStatus } from '../stores/sessionStore'
 import { useSessionStore } from '../stores/sessionStore'
 import { clientLog } from '../utils/clientLog'
@@ -38,9 +38,10 @@ import { getAuthStatus, notifyAuthRequired } from '../lib/auth'
 import { useSettingsStore } from '../stores/settingsStore'
 import { appPath } from '../lib/basePath'
 import { getSelectedSlot } from '../lib/workspaceSlot'
-import { connectGate } from '../lib/connectGate'
 
 type MessageListener = (message: ServerMessage) => void
+/** Diagnostics every terminal answers, its panes' channels included. */
+const EVERY_CHANNEL_TYPES = new Set<string>(['terminal-debug-dump-request'])
 
 type StatusListener = (
   status: ConnectionStatus,
@@ -108,12 +109,11 @@ const RESUME_SETTLE_MS = 750
 const STALL_THRESHOLD = 4
 const STALL_COOLDOWN_MS = 5_000
 
-/** Every connection that is trying to stay connected. */
-const managers = new Set<WebSocketManager>()
-
 export class WebSocketManager {
   private ws: WebSocket | null = null
   private listeners = new Set<MessageListener>()
+  /** Pane terminals sharing this connection, by channel name. */
+  private channelListeners = new Map<string, Set<MessageListener>>()
   private statusListeners = new Set<StatusListener>()
   private status: ConnectionStatus = 'connecting'
   private error: string | null = null
@@ -186,15 +186,7 @@ export class WebSocketManager {
     this.manualClose = false
     this.clearConnectTimer()
     this.setStatus('connecting')
-    managers.add(this)
-    connectGate.request(this, () => this.openSocket())
-  }
 
-  private openSocket() {
-    if (this.manualClose) {
-      connectGate.release(this)
-      return
-    }
     const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
     const selectedSystemUser = useSettingsStore.getState().selectedSystemUser
     const selectedSlot = getSelectedSlot()
@@ -246,7 +238,6 @@ export class WebSocketManager {
       clientLog('ws_onopen', this.wsSnap(), 'info')
       this.openedSockets.add(ws)
       this.clearConnectTimer()
-      connectGate.release(this)
       this.reconnectAttempts = 0
       this.consecutiveFailures = 0
       this.connectionEpoch += 1
@@ -254,8 +245,6 @@ export class WebSocketManager {
       this.leakedSockets.delete(ws)
       this.setStatus('connected')
       this.startHeartbeat()
-      // The server is reachable again, so connections still backing off need not wait.
-      for (const other of managers) if (other !== this) other.retryNow()
     }
 
     ws.onmessage = (event) => {
@@ -288,7 +277,15 @@ export class WebSocketManager {
           }
           return
         }
+        const { channel } = parsed as ServerEnvelope
+        if (channel !== undefined) {
+          this.channelListeners.get(channel)?.forEach((listener) => listener(parsed))
+          return
+        }
         this.listeners.forEach((listener) => listener(parsed))
+        if (EVERY_CHANNEL_TYPES.has(parsed.type)) {
+          this.channelListeners.forEach((listeners) => listeners.forEach((listener) => listener(parsed)))
+        }
       } catch {
         // Ignore malformed payloads
       }
@@ -310,7 +307,6 @@ export class WebSocketManager {
       }
       clientLog('ws_onclose', { code: e.code, reason: e.reason, clean: e.wasClean, ...this.wsSnap() }, 'info')
       this.clearConnectTimer()
-      connectGate.release(this)
       this.cancelVerify()
       this.consecutiveFailures += 1
       this.ws = null
@@ -366,19 +362,7 @@ export class WebSocketManager {
       this.reconnectTimer = null
     }
     this.destroySocket()
-    connectGate.release(this)
-    managers.delete(this)
     this.setStatus('disconnected')
-  }
-
-  /** Skips a pending backoff wait, once another connection has reached the server. */
-  retryNow() {
-    if (this.reconnectTimer === null || this.manualClose || this.isHidden()) return
-    window.clearTimeout(this.reconnectTimer)
-    this.reconnectTimer = null
-    this.reconnectAttempts = 0
-    clientLog('ws_retry_now', this.wsSnap())
-    this.connect()
   }
 
   /**
@@ -431,7 +415,7 @@ export class WebSocketManager {
     }
   }
 
-  send(message: ClientMessage): boolean {
+  send(message: ClientEnvelope): boolean {
     if (this.ws?.readyState !== WebSocket.OPEN) return false
 
     try {
@@ -449,9 +433,26 @@ export class WebSocketManager {
     }
   }
 
+  /** Messages for the page's own terminal and everything not tied to a pane. */
   subscribe(listener: MessageListener) {
     this.listeners.add(listener)
     return () => this.listeners.delete(listener)
+  }
+
+  /** Messages for one pane terminal, which sends with the same channel name. */
+  subscribeChannel(channel: string, listener: MessageListener) {
+    let listeners = this.channelListeners.get(channel)
+    if (!listeners) {
+      listeners = new Set()
+      this.channelListeners.set(channel, listeners)
+    }
+    listeners.add(listener)
+    return () => {
+      listeners.delete(listener)
+      if (listeners.size === 0 && this.channelListeners.get(channel) === listeners) {
+        this.channelListeners.delete(channel)
+      }
+    }
   }
 
   subscribeStatus(listener: StatusListener) {
@@ -785,7 +786,6 @@ export class WebSocketManager {
   /** Forcefully close and null out the socket without triggering reconnect. */
   private destroySocket() {
     this.clearConnectTimer()
-    connectGate.release(this)
     this.stopHeartbeat()
     this.cancelVerify()
     if (!this.ws) return
@@ -836,13 +836,16 @@ export class WebSocketManager {
   }
 }
 
-/** Forgets every connection and queued handshake, for tests that never disconnect. */
-export function resetConnectionsForTests() {
-  managers.clear()
-  connectGate.reset()
+const manager = new WebSocketManager()
+
+/** Sends on the page's one connection, which pane terminals share through channels. */
+export function sendOnSharedConnection(message: ClientEnvelope): boolean {
+  return manager.send(message)
 }
 
-const manager = new WebSocketManager()
+export function subscribeToChannel(channel: string, listener: MessageListener): () => void {
+  return manager.subscribeChannel(channel, listener)
+}
 
 export function disconnectWebSocket() {
   manager.disconnect()

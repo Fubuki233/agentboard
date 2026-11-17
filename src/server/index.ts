@@ -4,6 +4,7 @@ import { createReadStream } from 'node:fs'
 import os from 'node:os'
 import si from 'systeminformation'
 import { createSystemMetricsSampler } from './systemMetrics'
+import { channelsOf, closeChannel, isChannelName, openChannel, takeChannels } from './terminalChannels'
 import { createHostMetricsHub } from './hostMetrics/hub'
 import { createMonitorHostStore } from './hostMetrics/hostStore'
 import { createRemoteHostStream } from './hostMetrics/remoteStream'
@@ -57,6 +58,7 @@ import {
   type WakeError,
   type Session,
   type SystemMetrics,
+  type ClientEnvelope,
 } from '../shared/types'
 import { logger, logLevel } from './logger'
 import {
@@ -806,6 +808,40 @@ interface WSData {
 }
 
 const sockets = new Set<ServerWebSocket<WSData>>()
+
+type SocketIdentity = Pick<WSData, 'remoteAddress' | 'userAgent' | 'authSessionId' | 'systemUser' | 'slot'>
+
+/** Fresh terminal state for a browser connection or one of its pane channels. */
+function createSocketData(identity: SocketIdentity): WSData {
+  return {
+    ...identity,
+    terminal: null,
+    currentSessionId: null,
+    currentTmuxTarget: null,
+    // Also names the connection's grouped tmux session, so a channel gets its own.
+    connectionId: createConnectionId(),
+    terminalHost: null,
+    terminalAttachSeq: 0,
+    lastAttachKey: null,
+    lastAttachTs: 0,
+    echoPendingAt: null,
+    echoSamples: [],
+    echoLastReportAt: performance.now(),
+  }
+}
+
+/** The pane channel a message is for, opened on first use; the socket itself without one. */
+function terminalTarget(
+  ws: ServerWebSocket<WSData>,
+  channel: unknown
+): ServerWebSocket<WSData> | null {
+  if (channel === undefined) return ws
+  if (!isChannelName(channel)) return null
+  const { remoteAddress, userAgent, authSessionId, systemUser, slot } = ws.data
+  return openChannel(ws, channel, () =>
+    createSocketData({ remoteAddress, userAgent, authSessionId, systemUser, slot })
+  )
+}
 const SYSTEM_METRICS_POLL_MS = 2_000
 const systemMetricsSampler = createSystemMetricsSampler({
   currentLoad: () => si.currentLoad(),
@@ -2866,24 +2902,13 @@ function serverFetch(req: Request, server: Server<WSData>) {
     }
     if (
       server.upgrade(req, {
-        data: {
-          terminal: null,
-          currentSessionId: null,
-          currentTmuxTarget: null,
-          connectionId: createConnectionId(),
+        data: createSocketData({
           remoteAddress: requestIp?.address ?? null,
           userAgent: req.headers.get('user-agent')?.slice(0, 200) ?? null,
-          terminalHost: null,
-          terminalAttachSeq: 0,
-          lastAttachKey: null,
-          lastAttachTs: 0,
-          echoPendingAt: null,
-          echoSamples: [],
-          echoLastReportAt: performance.now(),
           authSessionId: identity.sessionId,
           systemUser,
           slot,
-        },
+        }),
       })
     ) {
       return
@@ -2946,6 +2971,7 @@ const websocketHandlers = {
   },
   close(ws: ServerWebSocket<WSData>) {
     cleanupTerminals(ws)
+    for (const channel of takeChannels(ws)) cleanupTerminals(channel)
     sockets.delete(ws)
     hostMetricsHub.setAudience(sockets.size)
   },
@@ -3022,7 +3048,7 @@ void completeStartupVerification()
 // Cleanup all terminals on server shutdown
 async function cleanupAllTerminals() {
   const disposePromises: Promise<void>[] = []
-  for (const ws of sockets) {
+  for (const ws of [...sockets].flatMap((socket) => [socket, ...channelsOf(socket)])) {
     if (ws.data.terminal) {
       disposePromises.push(ws.data.terminal.dispose())
       ws.data.terminal = null
@@ -3215,7 +3241,7 @@ function fireAndForget(promise: Promise<unknown>, context: string): void {
 }
 
 function handleMessage(
-  ws: ServerWebSocket<WSData>,
+  socket: ServerWebSocket<WSData>,
   rawMessage: string | BufferSource
 ) {
   const text =
@@ -3223,11 +3249,28 @@ function handleMessage(
       ? rawMessage
       : new TextDecoder().decode(rawMessage)
 
-  let message: ClientMessage
+  let envelope: ClientEnvelope
   try {
-    message = JSON.parse(text) as ClientMessage
+    envelope = JSON.parse(text) as ClientEnvelope
   } catch {
-    send(ws, { type: 'error', message: 'Invalid message payload' })
+    send(socket, { type: 'error', message: 'Invalid message payload' })
+    return
+  }
+
+  // Heartbeats keep the real connection alive; a pane leaving frees its terminal.
+  if (envelope.type === 'ping') {
+    send(socket, envelope.seq != null ? { type: 'pong', seq: envelope.seq } : { type: 'pong' })
+    return
+  }
+  if (envelope.type === 'terminal-channel-close') {
+    const closed = isChannelName(envelope.channel) ? closeChannel(socket, envelope.channel) : null
+    if (closed) cleanupTerminals(closed)
+    return
+  }
+  const { channel, ...message } = envelope
+  const ws = terminalTarget(socket, channel)
+  if (!ws) {
+    send(socket, { type: 'error', message: 'Too many terminal panes on this connection' })
     return
   }
 
@@ -3262,9 +3305,6 @@ function handleMessage(
   }
 
   switch (message.type) {
-    case 'ping':
-      send(ws, message.seq != null ? { type: 'pong', seq: message.seq } : { type: 'pong' })
-      return
     case 'session-refresh':
       refreshSessions()
       return

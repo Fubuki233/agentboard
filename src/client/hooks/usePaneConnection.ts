@@ -1,32 +1,40 @@
 /**
- * usePaneConnection.ts - Dedicated WebSocket for one multi-terminal pane.
- * The server binds one terminal to each socket, so panes cannot share one.
+ * usePaneConnection.ts - One pane's terminal on the page's shared connection.
+ * Each pane is a channel on the main socket rather than a socket of its own:
+ * proxies and browsers queue extra sockets to one server, which left panes
+ * blank for minutes after a reconnect.
  */
 import { useEffect, useMemo, useState } from 'react'
-import type { SendClientMessage } from '@shared/types'
-import type { ConnectionStatus } from '../stores/sessionStore'
-import { WebSocketManager } from './useWebSocket'
+import type { SendClientMessage, ServerMessage } from '@shared/types'
+import { useSessionStore } from '../stores/sessionStore'
+import { sendOnSharedConnection, subscribeToChannel } from './useWebSocket'
+
+let channelCount = 0
+
+/** Unique within the page; the server keeps each channel's terminal apart. */
+export function createChannelName(): string {
+  channelCount += 1
+  return `pane-${channelCount.toString(36)}-${Math.random().toString(36).slice(2, 8)}`
+}
 
 export function usePaneConnection() {
-  const manager = useMemo(() => new WebSocketManager(), [])
-  const [state, setState] = useState<{ status: ConnectionStatus; epoch: number }>({
-    status: 'connecting',
-    epoch: 0,
-  })
+  const [channel] = useState(createChannelName)
+  const connectionStatus = useSessionStore((state) => state.connectionStatus)
+  const connectionEpoch = useSessionStore((state) => state.connectionEpoch)
 
-  useEffect(() => {
-    const unsubscribe = manager.subscribeStatus((status, _error, epoch) => setState({ status, epoch }))
-    manager.connect()
-    manager.startLifecycleListeners()
-    return () => {
-      unsubscribe()
-      manager.stopLifecycleListeners()
-      manager.disconnect()
-    }
-  }, [manager])
+  // The server frees the pane's terminal; after a reconnect it starts with none.
+  useEffect(() => () => {
+    sendOnSharedConnection({ type: 'terminal-channel-close', channel })
+  }, [channel])
 
-  const sendMessage = useMemo<SendClientMessage>(() => (message) => { void manager.send(message) }, [manager])
-  const subscribe = useMemo(() => manager.subscribe.bind(manager), [manager])
+  const sendMessage = useMemo<SendClientMessage>(
+    () => (message) => { sendOnSharedConnection({ ...message, channel }) },
+    [channel]
+  )
+  const subscribe = useMemo(
+    () => (listener: (message: ServerMessage) => void) => subscribeToChannel(channel, listener),
+    [channel]
+  )
 
-  return { connectionStatus: state.status, connectionEpoch: state.epoch, sendMessage, subscribe }
+  return { connectionStatus, connectionEpoch, sendMessage, subscribe }
 }
