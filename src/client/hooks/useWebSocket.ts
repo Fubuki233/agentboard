@@ -38,6 +38,7 @@ import { getAuthStatus, notifyAuthRequired } from '../lib/auth'
 import { useSettingsStore } from '../stores/settingsStore'
 import { appPath } from '../lib/basePath'
 import { getSelectedSlot } from '../lib/workspaceSlot'
+import { connectGate } from '../lib/connectGate'
 
 type MessageListener = (message: ServerMessage) => void
 
@@ -106,6 +107,9 @@ const RESUME_SETTLE_MS = 750
  */
 const STALL_THRESHOLD = 4
 const STALL_COOLDOWN_MS = 5_000
+
+/** Every connection that is trying to stay connected. */
+const managers = new Set<WebSocketManager>()
 
 export class WebSocketManager {
   private ws: WebSocket | null = null
@@ -182,7 +186,15 @@ export class WebSocketManager {
     this.manualClose = false
     this.clearConnectTimer()
     this.setStatus('connecting')
+    managers.add(this)
+    connectGate.request(this, () => this.openSocket())
+  }
 
+  private openSocket() {
+    if (this.manualClose) {
+      connectGate.release(this)
+      return
+    }
     const scheme = window.location.protocol === 'https:' ? 'wss' : 'ws'
     const selectedSystemUser = useSettingsStore.getState().selectedSystemUser
     const selectedSlot = getSelectedSlot()
@@ -234,6 +246,7 @@ export class WebSocketManager {
       clientLog('ws_onopen', this.wsSnap(), 'info')
       this.openedSockets.add(ws)
       this.clearConnectTimer()
+      connectGate.release(this)
       this.reconnectAttempts = 0
       this.consecutiveFailures = 0
       this.connectionEpoch += 1
@@ -241,6 +254,8 @@ export class WebSocketManager {
       this.leakedSockets.delete(ws)
       this.setStatus('connected')
       this.startHeartbeat()
+      // The server is reachable again, so connections still backing off need not wait.
+      for (const other of managers) if (other !== this) other.retryNow()
     }
 
     ws.onmessage = (event) => {
@@ -295,6 +310,7 @@ export class WebSocketManager {
       }
       clientLog('ws_onclose', { code: e.code, reason: e.reason, clean: e.wasClean, ...this.wsSnap() }, 'info')
       this.clearConnectTimer()
+      connectGate.release(this)
       this.cancelVerify()
       this.consecutiveFailures += 1
       this.ws = null
@@ -350,7 +366,19 @@ export class WebSocketManager {
       this.reconnectTimer = null
     }
     this.destroySocket()
+    connectGate.release(this)
+    managers.delete(this)
     this.setStatus('disconnected')
+  }
+
+  /** Skips a pending backoff wait, once another connection has reached the server. */
+  retryNow() {
+    if (this.reconnectTimer === null || this.manualClose || this.isHidden()) return
+    window.clearTimeout(this.reconnectTimer)
+    this.reconnectTimer = null
+    this.reconnectAttempts = 0
+    clientLog('ws_retry_now', this.wsSnap())
+    this.connect()
   }
 
   /**
@@ -757,6 +785,7 @@ export class WebSocketManager {
   /** Forcefully close and null out the socket without triggering reconnect. */
   private destroySocket() {
     this.clearConnectTimer()
+    connectGate.release(this)
     this.stopHeartbeat()
     this.cancelVerify()
     if (!this.ws) return
@@ -805,6 +834,12 @@ export class WebSocketManager {
     }
     this.leakedSockets.clear()
   }
+}
+
+/** Forgets every connection and queued handshake, for tests that never disconnect. */
+export function resetConnectionsForTests() {
+  managers.clear()
+  connectGate.reset()
 }
 
 const manager = new WebSocketManager()

@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import type { ServerMessage } from '@shared/types'
-import { WebSocketManager } from '../hooks/useWebSocket'
+import { WebSocketManager, resetConnectionsForTests } from '../hooks/useWebSocket'
 import { useSettingsStore } from '../stores/settingsStore'
 
 class FakeWebSocket {
@@ -188,6 +188,7 @@ beforeEach(() => {
 })
 
 afterEach(() => {
+  resetConnectionsForTests()
   useSettingsStore.getState().setSelectedSystemUser(null)
   globalAny.window = originalWindow
   globalAny.WebSocket = originalWebSocket
@@ -1680,3 +1681,53 @@ describe('destroySocket re-tracks as leaked', () => {
     expect(leaked().has(ws)).toBe(true)
   })
 })
+
+describe('several connections at once', () => {
+  test('only one handshake runs at a time, and its timeout starts on its turn', () => {
+    const first = new WebSocketManager()
+    const second = new WebSocketManager()
+    first.connect()
+    second.connect()
+    expect(FakeWebSocket.instances).toHaveLength(1)
+    FakeWebSocket.instances[0]!.triggerOpen()
+    expect(FakeWebSocket.instances).toHaveLength(2)
+    FakeWebSocket.instances[1]!.triggerOpen()
+    expect(FakeWebSocket.instances).toHaveLength(2)
+  })
+
+  test('a timed-out handshake lets the next connection start', () => {
+    const first = new WebSocketManager()
+    const second = new WebSocketManager()
+    first.connect()
+    second.connect()
+    timers.find((timer) => timer.delay === 3000)!.callback()
+    expect(FakeWebSocket.instances).toHaveLength(2)
+  })
+
+  test('once one connection reaches the server, the others skip their backoff', () => {
+    const first = new WebSocketManager()
+    const second = new WebSocketManager()
+    second.connect()
+    FakeWebSocket.instances[0]!.triggerOpen()
+    FakeWebSocket.instances[0]!.close()
+    expect(timers.some((timer) => timer.delay === 1000)).toBe(true)
+    first.connect()
+    FakeWebSocket.instances[1]!.triggerOpen()
+    // The second connection retries without waiting for its timer
+    expect(FakeWebSocket.instances).toHaveLength(3)
+  })
+
+  test('a disconnected connection gives up its place in the queue', () => {
+    const first = new WebSocketManager()
+    const second = new WebSocketManager()
+    const third = new WebSocketManager()
+    first.connect()
+    second.connect()
+    third.connect()
+    second.disconnect()
+    FakeWebSocket.instances[0]!.triggerOpen()
+    expect(FakeWebSocket.instances).toHaveLength(2)
+    expect(FakeWebSocket.instances[1]).toBeDefined()
+  })
+})
+
