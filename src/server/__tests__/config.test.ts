@@ -261,6 +261,13 @@ describe('config', () => {
     ])
   })
 
+  test('sign-ins can last a year and no longer', async () => {
+    process.env.AGENTBOARD_AUTH_SESSION_HOURS = String(24 * 365)
+    expect((await loadConfig('year-session')).authSessionTtlMs).toBe(365 * 24 * 60 * 60 * 1000)
+    process.env.AGENTBOARD_AUTH_SESSION_HOURS = String(24 * 1000)
+    expect((await loadConfig('capped-session')).authSessionTtlMs).toBe(365 * 24 * 60 * 60 * 1000)
+  })
+
   test('ignores ambient HOSTNAME that echoes the machine hostname', async () => {
     process.env.HOSTNAME = os.hostname()
     delete process.env.AGENTBOARD_REMOTE_HOSTS

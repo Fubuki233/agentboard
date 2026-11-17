@@ -192,9 +192,11 @@ const pasteImageMaxBytes = Number.isFinite(pasteImageMaxBytesRaw) && pasteImageM
 
 const tlsCert = process.env.TLS_CERT || ''
 const tlsKey = process.env.TLS_KEY || ''
+// Sign-ins may last up to a year; browsers cap cookie lifetimes at about 400 days.
+const MAX_AUTH_SESSION_HOURS = 24 * 365
 const authSessionHoursRaw = Number(process.env.AGENTBOARD_AUTH_SESSION_HOURS)
 const authSessionHours = Number.isFinite(authSessionHoursRaw) && authSessionHoursRaw >= 0.25
-  ? Math.min(authSessionHoursRaw, 168)
+  ? Math.min(authSessionHoursRaw, MAX_AUTH_SESSION_HOURS)
   : 12
 const authSecureCookieRaw = process.env.AGENTBOARD_AUTH_SECURE_COOKIE
 const authSecureCookie = authSecureCookieRaw === undefined
