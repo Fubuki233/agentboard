@@ -794,6 +794,12 @@ interface WSData {
   userAgent: string | null
   terminalHost: string | null
   terminalAttachSeq: number
+  /**
+   * The attach in flight (by its terminalAttachSeq) and the latest size asked
+   * for it. Resizes for that session arrive before currentSessionId is set;
+   * they are kept here so the attach applies them instead of its own size.
+   */
+  pendingAttach: PendingAttach | null
   lastAttachKey: string | null
   lastAttachTs: number
   // Server-side keystroke-to-echo timing (input written to the pane until its
@@ -805,6 +811,12 @@ interface WSData {
   systemUser: string
   /** Workspace slot this socket works in; it only sees that slot's sessions. */
   slot: string
+}
+
+interface PendingAttach {
+  seq: number
+  sessionId: string
+  size: { cols: number; rows: number } | null
 }
 
 const sockets = new Set<ServerWebSocket<WSData>>()
@@ -822,6 +834,7 @@ function createSocketData(identity: SocketIdentity): WSData {
     connectionId: createConnectionId(),
     terminalHost: null,
     terminalAttachSeq: 0,
+    pendingAttach: null,
     lastAttachKey: null,
     lastAttachTs: 0,
     echoPendingAt: null,
@@ -5281,12 +5294,31 @@ async function createAndStartSshProxy(
   }
 }
 
+/** Runs one attach, marking it in flight so resizes sent meanwhile are kept. */
 async function attachTerminalPersistent(
   ws: ServerWebSocket<WSData>,
   message: Extract<ClientMessage, { type: 'terminal-attach' }>,
   attachSeq: number
 ) {
-  const { sessionId, tmuxTarget, cols, rows } = message
+  const { sessionId, cols, rows } = message
+  ws.data.pendingAttach = {
+    seq: attachSeq,
+    sessionId,
+    size: typeof cols === 'number' && typeof rows === 'number' ? { cols, rows } : null,
+  }
+  try {
+    await runTerminalAttach(ws, message, attachSeq)
+  } finally {
+    if (ws.data.pendingAttach?.seq === attachSeq) ws.data.pendingAttach = null
+  }
+}
+
+async function runTerminalAttach(
+  ws: ServerWebSocket<WSData>,
+  message: Extract<ClientMessage, { type: 'terminal-attach' }>,
+  attachSeq: number
+) {
+  const { sessionId, tmuxTarget } = message
 
   if (!isTerminalAttachCurrent(ws, attachSeq)) {
     return
@@ -5341,8 +5373,12 @@ async function attachTerminalPersistent(
     return
   }
 
-  if (typeof cols === 'number' && typeof rows === 'number') {
-    terminal.resize(cols, rows)
+  // The latest size for this attach: the attach's own, or a later resize.
+  // Resizes arriving after this point go to the proxy directly, and the
+  // proxy re-applies its size once switch-client finishes.
+  const size = ws.data.pendingAttach?.seq === attachSeq ? ws.data.pendingAttach.size : null
+  if (size) {
+    terminal.resize(size.cols, size.rows)
   }
 
   const effectiveTarget = terminal.ensureEffectiveTarget(target)
@@ -5648,13 +5684,19 @@ function handleTerminalResizePersistent(
   cols: number,
   rows: number
 ) {
-  if (sessionId !== ws.data.currentSessionId) {
+  // Also accept the session whose attach is still in flight: the browser
+  // resizes right after attaching, before the attach sets currentSessionId.
+  const pending = ws.data.pendingAttach
+  const attaching =
+    pending?.sessionId === sessionId && pending.seq === ws.data.terminalAttachSeq
+  if (sessionId !== ws.data.currentSessionId && !attaching) {
     return
   }
 
   const session = registry.get(sessionId)
   if (session && !canAttachSession(session)) return
 
+  if (attaching) pending.size = { cols, rows }
   ws.data.terminal?.resize(cols, rows)
 }
 
