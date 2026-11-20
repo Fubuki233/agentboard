@@ -88,6 +88,7 @@ async function main() {
       'integration.test.ts',
       'throttled-reconnect.integration.test.ts',
       'terminal-channels.integration.test.ts',
+      'terminal-size-sync.integration.test.ts',
     ])
 
     // Client tests that install top-level mock.module(...) hooks must run in a
