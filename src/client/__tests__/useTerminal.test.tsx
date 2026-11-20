@@ -721,7 +721,7 @@ describe('useTerminal', () => {
     })
   })
 
-  test('attaches, forwards input/output, and handles key events', () => {
+  test('attaches, forwards input/output, and handles key events', async () => {
     const clipboardWrites: string[] = []
     globalAny.navigator = {
       userAgent: 'Chrome',
@@ -743,7 +743,7 @@ describe('useTerminal', () => {
 
     let renderer!: TestRenderer.ReactTestRenderer
 
-    act(() => {
+    await act(async () => {
       renderer = TestRenderer.create(
         <TerminalHarness
           sessionId="session-1"
@@ -761,6 +761,8 @@ describe('useTerminal', () => {
           createNodeMock: () => container,
         }
       )
+      // Wait for document.fonts.ready: attach runs once xterm is opened
+      await Promise.resolve()
     })
 
     const terminal = TerminalMock.instances[0]

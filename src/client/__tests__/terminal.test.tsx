@@ -253,13 +253,13 @@ afterEach(() => {
 })
 
 describe('Terminal', () => {
-  test('does not show a separate indicator for tmux copy mode', () => {
+  test('does not show a separate indicator for tmux copy mode', async () => {
     const listeners: Array<(message: ServerMessage) => void> = []
     const sentMessages: unknown[] = []
     const { createNodeMock } = createContainerMock()
     let renderer!: TestRenderer.ReactTestRenderer
 
-    act(() => {
+    await act(async () => {
       renderer = TestRenderer.create(
         <Terminal
           session={baseSession}
@@ -280,6 +280,8 @@ describe('Terminal', () => {
         />,
         { createNodeMock },
       )
+      // Wait for document.fonts.ready: attach runs once xterm is opened
+      await Promise.resolve()
     })
 
     act(() => {

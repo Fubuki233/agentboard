@@ -596,6 +596,9 @@ export function useTerminal({
   // Deferred reset: defer terminal.reset() until history arrives to avoid blank flash
   const needsResetRef = useRef(false)
   const [isSwitching, setIsSwitching] = useState(false)
+  // True once xterm is opened and fitted (after fonts load). Until then its
+  // size is xterm's 80x24 default, so attaching waits for it.
+  const [terminalOpened, setTerminalOpened] = useState(false)
 
   const inputLatencyProbeRef = useRef<ReturnType<typeof createInputLatencyProbe> | null>(null)
   if (!inputLatencyProbeRef.current) inputLatencyProbeRef.current = createInputLatencyProbe()
@@ -863,6 +866,8 @@ export function useTerminal({
       if (tooltip && terminal.element) {
         terminal.element.appendChild(tooltip)
       }
+
+      setTerminalOpened(true)
     }
 
     // Wait for fonts to be ready before opening terminal to ensure WebGL
@@ -1396,6 +1401,7 @@ export function useTerminal({
         container.innerHTML = ''
       }
       terminalRef.current = null
+      setTerminalOpened(false)
       fitAddonRef.current = null
       searchAddonRef.current = null
       serializeAddonRef.current = null
@@ -1500,9 +1506,10 @@ export function useTerminal({
   }, [sessionId, allowAttach, connectionStatus, connectionEpoch])
 
   // Handle session changes and websocket reconnects - attach/detach.
+  // Runs only on an opened terminal, so the attach carries its fitted size.
   useEffect(() => {
     const terminal = terminalRef.current
-    if (!terminal) return
+    if (!terminal || !terminalOpened) return
 
     const prevAttached = attachedSessionRef.current
     const prevTarget = attachedTargetRef.current
@@ -1650,12 +1657,17 @@ export function useTerminal({
         attachDebounceRef.current = null
       }
 
-      const attachMsg = {
-        type: 'terminal-attach' as const,
-        sessionId,
-        tmuxTarget: tmuxTarget ?? undefined,
-        cols: terminal.cols,
-        rows: terminal.rows,
+      // Size is read when the message goes out, not when it is scheduled, so a
+      // refit in between is not lost.
+      const sendAttach = () => {
+        sendMessageRef.current({
+          type: 'terminal-attach',
+          sessionId,
+          tmuxTarget: tmuxTarget ?? undefined,
+          cols: terminal.cols,
+          rows: terminal.rows,
+        })
+        sendMessageRef.current({ type: 'tmux-check-copy-mode', sessionId })
       }
 
       const isSessionSwitch = prevAttached !== null && prevAttached !== sessionId
@@ -1670,14 +1682,12 @@ export function useTerminal({
         queueMicrotask(() => {
           // Guard: skip if a newer switch already changed the target
           if (attachedSessionRef.current !== attachTarget) return
-          sendMessageRef.current(attachMsg)
-          sendMessageRef.current({ type: 'tmux-check-copy-mode', sessionId })
+          sendAttach()
         })
       } else {
         attachDebounceRef.current = window.setTimeout(() => {
           attachDebounceRef.current = null
-          sendMessageRef.current(attachMsg)
-          sendMessageRef.current({ type: 'tmux-check-copy-mode', sessionId })
+          sendAttach()
         }, 50)
       }
 
@@ -1718,7 +1728,8 @@ export function useTerminal({
       readySessionRef.current = null
     }
 
-    // Cancel pending debounced attach on effect re-run or unmount
+    // Cancel pending debounced attach on effect re-run or unmount. The refs
+    // already claim it was sent, so forget the epoch: the re-run attaches again.
     return () => {
       if (attachDebounceRef.current !== null) {
         clientLog('attach_debounce_cancelled', {
@@ -1727,9 +1738,10 @@ export function useTerminal({
         }, 'info')
         window.clearTimeout(attachDebounceRef.current)
         attachDebounceRef.current = null
+        attachedConnectionEpochRef.current = -1
       }
     }
-  }, [sessionId, tmuxTarget, allowAttach, connectionStatus, connectionEpoch, checkScrollPosition, setTmuxCopyMode])
+  }, [sessionId, tmuxTarget, allowAttach, connectionStatus, connectionEpoch, terminalOpened, checkScrollPosition, setTmuxCopyMode])
 
   // Subscribe to terminal output with idle-based buffering
   // Batches chunks until the stream goes idle to avoid splitting escape sequences
