@@ -1,6 +1,7 @@
 /**
  * useFileViewer.tsx - Opens file previews and the file manager for a session.
- * A file link shows only its preview; the manager opens on request, at the
+ * On the desktop workspace a file opens as a tab beside the terminals; elsewhere
+ * (phone layout, board view) it opens as a floating preview. The manager opens on request, at the
  * file's own folder even when that lies outside the session's project.
  * The dialogs render into document.body, so a split pane (whose layout makes
  * it the containing block of fixed children) cannot clip them to its bounds.
@@ -9,6 +10,7 @@ import { Suspense, lazy, useCallback, useEffect, useState, type ReactNode } from
 import { createPortal } from 'react-dom'
 import type { Session } from '@shared/types'
 import type { FilePreviewTarget } from '../components/FilePreviewModal'
+import { useWorkspaceStore } from '../stores/workspaceStore'
 
 const FileManagerModal = lazy(() => import('../components/FileManagerModal'))
 const FilePreviewModal = lazy(() => import('../components/FilePreviewModal'))
@@ -17,10 +19,18 @@ export function useFileViewer(session: Session | null, systemUser: string, fallb
   const [preview, setPreview] = useState<FilePreviewTarget | null>(null)
   const [manager, setManager] = useState<{ reveal: string | null; directory: string | null } | null>(null)
 
+  const sessionId = session?.id ?? null
   const openPreview = useCallback((path: string, line?: number, column?: number) => {
+    const workspace = useWorkspaceStore.getState()
+    if (sessionId && workspace.fileTabsAvailable) {
+      workspace.openFile({ sessionId, systemUser, path, line, column })
+      return
+    }
     setPreview({ path, line, column })
-  }, [])
+  }, [sessionId, systemUser])
   const openManager = useCallback(() => setManager({ reveal: null, directory: null }), [])
+  const openDirectory = useCallback((directory: string) => setManager({ reveal: null, directory }), [])
+  const revealInManager = useCallback((path: string) => setManager({ reveal: path, directory: null }), [])
 
   useEffect(() => {
     if (!preview || manager) return
@@ -64,7 +74,7 @@ export function useFileViewer(session: Session | null, systemUser: string, fallb
     </Suspense>
   ) : null
 
-  return { openPreview, openManager, viewer: viewer && portalToBody(viewer) }
+  return { openPreview, openManager, openDirectory, revealInManager, viewer: viewer && portalToBody(viewer) }
 }
 
 function portalToBody(node: ReactNode): ReactNode {

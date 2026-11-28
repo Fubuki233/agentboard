@@ -3,6 +3,7 @@
  * Dockview owns the arrangement and is the one source of order. Clicking a session
  * opens a preview tab in the active group; dragging one onto the compass splits.
  * Each group's tab row ends in a "+" that starts a new session in that group.
+ * File previews open here too, as tabs beside the terminals.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import 'dockview-react/dist/styles/dockview.css'
@@ -32,13 +33,18 @@ import TerminalPane from './TerminalPane'
 import TerminalTab from './TerminalTab'
 import NewTabButton from './NewTabButton'
 import HibernatingSessionView from './HibernatingSessionView'
+import FilePanel from './FilePanel'
+import FileTab, { fileTabTitle } from './FileTab'
+import { filePanelId, planFileOpen, terminalPaneCount } from '../lib/filePanels'
 import SashRatioTag from './SashRatioTag'
 import PaneDim from './PaneDim'
 import {
   WorkspaceContext,
   hibernatingPanelId,
   useWorkspaceActions,
+  type FileTabParams,
   type TabParams,
+  type TerminalTabParams,
   type WorkspaceActions,
 } from './workspaceContext'
 
@@ -95,8 +101,11 @@ function EmptyWorkspace() {
   )
 }
 
-const COMPONENTS = { terminal: LivePanel, hibernating: HibernatingPanel }
-const TAB_COMPONENTS = { terminal: TerminalTab }
+const COMPONENTS = { terminal: LivePanel, hibernating: HibernatingPanel, file: FilePanel }
+const TAB_COMPONENTS = { terminal: TerminalTab, file: FileTab }
+
+const panelParams = (panel: { params?: Record<string, unknown> }) => panel.params as TabParams | undefined
+const terminalCount = (api: DockviewApi) => terminalPaneCount(api.panels.map((panel) => panel.id))
 
 function acceptSessionDrag(event: DockviewDndOverlayEvent) {
   const native = event.nativeEvent
@@ -106,12 +115,12 @@ function acceptSessionDrag(event: DockviewDndOverlayEvent) {
 interface PanelTarget {
   id: string
   sessionId: string
-  kind: TabParams['kind']
+  kind: TerminalTabParams['kind']
   title: string
 }
 
 function addPanel(api: DockviewApi, target: PanelTarget, preview: boolean, position?: Parameters<DockviewApi['addPanel']>[0]['position']) {
-  return api.addPanel<TabParams>({
+  return api.addPanel<TerminalTabParams>({
     id: target.id,
     title: target.title,
     component: target.kind === 'live' ? 'terminal' : 'hibernating',
@@ -125,8 +134,12 @@ function addPanel(api: DockviewApi, target: PanelTarget, preview: boolean, posit
 /** Opens in the active group, reusing its preview tab; at the limit, its active tab. */
 function openPreview(api: DockviewApi, target: PanelTarget) {
   const group = api.activeGroup ?? api.groups[0]
-  const preview = group?.panels.find((panel) => (panel.params as TabParams | undefined)?.preview)
-  const replaced = preview ?? (api.panels.length >= MAX_PANES ? group?.activePanel : undefined)
+  const preview = group?.panels.find((panel) => {
+    const params = panelParams(panel)
+    return params?.preview && params.kind !== 'file'
+  })
+  const fallback = group?.activePanel && panelParams(group.activePanel)?.kind !== 'file' ? group.activePanel : undefined
+  const replaced = preview ?? (terminalCount(api) >= MAX_PANES ? fallback : undefined)
   addPanel(api, target, true, group ? { referenceGroup: group, direction: 'within' } : undefined)
   if (replaced) api.removePanel(replaced)
 }
@@ -142,6 +155,7 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
   const panes = useWorkspaceStore((state) => state.panes)
   const pinRequest = useWorkspaceStore((state) => state.pinRequest)
   const flashRequest = useWorkspaceStore((state) => state.flashRequest)
+  const fileRequest = useWorkspaceStore((state) => state.fileRequest)
   const colorScheme = useThemeStore((state) => state.theme)
   const apiRef = useRef<DockviewApi | null>(null)
   const [ready, setReady] = useState(false)
@@ -200,6 +214,8 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
         return
       }
       const { sessionId, kind } = panel.params as unknown as TabParams
+      // A file tab leaves the selected session alone.
+      if (kind === 'file') return
       if (kind === 'hibernating') sessionStore.setSelectedHibernatingSessionId(sessionId)
       else if (sessionStore.selectedSessionId !== sessionId) sessionStore.setSelectedSessionId(sessionId)
     })
@@ -270,6 +286,43 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
     return playPaneAnimation(panel.group.element, 'ab-pane-flash', PANE_FLASH_MS)
   }, [flashRequest, ready])
 
+  // While mounted, file previews from the sidebar and terminal links open as tabs here.
+  useEffect(() => {
+    if (!ready) return
+    const store = useWorkspaceStore.getState()
+    store.setFileTabsAvailable(true)
+    return () => store.setFileTabsAvailable(false)
+  }, [ready])
+
+  useEffect(() => {
+    const api = apiRef.current
+    if (!fileRequest || !api || !ready) return
+    useWorkspaceStore.getState().clearFileRequest()
+    const { sessionId, systemUser, path, line, column } = fileRequest
+    const id = filePanelId(sessionId, path)
+    const group = api.activeGroup ?? api.groups[0]
+    const plan = planFileOpen(
+      api.panels.map((panel) => panel.id),
+      group?.panels.map((panel) => ({ id: panel.id, preview: Boolean(panelParams(panel)?.preview) })) ?? [],
+      id
+    )
+    if ('focus' in plan) {
+      const panel = api.getPanel(plan.focus)
+      panel?.api.updateParameters({ line, column })
+      panel?.api.setActive()
+      return
+    }
+    api.addPanel<FileTabParams>({
+      id: plan.add,
+      title: fileTabTitle(path),
+      component: 'file',
+      tabComponent: 'file',
+      params: { kind: 'file', sessionId, systemUser, path, line, column, preview: true },
+      position: group ? { referenceGroup: group, direction: 'within' } : undefined,
+    })
+    if (plan.replace) api.getPanel(plan.replace)?.api.close()
+  }, [fileRequest, ready])
+
   useEffect(() => {
     const closeActive = () => apiRef.current?.activePanel?.api.close()
     window.addEventListener(CLOSE_ACTIVE_TAB_EVENT, closeActive)
@@ -290,7 +343,7 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
         return
       }
       const target = targetFor(sessionId)
-      if (!target || api.panels.length >= MAX_PANES) return
+      if (!target || terminalCount(api) >= MAX_PANES) return
       addPanel(api, target, false, isLayoutEdge ? { direction } : { referenceGroup: event.group!, direction })
     },
     [compass, targetFor]

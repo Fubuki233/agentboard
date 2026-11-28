@@ -7,7 +7,8 @@
  * adopts whatever the store already holds, which migrates the old shared layout.
  */
 import { safeStorage } from '../utils/storage'
-import { MAX_PANES, useWorkspaceStore } from './workspaceStore'
+import { useWorkspaceStore } from './workspaceStore'
+import { capTerminalPanes } from '../lib/filePanels'
 
 export const LAYOUT_KEY_PREFIX = 'agentboard-workspace-layout:'
 
@@ -27,7 +28,7 @@ function readLayout(key: string): SavedLayout | null {
     const parsed = JSON.parse(raw) as Partial<SavedLayout> | null
     if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.panes)) return null
     return {
-      panes: parsed.panes.filter((id): id is string => typeof id === 'string').slice(0, MAX_PANES),
+      panes: capTerminalPanes(parsed.panes.filter((id): id is string => typeof id === 'string')),
       dockLayout: parsed.dockLayout ?? null,
     }
   } catch {

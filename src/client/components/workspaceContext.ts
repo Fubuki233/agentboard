@@ -26,11 +26,25 @@ export function useWorkspaceActions(): WorkspaceActions {
   return value
 }
 
-export interface TabParams {
+export interface TerminalTabParams {
   sessionId: string
   kind: 'live' | 'hibernating'
   /** A preview tab is replaced by the next session opened in its group. */
   preview: boolean
 }
+
+/** A file preview tab; it reads the file through its session. */
+export interface FileTabParams {
+  sessionId: string
+  kind: 'file'
+  systemUser: string
+  path: string
+  line?: number
+  column?: number
+  /** Replaced by the next file opened in its group until pinned. */
+  preview: boolean
+}
+
+export type TabParams = TerminalTabParams | FileTabParams
 
 export const hibernatingPanelId = (sessionId: string) => `hibernating:${sessionId}`

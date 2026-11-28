@@ -6,10 +6,21 @@
 import { create } from 'zustand'
 import { persist, createJSONStorage } from 'zustand/middleware'
 import { safeStorage } from '../utils/storage'
+import { MAX_PANES, keepPanes, terminalPaneCount } from '../lib/filePanels'
 
 export type WorkspaceView = 'board' | 'terminal'
 
-export const MAX_PANES = 9
+export { MAX_PANES }
+
+/** A file to show as a workspace tab; the nonce lets the same file be asked for again. */
+export interface FileOpenRequest {
+  sessionId: string
+  systemUser: string
+  path: string
+  line?: number
+  column?: number
+  nonce: number
+}
 
 interface WorkspaceState {
   view: WorkspaceView
@@ -23,6 +34,9 @@ interface WorkspaceState {
   pinRequest: string | null
   /** Pane to highlight; the nonce repeats the effect for repeat clicks. */
   flashRequest: { id: string; nonce: number } | null
+  fileRequest: FileOpenRequest | null
+  /** True while the desktop workspace is mounted and can show file tabs. */
+  fileTabsAvailable: boolean
   setView: (view: WorkspaceView) => void
   toggleSidebar: () => void
   toggleFilePanel: () => void
@@ -32,6 +46,9 @@ interface WorkspaceState {
   setPanes: (panes: string[]) => void
   requestPin: (sessionId: string | null) => void
   requestFlash: (panelId: string) => void
+  openFile: (request: Omit<FileOpenRequest, 'nonce'>) => void
+  clearFileRequest: () => void
+  setFileTabsAvailable: (available: boolean) => void
   removeSession: (sessionId: string) => void
   pruneSessions: (validIds: ReadonlySet<string>) => void
   setMobileBoardOpen: (open: boolean) => void
@@ -48,6 +65,8 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       mobileBoardOpen: false,
       pinRequest: null,
       flashRequest: null,
+      fileRequest: null,
+      fileTabsAvailable: false,
       setView: (view) => set({ view }),
       toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
       toggleFilePanel: () => set((state) => ({ filePanelOpen: !state.filePanelOpen })),
@@ -55,21 +74,23 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       addSession: (sessionId) => {
         const { panes } = get()
         if (panes.includes(sessionId)) return true
-        if (panes.length >= MAX_PANES) return false
+        if (terminalPaneCount(panes) >= MAX_PANES) return false
         set({ panes: [...panes, sessionId] })
         return true
       },
       setPanes: (panes) => set({ panes }),
       requestPin: (pinRequest) => set({ pinRequest }),
+      openFile: (request) => set((state) => ({ fileRequest: { ...request, nonce: (state.fileRequest?.nonce ?? 0) + 1 } })),
+      clearFileRequest: () => set({ fileRequest: null }),
+      setFileTabsAvailable: (fileTabsAvailable) => set({ fileTabsAvailable }),
       requestFlash: (id) => set((state) => ({ flashRequest: { id, nonce: (state.flashRequest?.nonce ?? 0) + 1 } })),
       removeSession: (sessionId) =>
         set((state) => ({ panes: state.panes.filter((id) => id !== sessionId) })),
       pruneSessions: (validIds) =>
-        set((state) =>
-          state.panes.every((id) => validIds.has(id))
-            ? state
-            : { panes: state.panes.filter((id) => validIds.has(id)) }
-        ),
+        set((state) => {
+          const panes = keepPanes(state.panes, validIds)
+          return panes.length === state.panes.length ? state : { panes }
+        }),
       setMobileBoardOpen: (mobileBoardOpen) => set({ mobileBoardOpen }),
     }),
     {
