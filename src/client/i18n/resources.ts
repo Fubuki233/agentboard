@@ -292,7 +292,6 @@ export const resources = {
         manageFiles: 'Manage',
         refreshFiles: 'Refresh',
         closeFiles: 'Close file panel',
-        fileHint: 'Drag a file into a terminal to insert its path.',
         explorer: {
           tree: 'Project files',
           newFile: 'New File',
@@ -801,7 +800,6 @@ export const resources = {
         manageFiles: '管理',
         refreshFiles: '刷新',
         closeFiles: '关闭文件面板',
-        fileHint: '把文件拖到终端可插入路径',
         explorer: {
           tree: '项目文件',
           newFile: '新建文件',

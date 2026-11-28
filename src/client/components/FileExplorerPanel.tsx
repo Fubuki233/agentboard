@@ -73,7 +73,6 @@ function Explorer({ session, systemUser, onClose }: FileExplorerPanelProps) {
       </header>
       {explorer.error && <p className="shrink-0 px-3 py-2 text-xs text-danger" role="alert">{explorer.error}</p>}
       <ExplorerTreeView explorer={explorer} />
-      <p className="shrink-0 border-t border-border px-3 py-1.5 text-[11px] text-muted">{t('workspace.fileHint')}</p>
       {pendingDelete && (
         <DeleteConfirmDialog
           names={pendingDelete.map((path) => explorer.cache.entry(path).name)}
