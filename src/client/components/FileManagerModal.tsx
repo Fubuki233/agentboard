@@ -16,7 +16,8 @@ import { useModalFocusRestore } from '../hooks/useModalFocusRestore'
 import FilePreviewModal, { fileUrl, type FilePreviewTarget, type ResolvedFileReference } from './FilePreviewModal'
 import FilePathInput from './FilePathInput'
 import FileManagerActions, { type FileClipboard } from './FileManagerActions'
-import FileUploadProgress, { type UploadProgress } from './FileUploadProgress'
+import FileUploadProgress from './FileUploadProgress'
+import { startUpload, subscribeUploadSettled, useUploadStore } from '../stores/uploadStore'
 import { resolveTypedFileReference } from '../lib/typedFileReference'
 import { ancestorPaths, listingsToEntities, withFolderChain } from '../lib/svarFileTree'
 import { fileManagerWords, fileMenuOptions } from '../lib/svarFileManagerLocale'
@@ -28,8 +29,6 @@ import {
   listDirectory,
   moveEntries,
   renameEntry,
-  uploadFile,
-  UploadTooLargeError,
   type FileApiContext,
 } from '../lib/fileManagerApi'
 
@@ -87,8 +86,7 @@ export default function FileManagerModal({
   const [previewFile, setPreviewFile] = useState<FilePreviewTarget | null>(initialPreview)
   const [selection, setSelection] = useState<IParsedEntity[]>([])
   const [clipboard, setClipboard] = useState<FileClipboard | null>(null)
-  const [uploads, setUploads] = useState<UploadProgress[]>([])
-  const uploadCounter = useRef(0)
+  const uploads = useUploadStore((state) => state.uploads)
   const apiRef = useRef<IApi | null>(null)
   const ctxRef = useRef(ctx)
   ctxRef.current = ctx
@@ -180,30 +178,17 @@ export default function FileManagerModal({
       link.click()
       return false
     })
-    const upload = async (parent: string, file: File) => {
-      const id = ++uploadCounter.current
-      const update = (loaded: number) => setUploads((previous) =>
-        previous.map((item) => item.id === id ? { ...item, loaded } : item))
-      setUploads((previous) => [...previous, { id, name: file.name, loaded: 0, total: file.size }])
-      try {
-        await uploadFile(ctxRef.current, parent, file, update)
-      } finally {
-        setUploads((previous) => previous.filter((item) => item.id !== id))
-      }
-    }
     api.intercept('create-file', async ({ file, parent }) => {
       setError(null)
+      // Uploads belong to the page, not this dialog: closing it keeps them going,
+      // and a failure stays on its progress row instead of this dialog's banner.
+      if (file.file) return startUpload(ctxRef.current, parent, file.file).then(() => true, () => false)
       try {
-        if (file.file) await upload(parent, file.file)
-        else if (file.type === 'folder') await createFolder(ctxRef.current, parent, file.name)
-        else return false
+        if (file.type !== 'folder') return false
+        await createFolder(ctxRef.current, parent, file.name)
         return true
       } catch (createError) {
-        if (createError instanceof UploadTooLargeError) {
-          setError(t('files.uploadTooLarge', { name: file.file?.name ?? file.name }))
-          return false
-        }
-        return fail(t(file.file ? 'files.uploadFailed' : 'files.createFailed'))(createError)
+        return fail(t('files.createFailed'))(createError)
       }
     })
     api.intercept('rename-file', async ({ id, name }) => {
@@ -246,6 +231,17 @@ export default function FileManagerModal({
     api.intercept('copy-files', ({ ids, target }) => transfer('copy', ids, target))
     api.intercept('move-files', ({ ids, target }) => transfer('move', ids, target))
   }, [provideListing, t])
+
+  useEffect(() => useUploadStore.getState().addManagerView(), [])
+
+  // An upload started before this dialog opened lands in a folder it may already show.
+  useEffect(() => subscribeUploadSettled((item, uploadError) => {
+    const api = apiRef.current
+    if (uploadError || !api || item.sessionId !== session.id) return
+    const folder = api.getFile(item.parent)
+    const child = `${item.parent.replace(/\/+$/, '')}/${item.name}`
+    if (folder && !folder.lazy && !api.getFile(child)) void provideListing(item.parent).catch(() => {})
+  }), [provideListing, session.id])
 
   // api.exec resolves to undefined when an intercept rejected the action.
   const run = useCallback(async (action: string, params: object) => {

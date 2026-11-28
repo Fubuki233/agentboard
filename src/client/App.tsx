@@ -36,6 +36,7 @@ import { useIsMobileLayout } from './hooks/useMobileLayout'
 import WorkspaceTopBar from './components/WorkspaceTopBar'
 import { SidebarFooter, SidebarNav } from './components/SidebarNav'
 import FileExplorerPanel from './components/FileExplorerPanel'
+import UploadTray from './components/UploadTray'
 import BoardView from './components/BoardView'
 import TerminalWorkspace, { CLOSE_ACTIVE_TAB_EVENT } from './components/TerminalWorkspace'
 import { hibernatingPanelId } from './components/workspaceContext'
@@ -1309,6 +1310,7 @@ export default function App({
         />
       )}
 
+      <UploadTray />
       <ToastViewport />
     </div>
   )
