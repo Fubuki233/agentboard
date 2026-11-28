@@ -8,6 +8,9 @@ export const MAX_PANES = 9
 
 const FILE_PANEL_PREFIX = 'file:'
 
+/** The docked file explorer: one panel that can sit at either edge or among the tabs. */
+export const EXPLORER_PANEL_ID = 'explorer'
+
 export function filePanelId(sessionId: string, path: string): string {
   return `${FILE_PANEL_PREFIX}${JSON.stringify([sessionId, path])}`
 }
@@ -28,9 +31,14 @@ export function isFilePanelId(id: string): boolean {
   return parseFilePanelId(id) !== null
 }
 
-/** Terminals are capped at MAX_PANES; file tabs are cheap and are not counted. */
+/** Panels that are not sessions: file tabs and the explorer. */
+export function isToolPanelId(id: string): boolean {
+  return id === EXPLORER_PANEL_ID || isFilePanelId(id)
+}
+
+/** Terminals are capped at MAX_PANES; file tabs and the explorer are not counted. */
 export function terminalPaneCount(ids: readonly string[]): number {
-  return ids.filter((id) => !isFilePanelId(id)).length
+  return ids.filter((id) => !isToolPanelId(id)).length
 }
 
 /**
@@ -40,6 +48,7 @@ export function terminalPaneCount(ids: readonly string[]): number {
 export function keepPanes(ids: readonly string[], validIds: ReadonlySet<string>): string[] {
   let terminals = 0
   return ids.filter((id) => {
+    if (id === EXPLORER_PANEL_ID) return true
     const file = parseFilePanelId(id)
     if (file) return validIds.has(file.sessionId)
     if (!validIds.has(id) || terminals >= MAX_PANES) return false
@@ -52,7 +61,7 @@ export function keepPanes(ids: readonly string[], validIds: ReadonlySet<string>)
 export function capTerminalPanes(ids: readonly string[]): string[] {
   let terminals = 0
   return ids.filter((id) => {
-    if (isFilePanelId(id)) return true
+    if (isToolPanelId(id)) return true
     terminals += 1
     return terminals <= MAX_PANES
   })
@@ -76,4 +85,22 @@ export function planFileOpen(
   if (allPanelIds.includes(id)) return { focus: id }
   const preview = activeGroupPanels.find((panel) => panel.preview && isFilePanelId(panel.id))
   return { add: id, replace: preview?.id ?? null }
+}
+
+export interface GroupSummary {
+  id: string
+  panelIds: readonly string[]
+}
+
+/**
+ * The group a terminal or file should open in: the active one, unless it holds
+ * only the explorer, in which case the first group with other content. Null means
+ * every group is explorer-only (or there are none); open beside the explorer then.
+ */
+export function pickContentGroup(groups: readonly GroupSummary[], activeGroupId: string | null): string | null {
+  const explorerOnly = (group: GroupSummary) =>
+    group.panelIds.length > 0 && group.panelIds.every((id) => id === EXPLORER_PANEL_ID)
+  const active = groups.find((group) => group.id === activeGroupId)
+  if (active && !explorerOnly(active)) return active.id
+  return groups.find((group) => !explorerOnly(group))?.id ?? null
 }

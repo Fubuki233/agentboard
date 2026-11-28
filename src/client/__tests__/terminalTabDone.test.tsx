@@ -24,6 +24,7 @@ const session: Session = {
 const actions = {
   selectedSessionId: null,
   systemUser: '',
+  explorerSession: null,
   hibernatingSessions: [],
   onRename: () => {},
   onHibernate: () => {},

@@ -10,6 +10,7 @@ const { WorkspaceContext } = await import('../components/workspaceContext')
 const actions = {
   selectedSessionId: null,
   systemUser: '',
+  explorerSession: null,
   hibernatingSessions: [],
   onRename: () => {},
   onHibernate: () => {},

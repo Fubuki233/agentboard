@@ -40,6 +40,7 @@ interface WorkspaceState {
   setView: (view: WorkspaceView) => void
   toggleSidebar: () => void
   toggleFilePanel: () => void
+  setFilePanelOpen: (open: boolean) => void
   setDockLayout: (layout: unknown) => void
   /** Appends a pane. Returns false when the grid is full. */
   addSession: (sessionId: string) => boolean
@@ -70,6 +71,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       setView: (view) => set({ view }),
       toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
       toggleFilePanel: () => set((state) => ({ filePanelOpen: !state.filePanelOpen })),
+      setFilePanelOpen: (filePanelOpen) => set((state) => state.filePanelOpen === filePanelOpen ? state : { filePanelOpen }),
       setDockLayout: (dockLayout) => set({ dockLayout }),
       addSession: (sessionId) => {
         const { panes } = get()

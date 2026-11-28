@@ -11,13 +11,13 @@ import { getBoardColumn } from '../lib/sessionBoard'
 import { getPathLeaf, getSessionDisplayName } from '../utils/sessionLabel'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import { useEscapeToClose } from '../hooks/useEscapeToClose'
-import { useWorkspaceActions, type TabParams } from './workspaceContext'
+import { useWorkspaceActions, type TerminalTabParams } from './workspaceContext'
 import ProjectBadge from './ProjectBadge'
 import StatusGlyph from './StatusGlyph'
 
 const TAB_PULSE_MS = 1800
 
-export default function TerminalTab({ api, containerApi, params }: IDockviewPanelHeaderProps<TabParams>) {
+export default function TerminalTab({ api, containerApi, params }: IDockviewPanelHeaderProps<TerminalTabParams>) {
   const { t } = useAppTranslation()
   const actions = useWorkspaceActions()
   const live = useSessionStore((state) => state.sessions.find((session) => session.id === params.sessionId))

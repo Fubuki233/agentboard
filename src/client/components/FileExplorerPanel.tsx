@@ -23,7 +23,8 @@ import { useExplorerTree } from './explorer/useExplorerTree'
 interface FileExplorerPanelProps {
   session: Session
   systemUser: string
-  onClose: () => void
+  /** Shown as a close button; the docked panel closes from its tab instead. */
+  onClose?: () => void
 }
 
 function HeaderButton({ icon: Icon, label, onClick }: {
@@ -53,7 +54,7 @@ function Explorer({ session, systemUser, onClose }: FileExplorerPanelProps) {
   const pendingDelete = explorer.pendingDelete
 
   return (
-    <aside className="flex w-72 shrink-0 flex-col border-l border-border bg-sidebar" data-testid="file-explorer-panel">
+    <aside className="flex h-full w-full flex-col bg-sidebar" data-testid="file-explorer-panel">
       <header className="flex shrink-0 items-center gap-0.5 border-b border-border py-1.5 pl-3 pr-1.5">
         <h2 className="min-w-0 flex-1 truncate text-xs font-medium text-primary" title={root}>
           {getPathLeaf(root) ?? root}
@@ -69,7 +70,7 @@ function Explorer({ session, systemUser, onClose }: FileExplorerPanelProps) {
         >
           {t('workspace.manageFiles')}
         </button>
-        <HeaderButton icon={XCloseIcon} label={t('workspace.closeFiles')} onClick={onClose} />
+        {onClose && <HeaderButton icon={XCloseIcon} label={t('workspace.closeFiles')} onClick={onClose} />}
       </header>
       {explorer.error && <p className="shrink-0 px-3 py-2 text-xs text-danger" role="alert">{explorer.error}</p>}
       <ExplorerTreeView explorer={explorer} />

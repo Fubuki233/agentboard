@@ -1,4 +1,4 @@
-import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentSession, ServerMessage, Session, SessionKillSource } from '@shared/types'
 import Header from './components/Header'
 import SessionList from './components/SessionList'
@@ -45,9 +45,6 @@ import {
   sendCompletionNotification,
 } from './utils/completionNotification'
 import { useAppTranslation } from './i18n/useAppTranslation'
-
-// The explorer (tree library and file icons) loads the first time the panel opens.
-const FileExplorerPanel = lazy(() => import('./components/FileExplorerPanel'))
 
 interface ServerInfo {
   port: number
@@ -1083,7 +1080,6 @@ export default function App({
   const isMobile = useIsMobileLayout()
   const workspaceView = useWorkspaceStore((state) => state.view)
   const sidebarCollapsed = useWorkspaceStore((state) => state.sidebarCollapsed)
-  const filePanelOpen = useWorkspaceStore((state) => state.filePanelOpen)
   // iPads keep the classic terminal for its touch key strip.
   const usesClassicTerminal = isMobile || isIOSDevice()
   const filePanelSession = selectedSession
@@ -1233,6 +1229,7 @@ export default function App({
               hibernatingSessions={hibernatingAgentSessions}
               selectedSessionId={selectedSessionId}
               selectedHibernatingSessionId={selectedHibernatingSessionId}
+              explorerSession={filePanelSession}
               systemUser={systemUser || ''}
               onRename={handleRenameSession}
               onHibernate={handleHibernateSession}
@@ -1241,15 +1238,6 @@ export default function App({
               onMoveToHistory={handleMoveToHistory}
               onNewSession={handleNewSession}
             />
-          )}
-          {!usesClassicTerminal && filePanelOpen && filePanelSession && workspaceView === 'terminal' && (
-            <Suspense fallback={<aside className="w-72 shrink-0 border-l border-border bg-sidebar" />}>
-              <FileExplorerPanel
-                session={filePanelSession}
-                systemUser={filePanelSession.systemUser || systemUser || ''}
-                onClose={() => useWorkspaceStore.getState().toggleFilePanel()}
-              />
-            </Suspense>
           )}
         </div>
       </div>

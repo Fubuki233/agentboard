@@ -3,11 +3,13 @@
  * Dockview renders them through portals, which keep this React context.
  */
 import { createContext, useContext } from 'react'
-import type { AgentSession, SessionKillSource } from '@shared/types'
+import type { AgentSession, Session, SessionKillSource } from '@shared/types'
 
 export interface WorkspaceActions {
   selectedSessionId: string | null
   systemUser: string
+  /** Session whose project the explorer panel shows (the selected one). */
+  explorerSession: Session | null
   hibernatingSessions: AgentSession[]
   onRename: (sessionId: string, name: string) => void
   onHibernate: (agentSessionId: string) => void
@@ -45,6 +47,12 @@ export interface FileTabParams {
   preview: boolean
 }
 
-export type TabParams = TerminalTabParams | FileTabParams
+/** The explorer panel carries no data; it follows the selected session. */
+export interface ExplorerTabParams {
+  kind: 'explorer'
+  preview?: false
+}
+
+export type TabParams = TerminalTabParams | FileTabParams | ExplorerTabParams
 
 export const hibernatingPanelId = (sessionId: string) => `hibernating:${sessionId}`
