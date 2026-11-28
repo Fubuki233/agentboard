@@ -1,5 +1,6 @@
 // Thin client for the session-scoped /api/files routes used by the file manager.
 import type { ManagedFileListing } from '@shared/types'
+import { STAGED_UPLOAD_MIN_BYTES, type StagedUploadStatus, type UploadTicketResponse } from '@shared/stagedUpload'
 import { appPath } from './basePath'
 
 export interface FileApiContext {
@@ -88,19 +89,22 @@ export function moveEntries(ctx: FileApiContext, paths: string[], target: string
   return transfer('move', ctx, paths, target)
 }
 
+// `sending` is the browser's own upload; `receiving` is the server pulling a staged file.
+export type UploadPhase = 'sending' | 'receiving'
+export type UploadProgressListener = (loaded: number, total: number, phase: UploadPhase) => void
+
+const STATUS_POLL_MS = 1000
+
 // XMLHttpRequest instead of fetch: fetch exposes no upload progress events.
-// The file is the raw body so the server can stream it to disk at any size.
-export function uploadFile(
-  ctx: FileApiContext,
-  parent: string,
+function sendBody(
+  method: 'POST' | 'PUT',
+  url: string,
   file: File,
-  onProgress?: (loaded: number, total: number) => void
+  onProgress: ((loaded: number, total: number) => void) | undefined
 ): Promise<void> {
-  const params = new URLSearchParams(query(ctx, parent))
-  params.set('name', file.name)
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
-    xhr.open('POST', appPath(`/api/files/upload?${params}`))
+    xhr.open(method, url)
     xhr.setRequestHeader('Content-Type', 'application/octet-stream')
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable) onProgress?.(event.loaded, event.total)
@@ -113,6 +117,54 @@ export function uploadFile(
     xhr.onerror = () => reject(new Error('Failed to upload'))
     xhr.send(file)
   })
+}
+
+async function requestTicket(ctx: FileApiContext, parent: string, file: File): Promise<UploadTicketResponse> {
+  const response = await ensureOk(
+    await fetch(appPath('/api/files/upload-ticket'), sendJson('POST', { ...ctx, path: parent, name: file.name, size: file.size })),
+    'Failed to upload'
+  )
+  return await response.json() as UploadTicketResponse
+}
+
+// Waits for the server to finish pulling the staged object into place.
+async function awaitStaged(ticket: string, onProgress: UploadProgressListener | undefined): Promise<void> {
+  const response = await ensureOk(
+    await fetch(appPath('/api/files/upload-complete'), sendJson('POST', { ticket })),
+    'Failed to upload'
+  )
+  let status = await response.json() as StagedUploadStatus
+  for (;;) {
+    if (status.state === 'done') return
+    if (status.state === 'failed') throw new Error(status.message || 'Failed to upload')
+    onProgress?.(status.loaded, status.total, 'receiving')
+    await new Promise((resolve) => setTimeout(resolve, STATUS_POLL_MS))
+    const poll = await ensureOk(
+      await fetch(appPath(`/api/files/upload-status?${new URLSearchParams({ ticket })}`)),
+      'Failed to upload'
+    )
+    status = await poll.json() as StagedUploadStatus
+  }
+}
+
+// Small files stream straight to the server. Large ones go to object storage
+// first when the server has a bucket, so they skip the slow link to the server.
+export async function uploadFile(
+  ctx: FileApiContext,
+  parent: string,
+  file: File,
+  onProgress?: UploadProgressListener
+): Promise<void> {
+  const sending = (loaded: number, total: number) => onProgress?.(loaded, total, 'sending')
+  const ticket = file.size >= STAGED_UPLOAD_MIN_BYTES ? await requestTicket(ctx, parent, file) : null
+  if (ticket?.mode === 'staged') {
+    await sendBody('PUT', ticket.url, file, sending)
+    await awaitStaged(ticket.ticket, onProgress)
+    return
+  }
+  const params = new URLSearchParams(query(ctx, parent))
+  params.set('name', file.name)
+  await sendBody('POST', appPath(`/api/files/upload?${params}`), file, sending)
 }
 
 export function downloadUrl(ctx: FileApiContext, path: string): string {

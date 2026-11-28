@@ -11,6 +11,7 @@ import { getPathLeaf } from '../utils/sessionLabel'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import { FolderIcon } from './LocalIcons'
 import { useFileViewer } from '../hooks/useFileViewer'
+import { subscribeUploadSettled } from '../stores/uploadStore'
 
 interface FileExplorerPanelProps {
   session: Session
@@ -46,6 +47,12 @@ export default function FileExplorerPanel({ session, systemUser, onClose }: File
     setExpanded(new Set())
     void load(root)
   }, [root, load])
+
+  // Show files uploaded from the file manager in folders this tree has open.
+  useEffect(() => subscribeUploadSettled((item, uploadError) => {
+    if (uploadError || item.sessionId !== session.id) return
+    if (item.parent === root || expanded.has(item.parent)) void load(item.parent)
+  }), [expanded, load, root, session.id])
 
   const refresh = () => {
     void load(root)
