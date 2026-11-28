@@ -344,7 +344,7 @@ export default function FilePreviewContent({
             <article className="min-h-full p-4 md:p-8" data-testid="markdown-reader">
               <MarkdownDocumentContent
                 content={textContent}
-                className="mx-auto max-w-3xl"
+                className="min-w-0"
                 resolveImageUrl={resolveMarkdownImageUrl}
                 onImageOpen={(src, alt) => setEnlargedImage({ src, alt })}
               />
