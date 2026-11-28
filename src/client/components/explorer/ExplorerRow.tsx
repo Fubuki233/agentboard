@@ -92,7 +92,7 @@ export function ExplorerRow({
   const tone = dropTarget
     ? 'bg-accent/15'
     : selected
-      ? 'bg-hover group-focus-within:bg-accent/20'
+      ? 'bg-hover group-focus-within:bg-accent/25'
       : 'hover:bg-hover'
 
   return (
