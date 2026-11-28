@@ -10,7 +10,12 @@ import remarkBreaks from 'remark-breaks'
 import remarkGfm from 'remark-gfm'
 import { normalizeDetectedFilePath } from '../lib/filePathDetection'
 import type { HighlightedMarkdownCode } from '../lib/markdownHighlight'
+import { installMarkdownTheme } from '../lib/markdownTheme'
 
+/**
+ * `compact` is styled here for chat-sized snippets; `document` (the file reader)
+ * renders plain HTML styled by GitHub's Markdown stylesheet.
+ */
 export type MarkdownContentVariant = 'compact' | 'document'
 
 export interface MarkdownContentProps {
@@ -40,10 +45,12 @@ function MarkdownLink({
   children,
   href,
   onFileOpen,
+  plain = false,
 }: {
   children?: ReactNode
   href?: string
   onFileOpen?: (path: string) => void
+  plain?: boolean
 }) {
   const filePath = onFileOpen ? localFilePathFromHref(href) : null
   return (
@@ -51,7 +58,7 @@ function MarkdownLink({
       href={href}
       target="_blank"
       rel="noreferrer noopener"
-      className="break-words text-accent underline underline-offset-2 hover:text-primary"
+      className={plain ? undefined : 'break-words text-accent underline underline-offset-2 hover:text-primary'}
       onClick={filePath ? (event) => {
         event.preventDefault()
         event.stopPropagation()
@@ -123,7 +130,7 @@ function MarkdownImage({
   )
 }
 
-function MarkdownCode({ className, children }: { className?: string; children?: ReactNode }) {
+function MarkdownCode({ className, children, plain = false }: { className?: string; children?: ReactNode; plain?: boolean }) {
   const source = String(children ?? '')
   const isBlock = (className?.includes('language-') ?? false) || source.includes('\n')
   const [highlighted, setHighlighted] = useState<HighlightedMarkdownCode | null>(null)
@@ -153,79 +160,73 @@ function MarkdownCode({ className, children }: { className?: string; children?: 
     )
   }
   if (isBlock) return <code className={className}>{children}</code>
+  if (plain) return <code>{children}</code>
   return <code className="rounded bg-surface px-1 py-0.5 text-[0.9em] text-primary">{children}</code>
 }
 
-function createMarkdownComponents(variant: MarkdownContentVariant): Components {
-  const document = variant === 'document'
-  return {
-    p: ({ children }) => (
-      <p className={document ? 'my-4 first:mt-0 last:mb-0' : 'my-2 first:mt-0 last:mb-0'}>
-        {children}
-      </p>
-    ),
-    a: ({ children, href }) => <MarkdownLink href={href}>{children}</MarkdownLink>,
-    ul: ({ children }) => (
-      <ul className={`${document ? 'my-4' : 'my-2'} list-disc space-y-1 pl-6`}>{children}</ul>
-    ),
-    ol: ({ children }) => (
-      <ol className={`${document ? 'my-4' : 'my-2'} list-decimal space-y-1 pl-6`}>{children}</ol>
-    ),
-    li: ({ children }) => <li className={document ? 'leading-7' : 'leading-6'}>{children}</li>,
-    h1: ({ children }) => (
-      <h1 className={document
-        ? 'mb-4 mt-8 border-b border-border pb-2 text-2xl font-semibold first:mt-0'
-        : 'mb-1 mt-3 text-base font-semibold first:mt-0'}
-      >
-        {children}
-      </h1>
-    ),
-    h2: ({ children }) => (
-      <h2 className={document
-        ? 'mb-3 mt-8 border-b border-border/70 pb-2 text-xl font-semibold first:mt-0'
-        : 'mb-1 mt-3 text-sm font-semibold first:mt-0'}
-      >
-        {children}
-      </h2>
-    ),
-    h3: ({ children }) => (
-      <h3 className={document
-        ? 'mb-2 mt-6 text-lg font-semibold first:mt-0'
-        : 'mb-1 mt-3 text-sm font-semibold first:mt-0'}
-      >
-        {children}
-      </h3>
-    ),
-    h4: ({ children }) => <h4 className="mb-2 mt-5 font-semibold first:mt-0">{children}</h4>,
-    strong: ({ children }) => <strong className="font-semibold text-primary">{children}</strong>,
-    em: ({ children }) => <em className="italic">{children}</em>,
-    blockquote: ({ children }) => (
-      <blockquote className={`${document ? 'my-4' : 'my-2'} border-l-2 border-accent/50 pl-4 text-secondary`}>
-        {children}
-      </blockquote>
-    ),
-    hr: () => <hr className={document ? 'my-8 border-border' : 'my-3 border-border'} />,
-    pre: ({ children }) => (
-      <pre className={`${document ? 'my-4 text-sm' : 'my-2 text-xs'} overflow-x-auto rounded-md border border-border bg-base p-3 leading-relaxed text-secondary`}>
-        {children}
-      </pre>
-    ),
-    code: ({ className, children }) => <MarkdownCode className={className}>{children}</MarkdownCode>,
-    table: ({ children }) => (
-      <div className={document ? 'my-5 overflow-x-auto' : 'my-2 overflow-x-auto'}>
-        <table className={`w-full border-collapse ${document ? 'text-sm' : 'text-xs'}`}>{children}</table>
-      </div>
-    ),
-    th: ({ children }) => (
-      <th className="border border-border bg-surface px-3 py-2 text-left font-semibold">{children}</th>
-    ),
-    td: ({ children }) => <td className="border border-border px-3 py-2 align-top">{children}</td>,
-    img: ({ alt, src }) => <MarkdownImage alt={alt} src={src} />,
-  }
+// Plain elements; github-markdown-css styles them under `.markdown-body`.
+const documentComponents: Components = {
+  a: ({ children, href }) => <MarkdownLink href={href} plain>{children}</MarkdownLink>,
+  code: ({ className, children }) => <MarkdownCode className={className} plain>{children}</MarkdownCode>,
+  img: ({ alt, src }) => <MarkdownImage alt={alt} src={src} />,
 }
 
-const compactComponents = createMarkdownComponents('compact')
-const documentComponents = createMarkdownComponents('document')
+// Chat-sized snippets: tight spacing, small headings.
+const compactComponents: Components = {
+  p: ({ children }) => (
+    <p className="my-2 first:mt-0 last:mb-0">
+      {children}
+    </p>
+  ),
+  a: ({ children, href }) => <MarkdownLink href={href}>{children}</MarkdownLink>,
+  ul: ({ children }) => (
+    <ul className="my-2 list-disc space-y-1 pl-6">{children}</ul>
+  ),
+  ol: ({ children }) => (
+    <ol className="my-2 list-decimal space-y-1 pl-6">{children}</ol>
+  ),
+  li: ({ children }) => <li className="leading-6">{children}</li>,
+  h1: ({ children }) => (
+    <h1 className="mb-1 mt-3 text-base font-semibold first:mt-0">
+      {children}
+    </h1>
+  ),
+  h2: ({ children }) => (
+    <h2 className="mb-1 mt-3 text-sm font-semibold first:mt-0">
+      {children}
+    </h2>
+  ),
+  h3: ({ children }) => (
+    <h3 className="mb-1 mt-3 text-sm font-semibold first:mt-0">
+      {children}
+    </h3>
+  ),
+  h4: ({ children }) => <h4 className="mb-2 mt-5 font-semibold first:mt-0">{children}</h4>,
+  strong: ({ children }) => <strong className="font-semibold text-primary">{children}</strong>,
+  em: ({ children }) => <em className="italic">{children}</em>,
+  blockquote: ({ children }) => (
+    <blockquote className="my-2 border-l-2 border-accent/50 pl-4 text-secondary">
+      {children}
+    </blockquote>
+  ),
+  hr: () => <hr className="my-3 border-border" />,
+  pre: ({ children }) => (
+    <pre className="my-2 text-xs overflow-x-auto rounded-md border border-border bg-base p-3 leading-relaxed text-secondary">
+      {children}
+    </pre>
+  ),
+  code: ({ className, children }) => <MarkdownCode className={className}>{children}</MarkdownCode>,
+  table: ({ children }) => (
+    <div className="my-2 overflow-x-auto">
+      <table className="w-full border-collapse text-xs">{children}</table>
+    </div>
+  ),
+  th: ({ children }) => (
+    <th className="border border-border bg-surface px-3 py-2 text-left font-semibold">{children}</th>
+  ),
+  td: ({ children }) => <td className="border border-border px-3 py-2 align-top">{children}</td>,
+  img: ({ alt, src }) => <MarkdownImage alt={alt} src={src} />,
+}
 
 export default function MarkdownContent({
   content,
@@ -236,12 +237,14 @@ export default function MarkdownContent({
   onFileOpen,
   rehypePlugins,
 }: MarkdownContentProps) {
-  const baseComponents = variant === 'document' ? documentComponents : compactComponents
+  const isDocument = variant === 'document'
+  if (isDocument) installMarkdownTheme()
+  const baseComponents = isDocument ? documentComponents : compactComponents
   const components = resolveImageUrl || onImageOpen || onFileOpen
     ? {
         ...baseComponents,
         a: ({ children, href }: { children?: ReactNode; href?: string }) => (
-          <MarkdownLink href={href} onFileOpen={onFileOpen}>{children}</MarkdownLink>
+          <MarkdownLink href={href} onFileOpen={onFileOpen} plain={isDocument}>{children}</MarkdownLink>
         ),
         img: ({ alt, src }: { alt?: string; src?: string }) => (
           <MarkdownImage
@@ -252,12 +255,15 @@ export default function MarkdownContent({
         ),
       }
     : baseComponents
-  const typography = variant === 'document' ? 'text-[15px] leading-7' : 'text-sm leading-6'
+  // A document renders like a README on GitHub: single newlines do not break lines.
+  const wrapper = isDocument
+    ? `markdown-content markdown-body min-w-0 ${className}`
+    : `markdown-content min-w-0 break-words text-primary [overflow-wrap:anywhere] text-sm leading-6 ${className}`
 
   return (
-    <div className={`markdown-content min-w-0 break-words text-primary [overflow-wrap:anywhere] ${typography} ${className}`.trim()}>
+    <div className={wrapper.trim()}>
       <ReactMarkdown
-        remarkPlugins={[remarkGfm, remarkBreaks]}
+        remarkPlugins={isDocument ? [remarkGfm] : [remarkGfm, remarkBreaks]}
         rehypePlugins={rehypePlugins}
         components={components}
       >
