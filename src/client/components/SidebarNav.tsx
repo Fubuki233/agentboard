@@ -15,6 +15,7 @@ import {
 } from '@untitledui-icons/react/line'
 import { hasSessionDrag, readSessionDrag } from '../lib/sessionDrag'
 import { useWorkspaceStore, type WorkspaceView } from '../stores/workspaceStore'
+import { terminalPaneCount } from '../lib/filePanels'
 import { useThemeStore } from '../stores/themeStore'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 
@@ -27,7 +28,8 @@ export function SidebarNav({ shortcutsEnabled }: { shortcutsEnabled: boolean }) 
   const { t } = useAppTranslation()
   const view = useWorkspaceStore((state) => state.view)
   const collapsed = useWorkspaceStore((state) => state.sidebarCollapsed)
-  const paneCount = useWorkspaceStore((state) => state.panes.length)
+  // Counts terminals only; file preview tabs are not sessions.
+  const paneCount = useWorkspaceStore((state) => terminalPaneCount(state.panes))
   const setView = useWorkspaceStore((state) => state.setView)
   const toggleSidebar = useWorkspaceStore((state) => state.toggleSidebar)
   const addSession = useWorkspaceStore((state) => state.addSession)

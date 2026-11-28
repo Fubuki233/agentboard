@@ -57,6 +57,10 @@ function languageForPath(filePath: string): string | undefined {
   )?.id
 }
 
+// The same file can be open in a tab and a floating preview at once; Monaco
+// allows one model per URI, so each preview gets its own instance query.
+let previewInstances = 0
+
 export default function MonacoFilePreview({
   value,
   filePath,
@@ -75,7 +79,7 @@ export default function MonacoFilePreview({
     const model = monaco.editor.createModel(
       value,
       languageForPath(filePath),
-      monaco.Uri.file(filePath)
+      monaco.Uri.file(filePath).with({ query: `preview=${++previewInstances}` })
     )
     const editor = monaco.editor.create(container, {
       model,
