@@ -51,7 +51,8 @@ export default function FileUploadProgress({ uploads, className }: { uploads: Up
               aria-valuenow={percent}
               aria-label={upload.name}
             >
-              <div className="h-full bg-accent transition-[width]" style={{ width: `${percent}%` }} />
+              {/* Keyed by phase so the bar restarts at the server-receiving step instead of sliding back. */}
+              <div key={upload.phase} className="h-full bg-accent transition-[width]" style={{ width: `${percent}%` }} />
             </div>
           </li>
         )
