@@ -116,6 +116,7 @@ import {
   type DirectoryCreateResult,
 } from './directoryCreate'
 import { registerFileManagerRoutes } from './fileManager'
+import { createOssStagingStore } from './uploadStaging'
 import { registerSlotRoutes } from './slotRoutes'
 import {
   createWorkspaceSlotStore,
@@ -2514,6 +2515,7 @@ registerFileManagerRoutes(app, {
   getSessionSystemUser: (session) => getSessionSystemUser(session, config.localSystemUser),
   getSshTarget: getSessionSshTarget,
   getSshOptions: sshOptionsForHost,
+  staging: createOssStagingStore(),
 })
 
 app.get('/api/server-info', (c) => {

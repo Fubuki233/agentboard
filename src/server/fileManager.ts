@@ -7,6 +7,9 @@ import { describeFilePreview } from '../shared/filePreview'
 import { shellQuote } from './shellQuote'
 import { REMOTE_REFERENCE_SEARCH_PY, searchFileReference } from './fileReferenceSearch'
 import { REMOTE_TRANSFER_PY, TransferError, transferLocal, type TransferMode } from './fileTransfer'
+import { STAGED_UPLOAD_MAX_BYTES, STAGED_UPLOAD_MIN_BYTES } from '../shared/stagedUpload'
+import type { UploadStagingStore } from './uploadStaging'
+import { StagedUploads } from './stagedUploads'
 
 const MAX_FILE_ENTRIES = 500
 const MAX_TRANSFER_ITEMS = 1000
@@ -43,6 +46,8 @@ interface FileManagerDependencies {
   getSessionSystemUser: (session: Session) => string
   getSshTarget: (session: Session) => string | null
   getSshOptions: (systemUser?: string) => string[]
+  // Bucket for large uploads; absent means every upload streams through the server request.
+  staging?: UploadStagingStore | null
 }
 
 interface RemoteResult {
@@ -619,6 +624,21 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
   app.post('/api/files/copy', transferRoute('copy'))
   app.post('/api/files/move', transferRoute('move'))
 
+  const writeUpload = async (
+    target: FileTarget,
+    requestedPath: string,
+    name: string,
+    body: ReadableStream<Uint8Array> | null,
+    expectedBytes: number | null
+  ) => {
+    if (target.remote) {
+      const args = ['upload', target.root, requestedPath, name, String(expectedBytes ?? -1)]
+      parseRemoteJson(await collectRemote(spawnRemote(target.remote, args, body ?? undefined)))
+    } else {
+      await localUpload(target, requestedPath, name, body, expectedBytes)
+    }
+  }
+
   // The raw request body is the file; metadata rides in the query string so
   // the body can be streamed to its destination without buffering.
   app.post('/api/files/upload', async (c) => {
@@ -628,17 +648,75 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
       const name = c.req.query('name') ?? ''
       const declaredLength = c.req.header('content-length')
       const expectedBytes = declaredLength && /^\d+$/.test(declaredLength) ? Number(declaredLength) : null
-      const body = c.req.raw.body
-      if (target.remote) {
-        const args = ['upload', target.root, requestedPath, name, String(expectedBytes ?? -1)]
-        parseRemoteJson(await collectRemote(spawnRemote(target.remote, args, body ?? undefined)))
-      } else {
-        await localUpload(target, requestedPath, name, body, expectedBytes)
-      }
+      await writeUpload(target, requestedPath, name, c.req.raw.body, expectedBytes)
       return c.json({ ok: true, name }, 201)
     } catch (error) {
       return respondError(c, error)
     }
+  })
+
+  const staged = dependencies.staging
+    ? new StagedUploads(dependencies.staging, (error) => {
+      const managed = error instanceof FileManagerError ? error : null
+      return managed
+        ? { error: managed.code, message: managed.message }
+        : { error: 'internal_error', message: 'File operation failed' }
+    })
+    : null
+
+  // Large files skip the server: the browser PUTs them to the bucket with the
+  // returned URL, then asks the server to pull the object into place.
+  app.post('/api/files/upload-ticket', async (c) => {
+    try {
+      const body = await c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>))
+      const sessionId = typeof body.sessionId === 'string' ? body.sessionId : ''
+      const systemUser = typeof body.systemUser === 'string' ? body.systemUser : ''
+      const target = resolveTarget(sessionId, systemUser)
+      const requestedPath = (typeof body.path === 'string' ? body.path.trim() : '') || target.root
+      const name = typeof body.name === 'string' ? body.name : ''
+      const size = body.size
+      if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0) {
+        throw new FileManagerError('invalid_request', 'Invalid upload size', 400)
+      }
+      if (!validName(name)) throw new FileManagerError('invalid_request', 'Invalid file name', 400)
+      if (!staged || size < STAGED_UPLOAD_MIN_BYTES || size > STAGED_UPLOAD_MAX_BYTES) {
+        return c.json({ mode: 'direct' })
+      }
+      // Refuse a taken name before the browser spends minutes sending the file.
+      if (!target.remote) {
+        const destination = await localChildPath(target, requestedPath, name)
+        if (await fs.lstat(destination).then(() => true, () => false)) {
+          throw new FileManagerError('conflict', 'A file or folder with that name already exists', 409)
+        }
+      }
+      const issued = staged.issue({ sessionId, systemUser, path: requestedPath, name, size })
+      return c.json({ mode: 'staged', ...issued }, 201)
+    } catch (error) {
+      return respondError(c, error)
+    }
+  })
+
+  app.post('/api/files/upload-complete', async (c) => {
+    try {
+      const body = await c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>))
+      const ticket = typeof body.ticket === 'string' ? body.ticket : ''
+      const destination = staged?.destination(ticket)
+      if (!staged || !destination) throw new FileManagerError('not_found', 'Upload expired', 404)
+      // Re-check access: the session may have ended or changed hands since the ticket.
+      const target = resolveTarget(destination.sessionId, destination.systemUser)
+      const status = staged.complete(ticket, (stream, size) =>
+        writeUpload(target, destination.path, destination.name, stream, size))
+      if (!status) throw new FileManagerError('not_found', 'Upload expired', 404)
+      return c.json(status, 202)
+    } catch (error) {
+      return respondError(c, error)
+    }
+  })
+
+  app.get('/api/files/upload-status', (c) => {
+    const status = staged?.status(c.req.query('ticket') ?? '')
+    if (!status) return c.json({ error: 'not_found', message: 'Upload expired' }, 404)
+    return c.json(status)
   })
 
   app.get('/api/files/resolve', async (c) => {
