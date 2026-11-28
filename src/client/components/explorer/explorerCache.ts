@@ -73,6 +73,8 @@ export class ExplorerCache {
     } catch (error) {
       if (this.pending.get(path) !== request) return false
       this.pending.delete(path)
+      // Mark the folder listed (empty) so the tree does not retry it on every render; refresh retries.
+      if (!this.children.has(path)) this.children.set(path, [])
       this.onError(error)
       this.onChange()
       return false
