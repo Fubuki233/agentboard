@@ -252,7 +252,17 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
       else if (sessionStore.selectedSessionId !== sessionId) sessionStore.setSelectedSessionId(sessionId)
     })
     replaying = false
+    // Docking the explorer at an edge would split the space evenly; it keeps
+    // the width it had before the drag instead, as VS Code's side bar does.
+    let explorerWidth = EXPLORER_WIDTH
+    api.onDidMovePanel(({ panel }) => {
+      if (panel.id !== EXPLORER_PANEL_ID || panel.group.panels.length !== 1) return
+      requestAnimationFrame(() => panel.group.api.setSize({ width: explorerWidth }))
+    })
     api.onWillDragPanel((dragEvent) => {
+      if (dragEvent.panel.id === EXPLORER_PANEL_ID && dragEvent.panel.group.panels.length === 1) {
+        explorerWidth = dragEvent.panel.group.width
+      }
       dragEvent.panel.api.updateParameters({ preview: false })
       const native = dragEvent.nativeEvent
       if ('dataTransfer' in native && native.dataTransfer) {
