@@ -7,9 +7,14 @@
 import light from 'github-markdown-css/github-markdown-light.css?inline'
 import dark from 'github-markdown-css/github-markdown-dark.css?inline'
 
-/** Prefixes every top-level `.markdown-body` selector with the theme attribute. */
+/**
+ * Prefixes every top-level `.markdown-body` selector with the theme attribute.
+ * Comments go first: each sheet opens with one right before its colour variables.
+ */
 export function scopeMarkdownCss(css: string, theme: 'light' | 'dark'): string {
-  return css.replace(/(^|[{},]\s*)\.markdown-body/g, `$1[data-theme="${theme}"] .markdown-body`)
+  return css
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/(^\s*|[{},]\s*)\.markdown-body/g, `$1[data-theme="${theme}"] .markdown-body`)
 }
 
 // The reader sits on the app's own surface, so GitHub's page background is

@@ -14,9 +14,7 @@ describe('scopeMarkdownCss', () => {
     expect(scopeMarkdownCss('.markdown-body p{}', 'light')).toBe('[data-theme="light"] .markdown-body p{}')
   })
 
-  // Known product defect: the first rule follows a comment, not a brace/line start, so it stays unscoped.
-  // test.failing keeps the strict assertion and flips to an error once the defect is fixed.
-  test.failing('the real dark stylesheet has no unscoped top-level .markdown-body selector left', () => {
+  test('the real dark stylesheet has no unscoped top-level .markdown-body selector left', () => {
     const raw = readFileSync('node_modules/github-markdown-css/github-markdown-dark.css', 'utf8')
     expect(raw).toContain('.markdown-body')
     const out = scopeMarkdownCss(raw, 'dark').replace(/\/\*[\s\S]*?\*\//g, '')
