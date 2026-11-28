@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { Suspense, lazy, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentSession, ServerMessage, Session, SessionKillSource } from '@shared/types'
 import Header from './components/Header'
 import SessionList from './components/SessionList'
@@ -35,7 +35,6 @@ import type { QuickReplyAction } from '@shared/quickReply'
 import { useIsMobileLayout } from './hooks/useMobileLayout'
 import WorkspaceTopBar from './components/WorkspaceTopBar'
 import { SidebarFooter, SidebarNav } from './components/SidebarNav'
-import FileExplorerPanel from './components/FileExplorerPanel'
 import UploadTray from './components/UploadTray'
 import BoardView from './components/BoardView'
 import TerminalWorkspace, { CLOSE_ACTIVE_TAB_EVENT } from './components/TerminalWorkspace'
@@ -46,6 +45,9 @@ import {
   sendCompletionNotification,
 } from './utils/completionNotification'
 import { useAppTranslation } from './i18n/useAppTranslation'
+
+// The explorer (tree library and file icons) loads the first time the panel opens.
+const FileExplorerPanel = lazy(() => import('./components/FileExplorerPanel'))
 
 interface ServerInfo {
   port: number
@@ -1241,11 +1243,13 @@ export default function App({
             />
           )}
           {!usesClassicTerminal && filePanelOpen && filePanelSession && workspaceView === 'terminal' && (
-            <FileExplorerPanel
-              session={filePanelSession}
-              systemUser={filePanelSession.systemUser || systemUser || ''}
-              onClose={() => useWorkspaceStore.getState().toggleFilePanel()}
-            />
+            <Suspense fallback={<aside className="w-72 shrink-0 border-l border-border bg-sidebar" />}>
+              <FileExplorerPanel
+                session={filePanelSession}
+                systemUser={filePanelSession.systemUser || systemUser || ''}
+                onClose={() => useWorkspaceStore.getState().toggleFilePanel()}
+              />
+            </Suspense>
           )}
         </div>
       </div>
