@@ -31,7 +31,7 @@ export function ExplorerTab({ api, containerApi }: IDockviewPanelHeaderProps) {
   return (
     <div className="ab-tab flex h-full items-center gap-1.5 pl-2.5 pr-1" data-testid="explorer-tab">
       <FolderIcon width={13} height={13} className="shrink-0 text-muted" aria-hidden="true" />
-      <span className="truncate font-medium">{t('files.title')}</span>
+      <span className="truncate font-medium">{t('workspace.explorer.title')}</span>
       <button
         type="button"
         data-testid="explorer-tab-close"

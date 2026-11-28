@@ -293,6 +293,7 @@ export const resources = {
         refreshFiles: 'Refresh',
         closeFiles: 'Close file panel',
         explorer: {
+          title: 'Explorer',
           tree: 'Project files',
           newFile: 'New File',
           newFolder: 'New Folder',
@@ -801,6 +802,7 @@ export const resources = {
         refreshFiles: '刷新',
         closeFiles: '关闭文件面板',
         explorer: {
+          title: '资源管理器',
           tree: '项目文件',
           newFile: '新建文件',
           newFolder: '新建文件夹',

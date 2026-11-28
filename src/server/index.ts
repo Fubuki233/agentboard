@@ -558,10 +558,17 @@ const requestClientKeys = new WeakMap<Request, string>()
 
 app.use('*', async (c, next) => {
   await next()
-  c.header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' http: https: ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' http: https:")
+  // A PDF preview is shown in an iframe of this page by the browser's PDF viewer,
+  // which a frame ban or object-src 'none' would block. It may be framed by this
+  // origin only; every other response keeps the strict policy.
+  const framedPdf = new URL(c.req.url).pathname === '/api/files/preview' &&
+    c.res.headers.get('content-type')?.startsWith('application/pdf')
+  c.header('Content-Security-Policy', framedPdf
+    ? "frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+    : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' http: https: ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' http: https:")
   c.header('Referrer-Policy', 'strict-origin-when-cross-origin')
   c.header('X-Content-Type-Options', 'nosniff')
-  c.header('X-Frame-Options', 'DENY')
+  c.header('X-Frame-Options', framedPdf ? 'SAMEORIGIN' : 'DENY')
   if (config.tlsCert && config.tlsKey) {
     c.header('Strict-Transport-Security', 'max-age=31536000')
   }
