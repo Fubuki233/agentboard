@@ -1,0 +1,257 @@
+/**
+ * ExplorerTreeView.tsx - Virtualized row list for the docked explorer.
+ * Only rows in view (plus overscan) mount. Also hosts the context menu,
+ * the new-entry row and drops of desktop files.
+ */
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type MouseEvent } from 'react'
+import { useAppTranslation } from '../../i18n/useAppTranslation'
+import { isMacOS } from '../../utils/device'
+import { ExplorerContextMenu, type MenuEntry } from './ExplorerContextMenu'
+import { ExplorerRow, RowFrame, hasOsFiles, rowStyle } from './ExplorerRow'
+import { InlineNameInput } from './InlineNameInput'
+import { isSameOrInside, parentPath, scrollTopFor, visibleRange } from './explorerPaths'
+import { ROW_HEIGHT, type Explorer, type ExplorerItem } from './useExplorerTree'
+
+type Row =
+  | { type: 'item'; item: ExplorerItem }
+  | { type: 'create'; level: number }
+
+interface MenuState {
+  x: number
+  y: number
+  // Entries the menu acts on; empty when opened on blank space (the root).
+  paths: string[]
+}
+
+export function ExplorerTreeView({ explorer }: { explorer: Explorer }) {
+  const { t } = useAppTranslation()
+  const { tree, cache, root, edit, clipboard } = explorer
+  const scrollRef = useRef<HTMLDivElement | null>(null)
+  const [scrollTop, setScrollTop] = useState(0)
+  const [viewport, setViewport] = useState(0)
+  const [osDropFolder, setOsDropFolder] = useState<string | null>(null)
+  const [menu, setMenu] = useState<MenuState | null>(null)
+  const [draftName, setDraftName] = useState('')
+
+  const items = tree.getItems()
+  const rows: Row[] = items.map((item) => ({ type: 'item', item }))
+  if (edit?.mode === 'create') {
+    const parentIndex = edit.parent === root ? -1 : items.findIndex((item) => item.getId() === edit.parent)
+    const level = parentIndex < 0 ? 0 : items[parentIndex]!.getItemMeta().level + 1
+    rows.splice(parentIndex + 1, 0, { type: 'create', level })
+  }
+  const rowsRef = useRef(rows)
+  rowsRef.current = rows
+
+  // Stable, so Headless Tree does not re-bind its listeners on every render.
+  const setContainer = useCallback((element: HTMLDivElement | null) => {
+    scrollRef.current = element
+    tree.registerElement(element)
+  }, [tree])
+
+  useLayoutEffect(() => {
+    const element = scrollRef.current
+    if (!element) return
+    setViewport(element.clientHeight)
+    const observer = new ResizeObserver(() => setViewport(element.clientHeight))
+    observer.observe(element)
+    return () => observer.disconnect()
+  }, [])
+
+  // Keyboard focus may land on a row outside the rendered window.
+  useEffect(() => {
+    explorer.scrollToRef.current = (path) => {
+      const element = scrollRef.current
+      const index = rowsRef.current.findIndex((row) => row.type === 'item' && row.item.getId() === path)
+      if (!element || index < 0) return
+      const next = scrollTopFor(index, ROW_HEIGHT, element.scrollTop, element.clientHeight)
+      if (next !== null) {
+        element.scrollTop = next
+        setScrollTop(next)
+      }
+    }
+  }, [explorer.scrollToRef])
+
+  // Bring the new-entry row into view when it opens.
+  useEffect(() => {
+    if (edit?.mode !== 'create') return
+    setDraftName('')
+    const element = scrollRef.current
+    const index = rowsRef.current.findIndex((row) => row.type === 'create')
+    const next = element && index >= 0 ? scrollTopFor(index, ROW_HEIGHT, element.scrollTop, element.clientHeight) : null
+    if (element && next !== null) element.scrollTop = next
+  }, [edit])
+
+  const { start, end } = visibleRange(scrollTop, viewport, ROW_HEIGHT, rows.length)
+  const dnd = tree.getState().dnd
+  const dragFolder = dnd?.draggedItems ? dnd.dragTarget?.item.getId() ?? null : null
+  const dropFolder = osDropFolder ?? dragFolder
+  const cutPaths = clipboard?.mode === 'move' ? clipboard.paths : []
+  const selected = new Set(tree.getState().selectedItems)
+  const mac = isMacOS()
+  const key = (letter: string) => (mac ? `⌘${letter}` : `Ctrl+${letter}`)
+
+  const folderFor = (item: ExplorerItem) => (item.isFolder() ? item.getId() : parentPath(item.getId()))
+
+  const dragOverFolder = (event: DragEvent, folder: string) => {
+    event.preventDefault()
+    event.stopPropagation()
+    event.dataTransfer.dropEffect = 'copy'
+    if (osDropFolder !== folder) setOsDropFolder(folder)
+  }
+
+  const dropFiles = (event: DragEvent, folder: string) => {
+    event.preventDefault()
+    event.stopPropagation()
+    setOsDropFolder(null)
+    const files = Array.from(event.dataTransfer.files)
+    if (files.length) explorer.uploadInto(files, folder)
+  }
+
+  const openMenu = (event: MouseEvent, item: ExplorerItem | null) => {
+    event.preventDefault()
+    event.stopPropagation()
+    let paths: string[] = []
+    if (item) {
+      // Right-clicking outside the selection retargets it, as in VS Code.
+      if (!selected.has(item.getId())) tree.setSelectedItems([item.getId()])
+      item.setFocused()
+      paths = selected.has(item.getId()) ? [...selected] : [item.getId()]
+    } else {
+      tree.setSelectedItems([])
+    }
+    setMenu({ x: event.clientX, y: event.clientY, paths })
+  }
+
+  const closeMenu = () => {
+    setMenu(null)
+    // Give focus back to the tree unless the chosen action took it (rename, new entry, dialog).
+    window.setTimeout(() => {
+      if (!document.activeElement || document.activeElement === document.body) tree.updateDomFocus()
+    }, 0)
+  }
+
+  const menuEntries = (paths: string[]): MenuEntry[] => {
+    const anchor = paths[0] ?? root
+    const folder = anchor === root ? root : cache.entry(anchor).kind === 'directory' ? anchor : parentPath(anchor)
+    const create: MenuEntry[] = [
+      { label: t('workspace.explorer.newFile'), onSelect: () => explorer.startCreate('file', folder) },
+      { label: t('workspace.explorer.newFolder'), onSelect: () => explorer.startCreate('directory', folder) },
+    ]
+    const paste: MenuEntry = {
+      label: t('workspace.explorer.paste'),
+      shortcut: key('V'),
+      disabled: !clipboard?.paths.length,
+      onSelect: () => void explorer.paste(folder),
+    }
+    if (!paths.length) {
+      return [...create, 'separator', paste, 'separator',
+        { label: t('workspace.explorer.copyPath'), onSelect: () => explorer.copyPaths([root], false) }]
+    }
+    const hasFile = paths.some((path) => cache.entry(path).kind === 'file')
+    return [
+      ...create,
+      'separator',
+      { label: t('workspace.explorer.cut'), shortcut: key('X'), onSelect: () => explorer.cut(paths) },
+      { label: t('workspace.explorer.copy'), shortcut: key('C'), onSelect: () => explorer.copy(paths) },
+      paste,
+      'separator',
+      { label: t('workspace.explorer.copyPath'), onSelect: () => explorer.copyPaths(paths, false) },
+      { label: t('workspace.explorer.copyRelativePath'), onSelect: () => explorer.copyPaths(paths, true) },
+      'separator',
+      {
+        label: t('workspace.explorer.rename'),
+        shortcut: 'F2',
+        disabled: paths.length !== 1,
+        onSelect: () => explorer.startRename(anchor),
+      },
+      {
+        label: t('workspace.explorer.delete'),
+        shortcut: mac ? '⌘⌫' : 'Delete',
+        danger: true,
+        onSelect: () => explorer.requestDelete(paths),
+      },
+      'separator',
+      { label: t('workspace.explorer.download'), disabled: !hasFile, onSelect: () => explorer.download(paths) },
+    ]
+  }
+
+  const container = tree.getContainerProps(t('workspace.explorer.tree'))
+
+  return (
+    <>
+    <div
+      {...container}
+      ref={setContainer}
+      data-testid="file-tree"
+      className={`group min-h-0 flex-1 overflow-y-auto overflow-x-hidden py-0.5 outline-none ${
+        dropFolder === root ? 'bg-accent/10' : ''
+      }`}
+      onScroll={(event) => setScrollTop(event.currentTarget.scrollTop)}
+      onClick={(event) => {
+        if (event.target === event.currentTarget) tree.setSelectedItems([])
+      }}
+      onContextMenu={(event) => openMenu(event, null)}
+      onDragOver={(event: DragEvent) => {
+        if (hasOsFiles(event)) dragOverFolder(event, root)
+        else container.onDragOver?.(event)
+      }}
+      onDragLeave={(event: DragEvent) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOsDropFolder(null)
+      }}
+      onDrop={(event: DragEvent) => {
+        if (hasOsFiles(event)) dropFiles(event, root)
+        else void container.onDrop?.(event)
+      }}
+    >
+      <div aria-hidden="true" style={{ height: start * ROW_HEIGHT }} />
+      {rows.slice(start, end).map((row) => {
+        if (row.type === 'create' && edit?.mode === 'create') {
+          return (
+            <div key="create" className="relative flex items-center gap-1 pr-2" style={rowStyle(row.level)}>
+              <RowFrame level={row.level} kind={edit.kind} open={false} name={draftName || 'file'}>
+                <InlineNameInput
+                  initial=""
+                  kind={edit.kind}
+                  siblings={cache.childNames(edit.parent)}
+                  onChange={setDraftName}
+                  onCommit={(name) => void explorer.commitEdit(name)}
+                  onCancel={explorer.cancelEdit}
+                />
+              </RowFrame>
+            </div>
+          )
+        }
+        if (row.type !== 'item') return null
+        const { item } = row
+        const path = item.getId()
+        const renaming = edit?.mode === 'rename' && edit.path === path
+        return (
+          <ExplorerRow
+            key={path}
+            item={item}
+            selected={selected.has(path)}
+            dropTarget={dropFolder !== null && dropFolder !== root && isSameOrInside(path, dropFolder)}
+            cut={cutPaths.some((cutPath) => isSameOrInside(path, cutPath))}
+            renameInput={renaming ? (
+              <InlineNameInput
+                initial={item.getItemData().name}
+                kind={item.getItemData().kind}
+                siblings={cache.childNames(parentPath(path))}
+                onCommit={(name) => void explorer.commitEdit(name)}
+                onCancel={explorer.cancelEdit}
+              />
+            ) : null}
+            onOpenFile={(file) => explorer.openItem(file)}
+            onContextMenu={openMenu}
+            onFileDragOver={(event, target) => dragOverFolder(event, folderFor(target))}
+            onFileDrop={(event, target) => dropFiles(event, folderFor(target))}
+          />
+        )
+      })}
+      <div aria-hidden="true" style={{ height: Math.max(0, rows.length - end) * ROW_HEIGHT }} />
+    </div>
+    {menu && <ExplorerContextMenu x={menu.x} y={menu.y} entries={menuEntries(menu.paths)} onClose={closeMenu} />}
+    </>
+  )
+}
