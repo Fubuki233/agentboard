@@ -65,7 +65,7 @@ describe('getUniqueProjects', () => {
 })
 
 describe('getAgentHistory', () => {
-  test('includes dormant buckets, excludes running sessions, and sorts by latest output time', () => {
+  test('lists ended sessions only, leaving hibernating and running ones to their own lists', () => {
     const active = makeHistory({
       sessionId: 'active',
       isActive: true,
@@ -85,7 +85,7 @@ describe('getAgentHistory', () => {
       getAgentHistory([active], [hibernating], [history]).map(
         (session) => session.sessionId
       )
-    ).toEqual(['history', 'hibernating'])
+    ).toEqual(['history'])
   })
 
   test('drops stale history records for sessions that are running again', () => {

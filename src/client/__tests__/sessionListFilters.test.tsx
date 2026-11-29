@@ -122,7 +122,7 @@ describe('SessionList project filters', () => {
     })
   })
 
-  test('shows dormant agent records in latest-output order, without running sessions', () => {
+  test('shows ended agent records without hibernating or running sessions', () => {
     useSettingsStore.setState({ historySessionsExpanded: true })
 
     let renderer!: TestRenderer.ReactTestRenderer
@@ -157,7 +157,7 @@ describe('SessionList project filters', () => {
       return name?.children.join('')
     })
 
-    expect(historyNames).toEqual(['history', 'hibernating'])
+    expect(historyNames).toEqual(['history'])
     expect(historyRows[0]?.findAllByProps({ title: 'Wake directly' })).toHaveLength(1)
 
     act(() => {

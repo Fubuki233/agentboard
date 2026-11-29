@@ -18,7 +18,7 @@ function makeAgentSession(
   }
 }
 
-test('history shows dormant agent records ordered by latest output', async ({
+test('history shows ended agent records, not hibernating or running ones', async ({
   page,
 }, testInfo) => {
   const active = makeAgentSession(
@@ -65,13 +65,12 @@ test('history shows dormant agent records ordered by latest output', async ({
   await page.goto('/')
 
   const historyToggle = page.getByRole('button', { name: /History/ })
-  await expect(historyToggle).toContainText('2')
+  await expect(historyToggle).toContainText('1')
   await historyToggle.click()
 
   const rows = page.getByTitle('Click to preview')
-  await expect(rows).toHaveCount(2)
+  await expect(rows).toHaveCount(1)
   await expect(rows.nth(0)).toContainText('history-middle')
-  await expect(rows.nth(1)).toContainText('hibernating-oldest')
   await expect(rows.nth(0).getByTitle('Wake directly')).toHaveCount(1)
 
   await testInfo.attach('history-timeline', {
