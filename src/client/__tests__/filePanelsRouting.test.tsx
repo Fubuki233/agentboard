@@ -10,6 +10,7 @@ import { useWorkspaceStore } from '../stores/workspaceStore'
 const globalAny = globalThis as Record<string, unknown>
 const originalDocument = globalAny.document
 const originalWindow = globalAny.window
+const originalFetch = globalAny.fetch
 
 const session = {
   id: 's1',
@@ -50,6 +51,7 @@ afterEach(() => {
     try { act(() => { renderer.unmount() }) } catch { /* already unmounted */ }
   }
   globalAny.document = originalDocument
+  globalAny.fetch = originalFetch
   useWorkspaceStore.setState({ fileRequest: null, fileTabsAvailable: false })
 })
 
@@ -59,16 +61,39 @@ afterAll(() => {
 })
 
 describe('useFileViewer routing', () => {
-  test('F1/F2: with workspace tabs available, openPreview requests a tab and shows no modal', () => {
+  test('F1/F2: with workspace tabs available, a file opens as a tab and shows no modal', async () => {
     useWorkspaceStore.setState({ fileTabsAvailable: true })
+    globalAny.fetch = (async (url: string) => {
+      expect(String(url)).toContain('/api/files/resolve?')
+      return new Response(JSON.stringify({ path: '/work/project/a.md', name: 'a.md', type: 'file' }))
+    }) as unknown as typeof fetch
     const { renderer, result } = renderHook()
     mounted.push(renderer)
-    act(() => { result.current!.openPreview('/work/project/a.md', 12, 3) })
+    await act(async () => {
+      result.current!.openPreview('a.md', 12, 3)
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
 
     expect(result.current!.viewer).toBeNull()
     expect(useWorkspaceStore.getState().fileRequest).toMatchObject({
       sessionId: 's1', systemUser: 'u', path: '/work/project/a.md', line: 12, column: 3,
     })
+  })
+
+  test('a folder opens in the file manager instead of a tab', async () => {
+    useWorkspaceStore.setState({ fileTabsAvailable: true })
+    globalAny.fetch = (async () =>
+      new Response(JSON.stringify({ path: '/work/project/runs/_scratch', name: '_scratch', type: 'directory' }))
+    ) as unknown as typeof fetch
+    const { renderer, result } = renderHook()
+    mounted.push(renderer)
+    await act(async () => {
+      result.current!.openPreview('/work/project/runs/_scratch/')
+      await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+    expect(useWorkspaceStore.getState().fileRequest).toBeNull()
+    expect(result.current!.viewer).not.toBeNull()
   })
 
   test('F2: without workspace tabs the preview falls back to the floating modal', () => {

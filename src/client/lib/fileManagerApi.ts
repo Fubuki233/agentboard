@@ -167,6 +167,21 @@ export async function uploadFile(
   await sendBody('POST', appPath(`/api/files/upload?${params}`), file, sending)
 }
 
+export interface ResolvedEntry {
+  path: string
+  name: string
+  type: 'file' | 'directory'
+}
+
+/** Resolves a path as typed or printed (relative, or a bare file name) to the entry it names. */
+export async function resolveEntry(ctx: FileApiContext, path: string): Promise<ResolvedEntry> {
+  const response = await ensureOk(
+    await fetch(appPath(`/api/files/resolve?${query(ctx, path)}`)),
+    'Failed to open file'
+  )
+  return await response.json() as ResolvedEntry
+}
+
 export function downloadUrl(ctx: FileApiContext, path: string): string {
   return appPath(`/api/files/download?${query(ctx, path)}`)
 }

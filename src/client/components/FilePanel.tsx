@@ -23,10 +23,8 @@ export default function FilePanel({ params, api }: IDockviewPanelProps<FileTabPa
         name={fileTabTitle(params.path)}
         line={params.line}
         column={params.column}
-        onOpenDirectory={(directory) => {
-          fileViewer.openDirectory(directory)
-          api.close()
-        }}
+        // The manager lives in this panel, so the panel stays open under it.
+        onOpenDirectory={fileViewer.openDirectory}
         onShowInFileManager={session ? fileViewer.revealInManager : undefined}
       />
       {fileViewer.viewer}

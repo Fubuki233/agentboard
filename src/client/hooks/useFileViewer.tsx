@@ -11,6 +11,7 @@ import { createPortal } from 'react-dom'
 import type { Session } from '@shared/types'
 import type { FilePreviewTarget } from '../components/FilePreviewModal'
 import { useWorkspaceStore } from '../stores/workspaceStore'
+import { resolveEntry } from '../lib/fileManagerApi'
 
 const FileManagerModal = lazy(() => import('../components/FileManagerModal'))
 const FilePreviewModal = lazy(() => import('../components/FilePreviewModal'))
@@ -22,11 +23,20 @@ export function useFileViewer(session: Session | null, systemUser: string, fallb
   const sessionId = session?.id ?? null
   const openPreview = useCallback((path: string, line?: number, column?: number) => {
     const workspace = useWorkspaceStore.getState()
-    if (sessionId && workspace.fileTabsAvailable) {
-      workspace.openFile({ sessionId, systemUser, path, line, column })
+    if (!sessionId || !workspace.fileTabsAvailable) {
+      setPreview({ path, line, column })
       return
     }
-    setPreview({ path, line, column })
+    // A folder has no preview: open it in the file manager here, rather than in a
+    // tab that would close itself and take the manager with it. Anything that
+    // does not resolve still opens a tab, which shows why.
+    void resolveEntry({ sessionId, systemUser }, path).then(
+      (entry) => {
+        if (entry.type === 'directory') setManager({ reveal: null, directory: entry.path })
+        else workspace.openFile({ sessionId, systemUser, path: entry.path, line, column })
+      },
+      () => workspace.openFile({ sessionId, systemUser, path, line, column })
+    )
   }, [sessionId, systemUser])
   const openManager = useCallback(() => setManager({ reveal: null, directory: null }), [])
   const openDirectory = useCallback((directory: string) => setManager({ reveal: null, directory }), [])
