@@ -63,6 +63,9 @@ test('history shows ended agent records, not hibernating or running ones', async
 
   await page.setViewportSize({ width: 1440, height: 900 })
   await page.goto('/')
+  // A fresh browser first asks which workspace slot to use.
+  const sharedSlot = page.getByRole('button', { name: 'Shared', exact: true })
+  await sharedSlot.waitFor({ timeout: 5000 }).then(() => sharedSlot.click(), () => {})
 
   const historyToggle = page.getByRole('button', { name: /History/ })
   await expect(historyToggle).toContainText('1')
