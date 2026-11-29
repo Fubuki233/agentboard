@@ -888,58 +888,57 @@ export default function SessionList({
           </>
         )}
 
-        {filteredHistorySessions.length > 0 && (
-          <div className="border-t border-border">
-            <button
-              type="button"
-              onClick={() => setShowHistory(!showHistory)}
-              className="flex w-full items-center justify-between px-3 py-2 text-left text-xs font-medium uppercase tracking-wider text-muted hover:text-primary"
+        {/* Shown even when empty, so the list does not vanish when nothing ended recently. */}
+        <div className="border-t border-border">
+          <button
+            type="button"
+            onClick={() => setShowHistory(!showHistory)}
+            className="flex w-full items-center justify-between px-3 py-2 text-left text-xs font-medium uppercase tracking-wider text-muted hover:text-primary"
+          >
+            <span className="flex items-center gap-2">
+              {showHistory ? (
+                <ChevronDownIcon className="h-4 w-4" />
+              ) : (
+                <ChevronRightIcon className="h-4 w-4" />
+              )}
+              {t('session.history')}
+            </span>
+            <motion.span
+              className="w-8 text-right text-xs"
+              animate={historyCounterBump && !prefersReducedMotion ? { scale: [1, 1.3, 1] } : {}}
+              transition={{ duration: 0.3 }}
+              onAnimationComplete={clearHistoryCounterBump}
             >
-              <span className="flex items-center gap-2">
-                {showHistory ? (
-                  <ChevronDownIcon className="h-4 w-4" />
-                ) : (
-                  <ChevronRightIcon className="h-4 w-4" />
-                )}
-                {t('session.history')}
-              </span>
-              <motion.span
-                className="w-8 text-right text-xs"
-                animate={historyCounterBump && !prefersReducedMotion ? { scale: [1, 1.3, 1] } : {}}
-                transition={{ duration: 0.3 }}
-                onAnimationComplete={clearHistoryCounterBump}
-              >
-                {filteredHistorySessions.length}
-              </motion.span>
-            </button>
-            {showHistory && (
-              <div className="py-1">
-                {filteredHistorySessions.slice(0, historyLimit).map((session) => (
-                  <HistorySessionItem
-                    key={`${session.host ?? ''}:${session.sessionId}`}
-                    session={session}
-                    showSessionIdPrefix={showSessionIdPrefix}
-                    showProjectName={showProjectName}
-                    showLastUserMessage={showLastUserMessage}
-                    onResume={!session.isActive ? onResume : undefined}
-                    onPreview={setPreviewSession}
-                  />
-                ))}
-                {filteredHistorySessions.length > historyLimit && (
-                  <button
-                    type="button"
-                    onClick={() => setHistoryLimit((prev) => prev + 20)}
-                    className="w-full px-3 py-2 text-center text-xs text-muted hover:text-primary hover:bg-hover"
-                  >
-                    {t('session.showMore', {
-                      count: filteredHistorySessions.length - historyLimit,
-                    })}
-                  </button>
-                )}
-              </div>
-            )}
-          </div>
-        )}
+              {filteredHistorySessions.length}
+            </motion.span>
+          </button>
+          {showHistory && (
+            <div className="py-1">
+              {filteredHistorySessions.slice(0, historyLimit).map((session) => (
+                <HistorySessionItem
+                  key={`${session.host ?? ''}:${session.sessionId}`}
+                  session={session}
+                  showSessionIdPrefix={showSessionIdPrefix}
+                  showProjectName={showProjectName}
+                  showLastUserMessage={showLastUserMessage}
+                  onResume={!session.isActive ? onResume : undefined}
+                  onPreview={setPreviewSession}
+                />
+              ))}
+              {filteredHistorySessions.length > historyLimit && (
+                <button
+                  type="button"
+                  onClick={() => setHistoryLimit((prev) => prev + 20)}
+                  className="w-full px-3 py-2 text-center text-xs text-muted hover:text-primary hover:bg-hover"
+                >
+                  {t('session.showMore', {
+                    count: filteredHistorySessions.length - historyLimit,
+                  })}
+                </button>
+              )}
+            </div>
+          )}
+        </div>
       </div>
 
       {previewSession && (

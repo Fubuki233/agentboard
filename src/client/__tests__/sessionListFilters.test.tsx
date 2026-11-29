@@ -164,4 +164,32 @@ describe('SessionList project filters', () => {
       renderer.unmount()
     })
   })
+
+  test('keeps the History header when nothing ended recently', () => {
+    let renderer!: TestRenderer.ReactTestRenderer
+    act(() => {
+      renderer = TestRenderer.create(
+        <SessionList
+          sessions={[]}
+          hibernatingSessions={[makeAgentSession('hibernating', '2024-01-01T01:00:00.000Z')]}
+          historySessions={[]}
+          selectedSessionId={null}
+          loading={false}
+          error={null}
+          onSelect={() => {}}
+          onRename={() => {}}
+          onResume={() => {}}
+        />
+      )
+    })
+
+    const headers = renderer.root.findAllByType('button').filter((button) =>
+      button.findAll((node) => node.children.includes('History')).length > 0
+    )
+    expect(headers.length).toBeGreaterThan(0)
+
+    act(() => {
+      renderer.unmount()
+    })
+  })
 })

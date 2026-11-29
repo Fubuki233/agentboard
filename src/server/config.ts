@@ -1,6 +1,7 @@
 import os from 'node:os'
 import path from 'node:path'
 import { isValidSystemUsername, parseSystemUsers } from './systemUsers'
+import { HISTORY_MAX_AGE_DEFAULT_HOURS } from '../shared/types'
 
 const terminalModeRaw = process.env.TERMINAL_MODE
 const terminalMode =
@@ -47,7 +48,7 @@ const workingGracePeriodMs = Number.isFinite(workingGracePeriodMsRaw)
 const inactiveSessionMaxAgeHoursRaw = Number(process.env.AGENTBOARD_INACTIVE_MAX_AGE_HOURS)
 const historySessionMaxAgeHours = Number.isFinite(inactiveSessionMaxAgeHoursRaw)
   ? inactiveSessionMaxAgeHoursRaw
-  : 24
+  : HISTORY_MAX_AGE_DEFAULT_HOURS
 
 // Exclude sessions from certain project directories (comma-separated paths)
 // Sessions with projectPath starting with any of these will be filtered out

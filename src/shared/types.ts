@@ -1,6 +1,9 @@
 // History sessions lookback limits (in hours)
 export const HISTORY_MAX_AGE_MIN_HOURS = 1
-export const HISTORY_MAX_AGE_MAX_HOURS = 168 // 7 days
+export const HISTORY_MAX_AGE_MAX_HOURS = 720 // 30 days
+// History reaches back this far unless changed in settings; ended sessions
+// mostly hibernate, so a short window often left History empty.
+export const HISTORY_MAX_AGE_DEFAULT_HOURS = 720
 
 export type SessionStatus = 'working' | 'waiting' | 'permission' | 'unknown'
 

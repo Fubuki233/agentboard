@@ -13,7 +13,7 @@ import {
   type SessionSortMode,
   type ShortcutModifier,
 } from '../stores/settingsStore'
-import { HISTORY_MAX_AGE_MIN_HOURS, HISTORY_MAX_AGE_MAX_HOURS } from '@shared/types'
+import { HISTORY_MAX_AGE_DEFAULT_HOURS, HISTORY_MAX_AGE_MIN_HOURS, HISTORY_MAX_AGE_MAX_HOURS } from '@shared/types'
 import { getEffectiveModifier, getModifierDisplay } from '../utils/device'
 import { Switch } from './Switch'
 import { playPermissionSound, playIdleSound, primeAudio } from '../utils/sound'
@@ -188,7 +188,7 @@ export default function SettingsModal({
   const [terminalColorsLoading, setTerminalColorsLoading] = useState(true)
   const [preferWindowName, setPreferWindowName] = useState(false)
   const [preferWindowNameLoading, setPreferWindowNameLoading] = useState(false)
-  const [historyMaxAgeHours, setHistoryMaxAgeHours] = useState(24)
+  const [historyMaxAgeHours, setHistoryMaxAgeHours] = useState(HISTORY_MAX_AGE_DEFAULT_HOURS)
   const [historyMaxAgeHoursLoading, setHistoryMaxAgeHoursLoading] = useState(false)
 
   // New preset form state
