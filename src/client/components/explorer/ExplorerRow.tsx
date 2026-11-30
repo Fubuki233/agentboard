@@ -16,6 +16,17 @@ export function hasOsFiles(event: DragEvent): boolean {
   return Array.from(event.dataTransfer.types).includes('Files')
 }
 
+/**
+ * The drop effect for desktop files: copy when the source allows it, otherwise
+ * whichever effect it does allow. An effect the source does not offer makes the
+ * browser refuse the drop, and some file managers offer only move or link.
+ */
+export function osFileDropEffect(effectAllowed: DataTransfer['effectAllowed']): DataTransfer['dropEffect'] {
+  const allowed = effectAllowed.toLowerCase()
+  if (allowed === 'all' || allowed === 'uninitialized' || allowed === 'none' || allowed.includes('copy')) return 'copy'
+  return allowed.includes('move') ? 'move' : 'link'
+}
+
 function IndentGuides({ level }: { level: number }) {
   return (
     <>

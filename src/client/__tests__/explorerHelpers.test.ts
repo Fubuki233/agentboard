@@ -9,6 +9,7 @@ import {
   validateEntryName,
 } from '../components/explorer/explorerPaths'
 import { iconFor } from '../components/explorer/fileIcons'
+import { osFileDropEffect } from '../components/explorer/ExplorerRow'
 import { ExplorerCache } from '../components/explorer/explorerCache'
 
 const file = (path: string): ManagedFileEntry => ({
@@ -173,5 +174,20 @@ describe('E6 ExplorerCache', () => {
     fail = false
     expect(await cache.load('/p')).toBe(true)
     expect(cache.childNames('/p')).toEqual(['a.ts'])
+  })
+})
+
+describe('E7 desktop file drop effect', () => {
+  test('copies when the source allows copying', () => {
+    for (const allowed of ['all', 'uninitialized', 'copy', 'copyMove', 'copyLink'] as const) {
+      expect(osFileDropEffect(allowed)).toBe('copy')
+    }
+  })
+
+  test('uses an effect the source offers when copy is not one of them', () => {
+    // Regression: always asking for copy made Edge refuse drops from move-only sources.
+    expect(osFileDropEffect('move')).toBe('move')
+    expect(osFileDropEffect('linkMove')).toBe('move')
+    expect(osFileDropEffect('link')).toBe('link')
   })
 })

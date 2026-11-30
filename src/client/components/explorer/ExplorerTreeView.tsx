@@ -7,7 +7,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEve
 import { useAppTranslation } from '../../i18n/useAppTranslation'
 import { isMacOS } from '../../utils/device'
 import { ExplorerContextMenu, type MenuEntry } from './ExplorerContextMenu'
-import { ExplorerRow, RowFrame, hasOsFiles, rowStyle } from './ExplorerRow'
+import { ExplorerRow, RowFrame, hasOsFiles, osFileDropEffect, rowStyle } from './ExplorerRow'
 import { InlineNameInput } from './InlineNameInput'
 import { isSameOrInside, parentPath, scrollTopFor, visibleRange } from './explorerPaths'
 import { ROW_HEIGHT, type Explorer, type ExplorerItem } from './useExplorerTree'
@@ -96,7 +96,7 @@ export function ExplorerTreeView({ explorer }: { explorer: Explorer }) {
   const dragOverFolder = (event: DragEvent, folder: string) => {
     event.preventDefault()
     event.stopPropagation()
-    event.dataTransfer.dropEffect = 'copy'
+    event.dataTransfer.dropEffect = osFileDropEffect(event.dataTransfer.effectAllowed)
     if (osDropFolder !== folder) setOsDropFolder(folder)
   }
 

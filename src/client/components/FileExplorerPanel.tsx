@@ -17,7 +17,7 @@ import { getPathLeaf } from '../utils/sessionLabel'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import { useFileViewer } from '../hooks/useFileViewer'
 import { DeleteConfirmDialog } from './explorer/DeleteConfirmDialog'
-import { hasOsFiles } from './explorer/ExplorerRow'
+import { hasOsFiles, osFileDropEffect } from './explorer/ExplorerRow'
 import { ExplorerTreeView } from './explorer/ExplorerTreeView'
 import { useExplorerTree } from './explorer/useExplorerTree'
 
@@ -67,7 +67,7 @@ function Explorer({ session, systemUser, onClose }: FileExplorerPanelProps) {
       onDragOver={(event: DragEvent) => {
         if (!droppedHere(event)) return
         event.preventDefault()
-        event.dataTransfer.dropEffect = 'copy'
+        event.dataTransfer.dropEffect = osFileDropEffect(event.dataTransfer.effectAllowed)
       }}
       onDrop={(event: DragEvent) => {
         if (!droppedHere(event)) return
