@@ -122,6 +122,31 @@ describe('E6 ExplorerCache', () => {
     expect(cache.knows('/p/b.ts')).toBe(true)
   })
 
+  test('an upload finishing while the folder\'s first listing is in flight still shows up', async () => {
+    // Regression: dropping a file on a collapsed folder expands it; a fast upload settled
+    // before that listing returned, so the folder was not reloaded and the file stayed hidden.
+    const replies: Array<(entries: ManagedFileEntry[]) => void> = []
+    const { cache } = make(() => new Promise((resolve) => { replies.push(resolve) }))
+    cache.ensure('/p/docs')
+    cache.refreshIfListed('/p/docs')
+    expect(replies).toHaveLength(2)
+    replies[1]([file('/p/docs/a.md'), file('/p/docs/new.txt')])
+    replies[0]([file('/p/docs/a.md')])
+    await Promise.resolve()
+    await Promise.resolve()
+    expect(cache.childNames('/p/docs')).toEqual(['a.md', 'new.txt'])
+  })
+
+  test('refreshIfListed leaves folders the tree never listed alone', () => {
+    let calls = 0
+    const { cache } = make(async () => {
+      calls++
+      return []
+    })
+    cache.refreshIfListed('/p/elsewhere')
+    expect(calls).toBe(0)
+  })
+
   test('a failing load reports once, marks folder listed and is not retried by ensure', async () => {
     let calls = 0
     const { cache, errors } = make(async () => {

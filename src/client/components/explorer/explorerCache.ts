@@ -92,6 +92,15 @@ export class ExplorerCache {
     return true
   }
 
+  /**
+   * Lists `path` again if it has been listed or is being listed, as after something
+   * changed inside it. A listing still in flight may predate the change, so it is
+   * superseded rather than trusted.
+   */
+  refreshIfListed(path: string): void {
+    if (this.children.has(path) || this.pending.has(path)) void this.load(path)
+  }
+
   /** Drops `path` and everything cached beneath it. */
   forget(path: string): void {
     // Deleting the current key while iterating a Map is safe.

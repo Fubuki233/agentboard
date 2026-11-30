@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
-import { COMPASS_CELL, COMPASS_GAP, LAYOUT_EDGE, compassCellAt, createDockCompass, layoutEdgeAt } from '../lib/dockCompass'
+import { COMPASS_CELL, COMPASS_GAP, LAYOUT_EDGE, compassCellAt, createDockCompass, isDesktopFileDrag, layoutEdgeAt } from '../lib/dockCompass'
 
 const globalAny = globalThis as Record<string, unknown>
 const originalDocument = globalAny.document
@@ -171,5 +171,27 @@ describe('createDockCompass resolver without an attached layout', () => {
 
   test('a cell that is not in the zones resolves to null', () => {
     expect(resolveAt(CENTER_X, CENTER_Y, ['left'])).toBeNull()
+  })
+})
+
+describe('desktop file drags', () => {
+  const drag = (types: string[]) => ({ dataTransfer: { types } }) as unknown as DragEvent
+
+  test('files from the desktop are recognised; tab and session drags are not', () => {
+    expect(isDesktopFileDrag(drag(['Files']))).toBe(true)
+    expect(isDesktopFileDrag(drag(['text/plain']))).toBe(false)
+    expect(isDesktopFileDrag({} as unknown as PointerEvent)).toBe(false)
+  })
+
+  test('the compass never offers a dock position for them', () => {
+    const result = createDockCompass().resolver.resolve({
+      x: CENTER_X,
+      y: CENTER_Y,
+      width: WIDTH,
+      height: HEIGHT,
+      zones: new Set(['center', 'left', 'right', 'top', 'bottom']),
+      event: drag(['Files']),
+    } as never)
+    expect(result).toBeNull()
   })
 })

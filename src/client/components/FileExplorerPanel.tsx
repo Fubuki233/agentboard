@@ -3,7 +3,7 @@
  * Folders load as they expand; files preview on click; rows drag their path
  * into a terminal or move within the tree; desktop files dropped here upload.
  */
-import { useMemo } from 'react'
+import { useMemo, type DragEvent } from 'react'
 import {
   FilePlus02Icon,
   FolderPlusIcon,
@@ -17,6 +17,7 @@ import { getPathLeaf } from '../utils/sessionLabel'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import { useFileViewer } from '../hooks/useFileViewer'
 import { DeleteConfirmDialog } from './explorer/DeleteConfirmDialog'
+import { hasOsFiles } from './explorer/ExplorerRow'
 import { ExplorerTreeView } from './explorer/ExplorerTreeView'
 import { useExplorerTree } from './explorer/useExplorerTree'
 
@@ -45,6 +46,10 @@ function HeaderButton({ icon: Icon, label, onClick }: {
   )
 }
 
+function droppedHere(event: DragEvent): boolean {
+  return hasOsFiles(event) && event.currentTarget.contains(event.target as Node)
+}
+
 function Explorer({ session, systemUser, onClose }: FileExplorerPanelProps) {
   const { t } = useAppTranslation()
   const context = useMemo<FileApiContext>(() => ({ sessionId: session.id, systemUser }), [session.id, systemUser])
@@ -54,7 +59,23 @@ function Explorer({ session, systemUser, onClose }: FileExplorerPanelProps) {
   const pendingDelete = explorer.pendingDelete
 
   return (
-    <aside className="flex h-full w-full flex-col bg-sidebar" data-testid="file-explorer-panel">
+    <aside
+      className="flex h-full w-full flex-col bg-sidebar"
+      data-testid="file-explorer-panel"
+      // The tree takes drops on itself; the rest of the panel uploads to the project root.
+      // Dialogs rendered from here are portaled elsewhere and handle their own drops.
+      onDragOver={(event: DragEvent) => {
+        if (!droppedHere(event)) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = 'copy'
+      }}
+      onDrop={(event: DragEvent) => {
+        if (!droppedHere(event)) return
+        event.preventDefault()
+        const files = Array.from(event.dataTransfer.files)
+        if (files.length) explorer.uploadInto(files, root)
+      }}
+    >
       <header className="flex shrink-0 items-center gap-0.5 border-b border-border py-1.5 pl-3 pr-1.5">
         <h2 className="min-w-0 flex-1 truncate text-xs font-medium text-primary" title={root}>
           {getPathLeaf(root) ?? root}

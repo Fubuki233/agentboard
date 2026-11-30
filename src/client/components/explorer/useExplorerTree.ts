@@ -114,7 +114,8 @@ export function useExplorerTree(ctx: FileApiContext, root: string, openPreview: 
   // Show uploads (including new empty files) in folders this tree has listed.
   useEffect(() => subscribeUploadSettled((item, uploadError) => {
     if (uploadError || item.sessionId !== ctx.sessionId) return
-    if (cache.has(item.parent)) void cache.load(item.parent)
+    // Dropping on a folder expands it, so its first listing can still be in flight here.
+    cache.refreshIfListed(item.parent)
   }), [cache, ctx.sessionId])
 
   const entry = (path: string) => cache.entry(path)

@@ -36,6 +36,11 @@ const TAB_STRIP_SELECTOR = '.dv-tabs-and-actions-container'
 /** The top edge zone starts below the tabs, since a drop on them only adds a tab. */
 const TAB_STRIP_HEIGHT = 34
 
+/** Files dragged in from the desktop upload where they land; they never dock. */
+export function isDesktopFileDrag(event: Event): boolean {
+  return 'dataTransfer' in event && (event as DragEvent).dataTransfer?.types.includes('Files') === true
+}
+
 /** The first box matching `selector` in `layout` that contains the pointer. */
 function boxUnderPointer(layout: HTMLElement, selector: string, event: DragEvent | PointerEvent) {
   return Array.from(layout.querySelectorAll<HTMLElement>(selector))
@@ -131,7 +136,7 @@ export function createDockCompass(): DockCompass {
   const resolver: PositionResolver = {
     resolve: (args: PositionResolverArgs): PositionResolverResult | null => {
       // Tabs win over every edge; declining lets Dockview's tab strip take the drop.
-      if (overTabStrip(args.event)) {
+      if (isDesktopFileDrag(args.event) || overTabStrip(args.event)) {
         lastDropWasEdge = false
         hide()
         return null
@@ -159,7 +164,7 @@ export function createDockCompass(): DockCompass {
     // Always-rendered panels live in an overlay above the grid, so the drag's
     // target is not inside its pane; find the pane from the pointer instead.
     const follow = (event: DragEvent) => {
-      if (overTabStrip(event)) {
+      if (isDesktopFileDrag(event) || overTabStrip(event)) {
         lastDropWasEdge = false
         return hide()
       }
