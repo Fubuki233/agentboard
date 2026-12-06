@@ -4,6 +4,7 @@
 // Agentboard login each pick a slot, and only see the sessions created in it.
 // Sessions without a slot tag (older or external tmux windows) belong to the
 // implicit default slot.
+import type { SeatProfile } from './seatProfile'
 
 export const DEFAULT_SLOT_ID = 'default'
 export const MAX_SLOT_NAME_LENGTH = 40
@@ -21,6 +22,8 @@ export interface WorkspaceSlot {
   createdAt: string
   /** Live tmux sessions currently tagged with this slot. */
   sessionCount: number
+  /** Who works in this slot; sent by the server, absent in older responses. */
+  profile?: SeatProfile
 }
 
 export function isValidSlotId(id: unknown): id is string {

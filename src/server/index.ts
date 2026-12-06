@@ -18,7 +18,7 @@ import { serveStatic } from 'hono/bun'
 import { config, isValidHostname } from './config'
 import { AuthManager } from './auth'
 import { ensureTmux } from './prerequisites'
-import { SessionManager } from './SessionManager'
+import { SessionManager, runTmuxAsync } from './SessionManager'
 import { SessionRegistry } from './SessionRegistry'
 import {
   initDatabase,
@@ -132,6 +132,7 @@ import { TurnLogStatus } from './turnLogStatus'
 import { AgentRuntimeState } from './agentRuntimeState'
 import { parseScrollback, scrollbackCommands } from './terminal/scrollback'
 import { extractSessionModel } from './sessionModel'
+import { startSeatIdentityService } from './seatIdentityService'
 
 function checkPortAvailable(port: number): void {
   let result: ReturnType<typeof Bun.spawnSync>
@@ -610,6 +611,15 @@ app.use('/api/*', async (c, next) => {
   if (auth.required) c.header('Cache-Control', 'no-store')
 })
 const slotStore = createWorkspaceSlotStore(db.db)
+const seatIdentity = startSeatIdentityService({
+  enabled: config.seatIdentity,
+  db: db.db,
+  slotStore,
+  systemUser: config.localSystemUser,
+  managedSession: config.tmuxSession,
+  runTmux: (args) => runTmuxAsync(['-u', ...args]),
+  logger,
+})
 const windowsNotifications = new WindowsNotificationService()
 
 // Read mouse mode setting from DB (default: true)
@@ -2179,6 +2189,8 @@ registerMonitorHostRoutes(app, {
 
 registerSlotRoutes(app, {
   store: slotStore,
+  profileStore: seatIdentity.profileStore,
+  onProfileChanged: seatIdentity.profileChanged,
   resolveSystemUser: resolveAllowedSystemUser,
   sessionsForSystemUser: (systemUser) => sessionsForSystemUser(systemUser),
   onSlotRemoved: (systemUser, slotId) => {

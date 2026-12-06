@@ -264,6 +264,13 @@ export const config = {
   // After a reboot (tmux server gone), resume the agent sessions that were
   // running when it died instead of leaving them in the Hibernating rail.
   autoResumeAfterTmuxRestart: process.env.AGENTBOARD_AUTO_RESUME_AFTER_TMUX_RESTART !== 'false',
+  // Tell the agents in each workspace slot who works there: install the seat
+  // identity hook for Claude, Codex and Antigravity and keep every window's
+  // identity in step with its slot profile. Set AGENTBOARD_SEAT_IDENTITY=0
+  // (or =false) to disable.
+  seatIdentity:
+    process.env.AGENTBOARD_SEAT_IDENTITY !== '0' &&
+    process.env.AGENTBOARD_SEAT_IDENTITY !== 'false',
   // Preserve ANSI terminal colors by default. The persisted server setting can
   // override this at startup, including ambient NO_COLOR inherited by Agentboard.
   terminalColorsEnabled: true,
