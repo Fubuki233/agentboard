@@ -581,6 +581,7 @@ mock.module('../../sessionRefreshWorkerClient', () => ({
 }))
 mock.module('../../SessionManager', () => ({
   SessionManager: SessionManagerMock,
+  runTmuxAsync: async () => '',
 }))
 mock.module('../../SessionRegistry', () => ({
   SessionRegistry: SessionRegistryMock,
