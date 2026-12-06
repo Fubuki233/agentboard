@@ -612,4 +612,40 @@ describe('SettingsModal', () => {
       }
     }
   })
+
+  test('U6 Edit profile button shows only when onEditSlotProfile is given and calls it', async () => {
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = (async () => Response.json({ enabled: true, hours: 24 })) as unknown as typeof fetch
+    const find = (r: TestRenderer.ReactTestRenderer) =>
+      r.root.findAllByType('button').find((b) => b.children.join('') === 'Edit profile')
+    let r!: TestRenderer.ReactTestRenderer
+    try {
+      await act(async () => {
+        r = TestRenderer.create(
+          <SettingsModal isOpen onClose={() => {}} slotName="Work" onSwitchSlot={() => {}} />
+        )
+      })
+      expect(find(r)).toBeUndefined()
+      r.unmount()
+
+      let edits = 0
+      await act(async () => {
+        r = TestRenderer.create(
+          <SettingsModal
+            isOpen
+            onClose={() => {}}
+            slotName="Work"
+            onSwitchSlot={() => {}}
+            onEditSlotProfile={() => edits++}
+          />
+        )
+      })
+      expect(find(r)).toBeDefined()
+      act(() => find(r)!.props.onClick())
+      expect(edits).toBe(1)
+    } finally {
+      r.unmount()
+      globalThis.fetch = originalFetch
+    }
+  })
 })

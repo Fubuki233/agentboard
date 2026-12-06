@@ -1,5 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test'
-import { getSelectedSlot, setSelectedSlot, clearSelectedSlot } from '../lib/workspaceSlot'
+import {
+  getSelectedSlot,
+  setSelectedSlot,
+  clearSelectedSlot,
+  updateSlotProfile,
+  SlotRequestError,
+} from '../lib/workspaceSlot'
 
 const globalAny = globalThis as any
 const originalSessionStorage = globalAny.sessionStorage
@@ -249,5 +255,38 @@ describe('workspace slot storage', () => {
       globalAny.sessionStorage = storage
       expect(getSelectedSlot()).toBe('s12345678') // Original value remains
     })
+  })
+})
+
+describe('updateSlotProfile (U5)', () => {
+  const originalFetch = globalThis.fetch
+  afterEach(() => {
+    globalThis.fetch = originalFetch
+  })
+
+  test('sends PATCH with patch and systemUser, returns the slot', async () => {
+    let seen: { url: string; init?: RequestInit } | undefined
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      seen = { url: String(input), init }
+      return Response.json({ slot: { id: 'a b', name: 'X' } })
+    }) as unknown as typeof fetch
+    const slot = await updateSlotProfile('alice', 'a b', { role: 'dev', emails: ['a@x.co'] })
+    expect(seen!.url).toBe('/api/slots/a%20b/profile')
+    expect(seen!.init?.method).toBe('PATCH')
+    expect(JSON.parse(String(seen!.init?.body))).toEqual({
+      role: 'dev',
+      emails: ['a@x.co'],
+      systemUser: 'alice',
+    })
+    expect(slot.id).toBe('a b')
+  })
+
+  test('400 invalid_profile rejects with code and field', async () => {
+    globalThis.fetch = (async () =>
+      Response.json({ error: 'invalid_profile', field: 'emails' }, { status: 400 })) as unknown as typeof fetch
+    const err = await updateSlotProfile('alice', 'abc', { emails: ['x'] }).catch((e) => e)
+    expect(err).toBeInstanceOf(SlotRequestError)
+    expect(err.code).toBe('invalid_profile')
+    expect(err.field).toBe('emails')
   })
 })
