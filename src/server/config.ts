@@ -267,10 +267,14 @@ export const config = {
   // Tell the agents in each workspace slot who works there: install the seat
   // identity hook for Claude, Codex and Antigravity and keep every window's
   // identity in step with its slot profile. Set AGENTBOARD_SEAT_IDENTITY=0
-  // (or =false) to disable.
-  seatIdentity:
+  // (or =false) to disable. Off under NODE_ENV=test unless set to 1: servers
+  // started by tests share the real HOME (the hook files) and may reach the
+  // user's tmux server, and some tests clear every AGENTBOARD_* variable.
+  seatIdentity: process.env.AGENTBOARD_SEAT_IDENTITY === '1' || (
+    process.env.NODE_ENV !== 'test' &&
     process.env.AGENTBOARD_SEAT_IDENTITY !== '0' &&
-    process.env.AGENTBOARD_SEAT_IDENTITY !== 'false',
+    process.env.AGENTBOARD_SEAT_IDENTITY !== 'false'
+  ),
   // Preserve ANSI terminal colors by default. The persisted server setting can
   // override this at startup, including ambient NO_COLOR inherited by Agentboard.
   terminalColorsEnabled: true,
