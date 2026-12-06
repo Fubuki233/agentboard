@@ -50,6 +50,7 @@ interface SettingsModalProps {
   onSystemUserChange?: (username: string) => void
   slotName?: string
   onSwitchSlot?: () => void
+  onEditSlotProfile?: () => void
 }
 
 export default function SettingsModal({
@@ -62,6 +63,7 @@ export default function SettingsModal({
   onSystemUserChange,
   slotName,
   onSwitchSlot,
+  onEditSlotProfile,
 }: SettingsModalProps) {
   const { t, i18n } = useAppTranslation()
   const selectedSystemUser = useSettingsStore((state) => state.selectedSystemUser)
@@ -582,9 +584,16 @@ export default function SettingsModal({
                 <span className="block text-xs text-secondary">{t('settings.workspaceSlot')}</span>
                 <span className="block truncate text-sm text-primary">{slotName}</span>
               </div>
-              <button type="button" className="btn h-8 shrink-0 px-3 text-xs" onClick={onSwitchSlot}>
-                {t('settings.switchSlot')}
-              </button>
+              <div className="flex shrink-0 gap-2">
+                {onEditSlotProfile && (
+                  <button type="button" className="btn h-8 px-3 text-xs" onClick={onEditSlotProfile}>
+                    {t('settings.editSlotProfile')}
+                  </button>
+                )}
+                <button type="button" className="btn h-8 px-3 text-xs" onClick={onSwitchSlot}>
+                  {t('settings.switchSlot')}
+                </button>
+              </div>
             </div>
           )}
           <div>

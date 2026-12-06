@@ -6,6 +6,7 @@ import Terminal from './components/Terminal'
 import NewSessionModal from './components/NewSessionModal'
 import SettingsModal from './components/SettingsModal'
 import MoveToSlotModal from './components/MoveToSlotModal'
+import SeatProfileModal from './components/SeatProfileModal'
 import { getSelectedSlot } from './lib/workspaceSlot'
 import { DEFAULT_SLOT_ID } from '@shared/slots'
 import { ToastViewport } from './components/Toast'
@@ -95,6 +96,7 @@ export default function App({
   const [newSessionInitialPath, setNewSessionInitialPath] = useState<string | undefined>(undefined)
   const [newSessionInitialCommand, setNewSessionInitialCommand] = useState<string | undefined>(undefined)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
+  const [isSeatProfileOpen, setIsSeatProfileOpen] = useState(false)
   const [moveSlotSessionId, setMoveSlotSessionId] = useState<string | null>(null)
   const [serverError, setServerError] = useState<string | null>(null)
   const [serverInfo, setServerInfo] = useState<ServerInfo | null>(null)
@@ -1286,7 +1288,19 @@ export default function App({
         onSystemUserChange={onSystemUserChange}
         slotName={slotName}
         onSwitchSlot={onSwitchSlot}
+        onEditSlotProfile={systemUser ? () => {
+          setIsSettingsOpen(false)
+          setIsSeatProfileOpen(true)
+        } : undefined}
       />
+
+      {isSeatProfileOpen && systemUser && (
+        <SeatProfileModal
+          systemUser={systemUser}
+          slotId={getSelectedSlot() ?? DEFAULT_SLOT_ID}
+          onClose={() => setIsSeatProfileOpen(false)}
+        />
+      )}
 
       {moveSlotSession && systemUser && (
         <MoveToSlotModal

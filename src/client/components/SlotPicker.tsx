@@ -1,8 +1,9 @@
 // SlotPicker.tsx - Full-screen "who is working?" workspace slot chooser.
 //
 // Shown after sign-in (and on every fresh tab) so people sharing one login
-// each enter their own slot. Manage mode renames or deletes slots; the
-// implicit default slot is shown as "Shared" and cannot be changed.
+// each enter their own slot. Manage mode edits a slot's profile and renames
+// or deletes slots; the implicit default slot is shown as "Shared" and only
+// its profile can be changed.
 import { useCallback, useEffect, useState } from 'react'
 import type { FormEvent } from 'react'
 import { PlusIcon } from '@untitledui-icons/react/line'
@@ -17,6 +18,7 @@ import {
   type SlotApiError,
 } from '../lib/workspaceSlot'
 import { getProjectHue } from '../utils/projectColor'
+import SeatProfileModal from './SeatProfileModal'
 
 interface SlotPickerProps {
   systemUser: string
@@ -62,6 +64,7 @@ export default function SlotPicker({ systemUser, onSelect, onSignOut }: SlotPick
   const [editName, setEditName] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<SlotApiError | null>(null)
+  const [profileSlotId, setProfileSlotId] = useState<string | null>(null)
 
   const defaultName = t('slots.defaultName')
   const labelFor = (slot: WorkspaceSlot) => slotDisplayName(slot, defaultName)
@@ -193,8 +196,20 @@ export default function SlotPicker({ systemUser, onSelect, onSignOut }: SlotPick
                         : t('slots.noSessions')}
                     </span>
                   )}
-                  {managing && !isDefault && !editing && (
-                    <div className="mt-2 flex gap-1">
+                  {managing && !editing && (
+                    <div className="mt-2 flex flex-wrap justify-center gap-1">
+                      <button
+                        type="button"
+                        className="btn h-7 px-2 text-[10px]"
+                        onClick={() => {
+                          setProfileSlotId(slot.id)
+                          setError(null)
+                        }}
+                        disabled={busy}
+                      >
+                        {t('slots.profile')}
+                      </button>
+                      {!isDefault && (
                       <button
                         type="button"
                         className="btn h-7 px-2 text-[10px]"
@@ -207,6 +222,8 @@ export default function SlotPicker({ systemUser, onSelect, onSignOut }: SlotPick
                       >
                         {t('slots.rename')}
                       </button>
+                      )}
+                      {!isDefault && (
                       <button
                         type="button"
                         className="btn btn-danger h-7 px-2 text-[10px]"
@@ -215,6 +232,7 @@ export default function SlotPicker({ systemUser, onSelect, onSignOut }: SlotPick
                       >
                         {t('slots.delete')}
                       </button>
+                      )}
                     </div>
                   )}
                 </li>
@@ -282,7 +300,7 @@ export default function SlotPicker({ systemUser, onSelect, onSignOut }: SlotPick
 
         {loadState === 'ready' && (
           <div className="mt-10 flex items-center justify-center gap-2">
-            {slots.length > 1 && (
+            {slots.length > 0 && (
               <button
                 type="button"
                 className="btn h-9 px-4 text-[11px] uppercase tracking-[0.08em]"
@@ -304,6 +322,17 @@ export default function SlotPicker({ systemUser, onSelect, onSignOut }: SlotPick
           </div>
         )}
       </div>
+
+      {profileSlotId && (
+        <SeatProfileModal
+          systemUser={systemUser}
+          slotId={profileSlotId}
+          onClose={() => setProfileSlotId(null)}
+          onSaved={(saved) =>
+            setSlots((current) => current.map((item) => (item.id === saved.id ? saved : item)))
+          }
+        />
+      )}
     </main>
   )
 }
