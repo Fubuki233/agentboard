@@ -6,11 +6,15 @@ import {
 
 describe('seatProfile normalization (A1)', () => {
   test('email and notion id accept/reject rules', () => {
-    expect(normalizeSeatProfileField('email', '  a@b.co ')).toBe('a@b.co')
-    expect(normalizeSeatProfileField('email', 'a@b')).toBeNull()
-    expect(normalizeSeatProfileField('email', 'a b@c.d')).toBeNull()
-    expect(normalizeSeatProfileField('email', 42)).toBeNull()
-    expect(normalizeSeatProfileField('email', '')).toBe('')
+    expect(normalizeSeatProfileField('emails', 'a@x.co, B@y.io a@X.co')).toEqual(['a@x.co', 'B@y.io'])
+    expect(normalizeSeatProfileField('emails', ['a@x.co', 'bad'])).toBeNull()
+    expect(normalizeSeatProfileField('emails', 'a@x.co nope')).toBeNull()
+    expect(normalizeSeatProfileField('emails', 42)).toBeNull()
+    const eleven = Array.from({ length: 11 }, (_, i) => `u${i}@x.co`)
+    expect(normalizeSeatProfileField('emails', eleven)).toBeNull()
+    expect(normalizeSeatProfileField('emails', eleven.slice(0, 10))).toHaveLength(10)
+    expect(normalizeSeatProfileField('emails', [])).toEqual([])
+    expect(normalizeSeatProfileField('emails', '')).toEqual([])
 
     const dashed = '0123abcd-4567-89ab-cdef-0123456789ab'
     const hex = dashed.replace(/-/g, '')
@@ -28,9 +32,9 @@ describe('seatProfile normalization (A1)', () => {
     expect(normalizeSeatProfileField('role', 'bad\x07role')).toBeNull()
     expect(normalizeSeatProfileField('role', 'a\tb\nc')).toBe('a b c')
 
-    expect(normalizeSeatProfilePatch({ email: 'bad', role: 'dev' })).toEqual({
+    expect(normalizeSeatProfilePatch({ emails: ['bad'], role: 'dev' })).toEqual({
       ok: false,
-      field: 'email',
+      field: 'emails',
     })
     const ok = normalizeSeatProfilePatch({ role: 'dev', bogus: 'x' })
     expect(ok).toEqual({ ok: true, patch: { role: 'dev' } })

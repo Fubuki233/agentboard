@@ -70,22 +70,22 @@ describe('slot routes', () => {
       const created = store.create('alice', 'Work')
       if (!created.ok) throw new Error('setup')
       const id = created.slot.id
-      const res = await patch(id, { systemUser: 'alice', displayName: 'Ann', email: 'ann@x.io' })
+      const res = await patch(id, { systemUser: 'alice', displayName: 'Ann', emails: ['a@x.co'] })
       expect(res.status).toBe(200)
       const data = (await res.json()) as any
       expect(data.slot.profile.displayName).toBe('Ann')
-      expect(data.slot.profile.email).toBe('ann@x.io')
+      expect(data.slot.profile.emails).toEqual(['a@x.co'])
 
       const list = (await (await app.request('http://localhost/api/slots?systemUser=alice')).json()) as any
-      expect(list.slots.find((s: any) => s.id === id).profile.email).toBe('ann@x.io')
+      expect(list.slots.find((s: any) => s.id === id).profile.emails).toEqual(['a@x.co'])
     })
 
     test('400 invalid_profile with field, 404 unknown slot', async () => {
       const created = store.create('alice', 'Work')
       if (!created.ok) throw new Error('setup')
-      const bad = await patch(created.slot.id, { systemUser: 'alice', email: 'bad' })
+      const bad = await patch(created.slot.id, { systemUser: 'alice', emails: ['a@x.co', 'bad'] })
       expect(bad.status).toBe(400)
-      expect(await bad.json()).toMatchObject({ error: 'invalid_profile', field: 'email' })
+      expect(await bad.json()).toMatchObject({ error: 'invalid_profile', field: 'emails' })
 
       const missing = await patch('nope', { systemUser: 'alice', role: 'dev' })
       expect(missing.status).toBe(404)

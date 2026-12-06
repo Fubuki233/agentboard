@@ -4,6 +4,7 @@ import { createWorkspaceSlotStore } from '../workspaceSlots'
 import { createSeatProfileStore } from '../seatProfiles'
 import { createSeatIdentitySync } from '../seatIdentitySync'
 import {
+  ADD_EMAIL_OPTION,
   PROFILE_SET_OPTIONS,
   encodeIdentityOption,
   renderSeatIdentity,
@@ -20,6 +21,7 @@ interface Win {
   slot?: string
   identity?: string
   sets?: Partial<Record<keyof typeof PROFILE_SET_OPTIONS, string>>
+  addEmail?: string
 }
 
 function setup(windows: Win[]) {
@@ -45,6 +47,7 @@ function setup(windows: Win[]) {
             if (t === '#{window_id}') return w.id
             if (t === '#{@agentboard_slot}') return w.slot ?? ''
             if (t === '#{@agentboard_identity}') return w.identity ?? ''
+            if (t === `#{${ADD_EMAIL_OPTION}}`) return w.addEmail ?? ''
             const f = setByOption.get(t)
             return f ? ((w.sets as Record<string, string> | undefined)?.[f] ?? '') : ''
           })
@@ -96,8 +99,8 @@ describe('seatIdentitySync reconcile (A4)', () => {
     t.db.close()
   })
 
-  test('unsets identity when the slot has none', async () => {
-    const t = setup([{ session: 'agentboard', id: '@2', identity: '"stale"' }])
+  test('unsets identity only when the slot tag names an unknown slot', async () => {
+    const t = setup([{ session: 'agentboard', id: '@2', slot: 'ghost', identity: '"stale"' }])
     await t.sync.reconcile()
     expect(t.writes()).toEqual([['set-option', '-wu', '-t', '@2', '@agentboard_identity']])
     t.db.close()
@@ -126,16 +129,35 @@ describe('seatIdentitySync reconcile (A4)', () => {
     t.db.close()
   })
 
+  test('set_emails replaces the list, add_email appends and dedupes', async () => {
+    const wins: Win[] = [{ session: 'agentboard', id: '@1', sets: { emails: 'n@x.co m@y.io' } }]
+    const t = setup(wins)
+    const slot = (t.slotStore.create(SYSTEM_USER, 'Work') as { slot: { id: string } }).slot
+    wins[0].slot = slot.id
+    t.profileStore.update(SYSTEM_USER, slot.id, { emails: ['old@x.co'] })
+    await t.sync.reconcile()
+    expect(t.profileStore.get(SYSTEM_USER, slot.id).emails).toEqual(['n@x.co', 'm@y.io'])
+    expect(t.writes()).toContainEqual(['set-option', '-wu', '-t', '@1', PROFILE_SET_OPTIONS.emails])
+
+    wins[0].sets = {}
+    wins[0].addEmail = 'N@x.co c@z.io'
+    t.calls.length = 0
+    await t.sync.reconcile()
+    expect(t.profileStore.get(SYSTEM_USER, slot.id).emails).toEqual(['n@x.co', 'm@y.io', 'c@z.io'])
+    expect(t.writes()).toContainEqual(['set-option', '-wu', '-t', '@1', ADD_EMAIL_OPTION])
+    t.db.close()
+  })
+
   test('invalid email leaves profile unchanged but option is still unset', async () => {
-    const wins: Win[] = [{ session: 'agentboard', id: '@1', sets: { email: 'not-an-email' } }]
+    const wins: Win[] = [{ session: 'agentboard', id: '@1', sets: { emails: 'a@x.co not-an-email' } }]
     const t = setup(wins)
     const slot = (t.slotStore.create(SYSTEM_USER, 'Work') as { slot: { id: string } }).slot
     wins[0].slot = slot.id
     t.profileStore.update(SYSTEM_USER, slot.id, { role: 'dev' })
     await t.sync.reconcile()
-    expect(t.profileStore.get(SYSTEM_USER, slot.id).email).toBe('')
+    expect(t.profileStore.get(SYSTEM_USER, slot.id).emails).toEqual([])
     expect(t.writes()).toContainEqual([
-      'set-option', '-wu', '-t', '@1', PROFILE_SET_OPTIONS.email,
+      'set-option', '-wu', '-t', '@1', PROFILE_SET_OPTIONS.emails,
     ])
     t.db.close()
   })

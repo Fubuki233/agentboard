@@ -70,6 +70,17 @@ esac
     expect(logged).toContain('@agentboard_set_notion_user_id')
     expect(logged).toContain(id)
 
+    writeFileSync(log, '')
+    expect(run(['set', 'email', 'a@x.co', 'b@y.io']).code).toBe(0)
+    let l = readFileSync(log, 'utf8')
+    expect(l).toContain('@agentboard_set_emails')
+    expect(l).toContain('a@x.co b@y.io')
+    writeFileSync(log, '')
+    run(['add', 'email', 'c@z.io'])
+    l = readFileSync(log, 'utf8')
+    expect(l).toContain('@agentboard_add_email')
+    expect(l).toContain('c@z.io')
+
     expect(run(['set', 'bogus', 'x']).code).toBe(2)
   })
 })

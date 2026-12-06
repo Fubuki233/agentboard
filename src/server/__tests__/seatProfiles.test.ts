@@ -9,10 +9,11 @@ describe('seatProfiles store (A2)', () => {
     const store = createSeatProfileStore(db)
     for (const slot of ['abc123', 'default']) {
       expect(store.get('alice', slot)).toEqual({ ...EMPTY_SEAT_PROFILE })
-      store.update('alice', slot, { displayName: 'Ann' })
+      store.update('alice', slot, { displayName: 'Ann', emails: ['a@x.co', 'b@y.io'] })
       const merged = store.update('alice', slot, { role: 'dev' })
       expect(merged.displayName).toBe('Ann')
       expect(merged.role).toBe('dev')
+      expect(merged.emails).toEqual(['a@x.co', 'b@y.io'])
       expect(createSeatProfileStore(db).get('alice', slot)).toEqual(merged)
     }
     expect(store.get('bob', 'default').displayName).toBe('')
@@ -22,8 +23,8 @@ describe('seatProfiles store (A2)', () => {
   test('clearing all fields deletes the row; remove deletes', () => {
     const db = new Database(':memory:')
     const store = createSeatProfileStore(db)
-    store.update('alice', 's1', { displayName: 'Ann', email: 'a@b.co' })
-    store.update('alice', 's1', { displayName: '', email: '' })
+    store.update('alice', 's1', { displayName: 'Ann', emails: ['a@b.co'] })
+    store.update('alice', 's1', { displayName: '', emails: [] })
     const count = () =>
       (db.query('SELECT COUNT(*) AS n FROM workspace_slot_profiles').get() as { n: number }).n
     expect(count()).toBe(0)
