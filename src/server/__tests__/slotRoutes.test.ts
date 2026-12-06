@@ -3,6 +3,7 @@ import { Hono } from 'hono'
 import { Database as SQLiteDatabase } from 'bun:sqlite'
 import { registerSlotRoutes } from '../slotRoutes'
 import { createWorkspaceSlotStore } from '../workspaceSlots'
+import { createSeatProfileStore } from '../seatProfiles'
 import { DEFAULT_SLOT_ID } from '../../shared/slots'
 import type { Session } from '../../shared/types'
 
@@ -10,6 +11,7 @@ describe('slot routes', () => {
   let app: Hono
   let db: SQLiteDatabase
   let store: ReturnType<typeof createWorkspaceSlotStore>
+  let profileStore: ReturnType<typeof createSeatProfileStore>
   let sessions: Map<string, Session[]>
   let onSlotRemovedCalls: Array<[string, string]>
 
@@ -29,6 +31,7 @@ describe('slot routes', () => {
     app = new Hono()
     db = new SQLiteDatabase(':memory:')
     store = createWorkspaceSlotStore(db)
+    profileStore = createSeatProfileStore(db)
     sessions = new Map()
     onSlotRemovedCalls = []
 
@@ -42,6 +45,7 @@ describe('slot routes', () => {
 
     registerSlotRoutes(app, {
       store,
+      profileStore,
       resolveSystemUser,
       sessionsForSystemUser,
       onSlotRemoved: (systemUser, slotId) => {
@@ -52,6 +56,41 @@ describe('slot routes', () => {
 
   afterEach(() => {
     db.close()
+  })
+
+  describe('PATCH /api/slots/:slotId/profile', () => {
+    const patch = (slotId: string, body: unknown) =>
+      app.request(`http://localhost/api/slots/${slotId}/profile`, {
+        method: 'PATCH',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      })
+
+    test('updates profile and GET /api/slots shows it', async () => {
+      const created = store.create('alice', 'Work')
+      if (!created.ok) throw new Error('setup')
+      const id = created.slot.id
+      const res = await patch(id, { systemUser: 'alice', displayName: 'Ann', email: 'ann@x.io' })
+      expect(res.status).toBe(200)
+      const data = (await res.json()) as any
+      expect(data.slot.profile.displayName).toBe('Ann')
+      expect(data.slot.profile.email).toBe('ann@x.io')
+
+      const list = (await (await app.request('http://localhost/api/slots?systemUser=alice')).json()) as any
+      expect(list.slots.find((s: any) => s.id === id).profile.email).toBe('ann@x.io')
+    })
+
+    test('400 invalid_profile with field, 404 unknown slot', async () => {
+      const created = store.create('alice', 'Work')
+      if (!created.ok) throw new Error('setup')
+      const bad = await patch(created.slot.id, { systemUser: 'alice', email: 'bad' })
+      expect(bad.status).toBe(400)
+      expect(await bad.json()).toMatchObject({ error: 'invalid_profile', field: 'email' })
+
+      const missing = await patch('nope', { systemUser: 'alice', role: 'dev' })
+      expect(missing.status).toBe(404)
+      expect(await missing.json()).toMatchObject({ error: 'not_found' })
+    })
   })
 
   describe('GET /api/slots', () => {
