@@ -21,8 +21,13 @@ export const SEAT_IDENTITY_SCRIPT = `#!/bin/sh
 #   seat-identity.sh agy              Antigravity PreInvocation hook: inject the
 #                                     identity once per conversation, and again
 #                                     only when it changes.
-#   seat-identity.sh set FIELD VALUE  Ask Agentboard to update this seat's
-#                                     profile (name, email, role, notion, notes).
+#   seat-identity.sh set FIELD VALUE...
+#                                     Ask Agentboard to replace a field of this
+#                                     seat's profile (name, email, role, notion,
+#                                     notes); "set email" takes one or more
+#                                     addresses.
+#   seat-identity.sh add email ADDRESS...
+#                                     Add addresses to the seat's email list.
 #
 # The identity is a JSON string literal in the tmux window option
 # @agentboard_identity, so it follows the window to another seat and needs no
@@ -57,24 +62,29 @@ case "$mode" in
     fi
     printf '{"injectSteps":[{"systemMessage":{"systemMessage":%s}}]}\\n' "$identity"
     ;;
-  set)
-    case "$2" in
-      name) option=@agentboard_set_display_name ;;
-      email) option=@agentboard_set_email ;;
-      role) option=@agentboard_set_role ;;
-      notion) option=@agentboard_set_notion_user_id ;;
-      notes) option=@agentboard_set_notes ;;
-      *) echo "usage: $0 set name|email|role|notion|notes VALUE" >&2; exit 2 ;;
+  set|add)
+    case "$mode $2" in
+      'set name') option=@agentboard_set_display_name ;;
+      'set email') option=@agentboard_set_emails ;;
+      'set role') option=@agentboard_set_role ;;
+      'set notion') option=@agentboard_set_notion_user_id ;;
+      'set notes') option=@agentboard_set_notes ;;
+      'add email') option=@agentboard_add_email ;;
+      *)
+        echo "usage: $0 set name|email|role|notion|notes VALUE... | add email ADDRESS..." >&2
+        exit 2
+        ;;
     esac
     [ -n "$TMUX_PANE" ] || { echo "Not inside an Agentboard tmux window." >&2; exit 1; }
-    value=$(printf '%s' "$3" | tr '\\t\\r\\n' '   ')
+    shift 2
+    value=$(printf '%s' "$*" | tr '\\t\\r\\n' '   ')
     # A single space clears the field; an empty option would read as "no request".
     [ -n "$value" ] || value=' '
     tmux set-option -w -t "$TMUX_PANE" "$option" "$value" &&
       echo "Saved. Agentboard applies it to this seat within a few seconds."
     ;;
   *)
-    echo "usage: $0 claude|codex|agy | set FIELD VALUE" >&2
+    echo "usage: $0 claude|codex|agy | set FIELD VALUE... | add email ADDRESS..." >&2
     exit 2
     ;;
 esac

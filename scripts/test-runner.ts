@@ -50,6 +50,10 @@ async function main() {
     // would otherwise be silently skipped. Tests that need specific skip
     // behavior pass patterns explicitly via the matcher API.
     AGENTBOARD_SKIP_MATCHING_PATTERNS: '',
+    // Servers started by integration tests would otherwise install the seat
+    // identity hook into the real ~/.gemini and ~/.agentboard (HOME is not
+    // isolated), so keep the feature off; its unit tests use temp paths.
+    AGENTBOARD_SEAT_IDENTITY: '0',
   }
 
   try {

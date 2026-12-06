@@ -2,7 +2,8 @@
 //
 // One reconcile pass lists all windows of the local tmux server and:
 // 1. applies profile changes the hook script requested through the
-//    @agentboard_set_* window options, then clears those options;
+//    @agentboard_set_* and @agentboard_add_email window options, then clears
+//    those options;
 // 2. writes (or clears) @agentboard_identity on each eligible window so the
 //    agents in it see who works in that seat.
 // Polling keeps it self-healing: new windows, windows moved to another slot
@@ -10,14 +11,18 @@
 // every code path that creates or retags windows.
 import { resolveSlotId } from '../shared/slots'
 import {
+  MAX_SEAT_EMAILS,
   SEAT_PROFILE_FIELDS,
+  mergeSeatEmails,
   normalizeSeatProfileField,
+  parseSeatEmails,
   type SeatProfile,
   type SeatProfileField,
 } from '../shared/seatProfile'
 import type { SeatProfileStore } from './seatProfiles'
 import type { WorkspaceSlotStore } from './workspaceSlots'
 import {
+  ADD_EMAIL_OPTION,
   IDENTITY_WINDOW_OPTION,
   PROFILE_SET_OPTIONS,
   encodeIdentityOption,
@@ -52,9 +57,10 @@ export const SEAT_IDENTITY_LIST_FORMAT = [
   '#{@agentboard_slot}',
   `#{${IDENTITY_WINDOW_OPTION}}`,
   ...SET_OPTION_LIST.map((option) => `#{${option}}`),
+  `#{${ADD_EMAIL_OPTION}}`,
 ].join('\t')
 
-const FIELD_COUNT = 4 + SET_OPTION_LIST.length
+const FIELD_COUNT = 5 + SET_OPTION_LIST.length
 
 interface WindowState {
   id: string
@@ -62,6 +68,7 @@ interface WindowState {
   slotTag: string
   identity: string
   requests: Partial<Record<SeatProfileField, string>>
+  addEmail: string
 }
 
 function parseWindows(output: string, managedSession: string): WindowState[] {
@@ -71,7 +78,9 @@ function parseWindows(output: string, managedSession: string): WindowState[] {
     if (!line) continue
     const parts = line.split('\t')
     if (parts.length !== FIELD_COUNT) continue
-    const [sessionName, id, slotTag, identity, ...setValues] = parts
+    const [sessionName, id, slotTag, identity, ...requestValues] = parts
+    const setValues = requestValues.slice(0, SET_OPTION_LIST.length)
+    const addEmail = requestValues[SET_OPTION_LIST.length] ?? ''
     if (!id) continue
     const requests: WindowState['requests'] = {}
     SEAT_PROFILE_FIELDS.forEach((field, index) => {
@@ -89,6 +98,7 @@ function parseWindows(output: string, managedSession: string): WindowState[] {
       slotTag,
       identity,
       requests,
+      addEmail,
     })
   }
   return [...windows.values()]
@@ -111,17 +121,27 @@ export function createSeatIdentitySync(deps: SeatIdentitySyncDeps): SeatIdentity
     }
   }
 
+  const hasRequests = (window: WindowState) =>
+    window.addEmail !== '' || Object.keys(window.requests).length > 0
+
   const applyRequests = async (window: WindowState, slotId: string | null) => {
     const patch: Partial<SeatProfile> = {}
+    const invalid = (field: string) =>
+      deps.logger?.warn('seat_profile_request_invalid', { field, window: window.id })
     for (const [field, raw] of Object.entries(window.requests) as Array<[SeatProfileField, string]>) {
       // The script writes a single space to mean "clear"; tmux cannot hold ''.
       const value = normalizeSeatProfileField(field, raw.trim())
-      if (value === null) {
-        deps.logger?.warn('seat_profile_request_invalid', { field, window: window.id })
-      } else {
-        patch[field] = value
-      }
+      if (value === null) invalid(field)
+      else Object.assign(patch, { [field]: value })
       await run(['set-option', '-wu', '-t', window.id, PROFILE_SET_OPTIONS[field]])
+    }
+    if (window.addEmail) {
+      const added = parseSeatEmails(window.addEmail)
+      const base = patch.emails ?? (slotId === null ? [] : profileStore.get(systemUser, slotId).emails)
+      const merged = added ? mergeSeatEmails(base, added) : null
+      if (merged && merged.length <= MAX_SEAT_EMAILS) patch.emails = merged
+      else invalid('emails')
+      await run(['set-option', '-wu', '-t', window.id, ADD_EMAIL_OPTION])
     }
     if (slotId === null || Object.keys(patch).length === 0) return false
     profileStore.update(systemUser, slotId, patch)
@@ -140,7 +160,7 @@ export function createSeatIdentitySync(deps: SeatIdentitySyncDeps): SeatIdentity
 
     const changedSlots = new Set<string>()
     for (const window of windows) {
-      if (Object.keys(window.requests).length === 0) continue
+      if (!hasRequests(window)) continue
       const slotId = resolveSlotId(window.slotTag)
       const known = slotNames.has(slotId) ? slotId : null
       if (await applyRequests(window, known)) changedSlots.add(slotId)
