@@ -43,6 +43,19 @@ describe('MetricCell value visibility', () => {
     expect(hostNodes(renderer.root, 'metric-value')).toHaveLength(0)
   })
 
+  test('compact keeps an empty slot of the value width while hidden, so the cell width is stable', () => {
+    const hidden = hostNodes(cell({ percent: 79, label: '79%' }).root, 'metric-value-slot')
+    const shown = hostNodes(cell({ percent: 81, label: '81%' }).root, 'metric-value')
+    expect(hidden).toHaveLength(1)
+    expect(textOf(hidden[0]!)).toBe('')
+    expect(hidden[0]!.props.className).toContain('min-w-[2.6em]')
+    expect(shown[0]!.props.className).toContain('min-w-[2.6em]')
+  })
+
+  test('a shown value leaves no placeholder slot', () => {
+    expect(hostNodes(cell({ percent: 90, label: '90%' }).root, 'metric-value-slot')).toHaveLength(0)
+  })
+
   test('compact shows the value at 80 percent', () => {
     const renderer = cell({ percent: 80, label: '80%' })
     const values = hostNodes(renderer.root, 'metric-value')

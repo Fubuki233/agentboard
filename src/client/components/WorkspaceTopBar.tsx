@@ -32,7 +32,7 @@ export default function WorkspaceTopBar({ sessions, selectedSessionId, onOpen }:
     <>
     <div className="hidden shrink-0 items-center gap-3.5 border-b border-border bg-base px-4 py-2 md:flex" data-testid="workspace-topbar">
       {BOARD_COLUMNS.map((column) => (
-        <span key={column} className={`flex items-center gap-1.5 text-xs ${column === 'attention' ? 'font-medium text-approval' : 'text-secondary'}`}>
+        <span key={column} className={`flex shrink-0 items-center gap-1.5 whitespace-nowrap text-xs tabular-nums ${column === 'attention' ? 'font-medium text-approval' : 'text-secondary'}`}>
           <StatusGlyph column={column} />
           {t(`workspace.column.${column}`)} {groups[column].length}
         </span>
@@ -60,7 +60,7 @@ export default function WorkspaceTopBar({ sessions, selectedSessionId, onOpen }:
     </div>
     {placement === 'strip' && (
       <div className="hidden shrink-0 items-center border-b border-border bg-surface/40 px-3 py-1 md:flex" data-testid="monitor-strip">
-        <HostMeters sessions={sessions} selectedSessionId={selectedSessionId} variant="strip" />
+        <HostMeters sessions={sessions} selectedSessionId={selectedSessionId} />
       </div>
     )}
     </>

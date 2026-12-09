@@ -2,7 +2,8 @@
  * MetricCell.tsx - Icon + mini histogram (+ value) for one metric of one host.
  * Bars are samples over time, newest on the right; in per-GPU mode each bar is
  * one card's current load on a track. Compact density shows the value only
- * once the metric reaches the warning threshold.
+ * once the metric reaches the warning threshold, but always keeps its slot so
+ * the top bar does not change width as a metric crosses the threshold.
  */
 import type { MetricKey } from '../../lib/hostMetricKeys'
 import { meterTone, type MeterTone } from '../../lib/systemMetrics'
@@ -36,6 +37,8 @@ const VALUE_CLASS: Record<MeterTone, string> = {
   danger: 'font-medium text-danger',
   empty: 'text-muted',
 }
+
+const VALUE_SLOT = 'min-w-[2.6em] whitespace-nowrap text-right text-[11px] tabular-nums'
 
 function TimeBars({ values }: { values: number[] }) {
   const width = HISTOGRAM_BARS * (BAR_WIDTH + BAR_GAP) - BAR_GAP
@@ -97,10 +100,12 @@ export default function MetricCell({ metricKey, name, percent, label, history, p
     <span data-testid={`metric-cell-${metricKey}`} title={`${name}: ${label}`} className="flex items-center gap-1">
       <MetricIcon metricKey={metricKey} className={ICON_CLASS[tone]} />
       {perGpu && perGpu.length > 1 ? <GpuBars values={perGpu} /> : <TimeBars values={history.slice(-HISTOGRAM_BARS)} />}
-      {showValue && (
-        <span data-testid="metric-value" className={`min-w-[2.6em] text-right text-[11px] tabular-nums ${VALUE_CLASS[tone]}`}>
+      {showValue ? (
+        <span data-testid="metric-value" className={`${VALUE_SLOT} ${VALUE_CLASS[tone]}`}>
           {label}
         </span>
+      ) : (
+        <span data-testid="metric-value-slot" className={VALUE_SLOT} aria-hidden="true" />
       )}
     </span>
   )

@@ -19,7 +19,6 @@ const SAMPLE_INTERVAL_SEC = 2
 interface HostMetersProps {
   sessions: Session[]
   selectedSessionId: string | null
-  variant?: 'topbar' | 'strip'
 }
 
 function HostGroup({ hostId, current, onOpen }: { hostId: string; current: boolean; onOpen: (rect: DOMRect) => void }) {
@@ -69,7 +68,7 @@ function HostGroup({ hostId, current, onOpen }: { hostId: string; current: boole
   )
 }
 
-export default function HostMeters({ sessions, selectedSessionId, variant = 'topbar' }: HostMetersProps) {
+export default function HostMeters({ sessions, selectedSessionId }: HostMetersProps) {
   const hosts = useHostMetricsStore((state) => state.hosts)
   const { pinnedHostIds, pinsCustomized, followTerminalHost } = useMonitorPrefsStore()
   const [popover, setPopover] = useState<{ hostId: string; anchor: DOMRect } | null>(null)
@@ -83,7 +82,7 @@ export default function HostMeters({ sessions, selectedSessionId, variant = 'top
   return (
     <div
       data-testid="host-meters"
-      className={variant === 'strip' ? 'flex min-w-0 items-center gap-1 overflow-hidden' : 'flex shrink-0 items-center gap-1'}
+      className="flex min-w-0 items-center gap-1 overflow-hidden"
     >
       {ids.map((id, index) => (
         <HostGroup
