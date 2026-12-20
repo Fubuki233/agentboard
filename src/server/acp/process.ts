@@ -39,6 +39,7 @@ import {
 } from './options'
 import { buildAcpSpawnArgs, type AcpAgentSpec } from './registry'
 import { AcpRpc, RpcError } from './rpc'
+import { isProcessExecutableReplaced } from './staleBinary'
 import { ActiveTurn } from './turns'
 
 const ACP_PROTOCOL_VERSION = 1
@@ -158,9 +159,15 @@ function isPathInsideBase(baseDir: string, candidatePath: string): boolean {
   return rel === '' || (!rel.startsWith('..') && !path.isAbsolute(rel))
 }
 
+export interface AcpProcessOptions {
+  /** Whether the running subprocess's executable was replaced on disk; injectable for tests. */
+  isExecutableReplaced?: (pid: number) => boolean
+}
+
 export class AcpProcess {
   readonly spec: AcpAgentSpec
   readonly systemUser: string
+  private readonly isExecutableReplaced: (pid: number) => boolean
 
   private proc: Subprocess<'pipe', 'pipe', 'pipe'> | null = null
   private rpc: AcpRpc | null = null
@@ -199,9 +206,10 @@ export class AcpProcess {
       ) => void)
     | null = null
 
-  constructor(spec: AcpAgentSpec, systemUser: string) {
+  constructor(spec: AcpAgentSpec, systemUser: string, options?: AcpProcessOptions) {
     this.spec = spec
     this.systemUser = systemUser
+    this.isExecutableReplaced = options?.isExecutableReplaced ?? ((pid) => isProcessExecutableReplaced(pid))
   }
 
   get running(): boolean {
@@ -336,18 +344,42 @@ export class AcpProcess {
   }
 
   async ensureStarted(initialCwd: string): Promise<void> {
-    if (this.running) {
-      this.touch()
-      return
-    }
     if (this.startPromise) {
       await this.startPromise
       return
     }
-    this.startPromise = this.startInternal(initialCwd).finally(() => {
+    const recycle = this.running && this.shouldRecycleReplacedBinary()
+    if (this.running && !recycle) {
+      this.touch()
+      return
+    }
+    this.startPromise = (async () => {
+      if (recycle) {
+        logger.warn('acp_agent_binary_replaced', {
+          agentId: this.spec.id,
+          systemUser: this.systemUser,
+          pid: this.proc?.pid,
+        })
+        await this.stop()
+      }
+      await this.startInternal(initialCwd)
+    })().finally(() => {
       this.startPromise = null
     })
     await this.startPromise
+  }
+
+  /**
+   * An idle local agent whose binary was replaced (self-update) can no longer
+   * fork workers from its deleted exe path; restart it from the new binary.
+   * Busy processes are left alone so running turns and background work survive;
+   * their sessions reload via `session/load` after the next recycle.
+   */
+  private shouldRecycleReplacedBinary(): boolean {
+    const pid = this.proc?.pid
+    if (!this.isLocal || !pid) return false
+    if (this.busy || this.hasActiveBackgroundWork()) return false
+    return this.isExecutableReplaced(pid)
   }
 
   private async startInternal(initialCwd: string): Promise<void> {
