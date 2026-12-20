@@ -1774,6 +1774,10 @@ export function tryExactMatchWindowToLog(
     candidates = filtered
   }
 
+  if (context.agentType === 'agy') {
+    return null
+  }
+
   if (context.agentType) {
     const filtered = candidates.filter(
       (candidate) => inferAgentTypeFromPath(candidate) === context.agentType
@@ -1977,6 +1981,10 @@ export async function tryExactMatchWindowToLogAsync(
       return null
     }
     candidates = filtered
+  }
+
+  if (context.agentType === 'agy') {
+    return null
   }
 
   if (context.agentType) {

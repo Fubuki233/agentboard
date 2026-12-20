@@ -1,11 +1,12 @@
 import { afterEach, beforeEach, describe, expect, test, mock } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
 import type { AgentSession, ServerMessage, Session } from '@shared/types'
-import SessionList from '../components/SessionList'
 import NewSessionModal from '../components/NewSessionModal'
 import { useSessionStore } from '../stores/sessionStore'
 import { useSettingsStore } from '../stores/settingsStore'
 import { useThemeStore } from '../stores/themeStore'
+import { useChatStore } from '../stores/chatStore'
+import { useWorkspaceStore } from '../stores/workspaceStore'
 
 const globalAny = globalThis as typeof globalThis & {
   window?: Window & typeof globalThis
@@ -89,6 +90,7 @@ mock.module('../hooks/useWebSocket', () => ({
 
 
 const { default: App } = await import('../App')
+const { default: AgentSidebar } = await import('../components/chat/AgentSidebar')
 
 function createStorage(): Storage {
   const store = new Map<string, string>()
@@ -343,10 +345,10 @@ describe('App', () => {
       subscribeListener?.({ type: 'error', message: 'Boom' })
     })
 
-    // Find the desktop sidebar SessionList (first one) - drawer also has one
-    const sessionLists = renderer.root.findAllByType(SessionList)
-    expect(sessionLists.length).toBeGreaterThan(0)
-    expect(sessionLists[0].props.error).toBe('Boom')
+    // Find the desktop unified sidebar
+    const sidebars = renderer.root.findAllByType(AgentSidebar)
+    expect(sidebars.length).toBeGreaterThan(0)
+    expect(sidebars[0].props.error).toBe('Boom')
 
   })
 
@@ -1825,5 +1827,49 @@ describe('App', () => {
     })
 
     expect(soundCalls).toHaveLength(0)
+  })
+
+  test('routes newly created tmux terminal to bottom panel when an ACP chat is open, else to standalone tab', () => {
+    useWorkspaceStore.setState({
+      view: 'terminal',
+      panes: [],
+      bottomTerminalOpen: false,
+      bottomTerminalIds: [],
+      activeBottomTerminalId: null,
+    })
+    useChatStore.setState({ selectedChatId: 'chat-open-1' })
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    act(() => {
+      renderer = TestRenderer.create(<App />)
+    })
+    activeRenderer = renderer
+
+    if (!subscribeListener) {
+      throw new Error('Expected websocket subscription')
+    }
+
+    const bottomTerm: Session = { ...baseSession, id: 'term-bottom', name: 'shell-1' }
+    act(() => {
+      subscribeListener?.({ type: 'session-created', session: bottomTerm })
+    })
+
+    // With an ACP chat open, new terminal docks in the bottom panel and keeps chat selected
+    expect(useWorkspaceStore.getState().bottomTerminalIds).toEqual(['term-bottom'])
+    expect(useWorkspaceStore.getState().activeBottomTerminalId).toBe('term-bottom')
+    expect(useWorkspaceStore.getState().bottomTerminalOpen).toBe(true)
+    expect(useChatStore.getState().selectedChatId).toBe('chat-open-1')
+
+    // With no ACP chat open, new terminal selects for a standalone tab
+    act(() => {
+      useChatStore.setState({ selectedChatId: null })
+    })
+    const tabTerm: Session = { ...baseSession, id: 'term-tab', name: 'shell-2' }
+    act(() => {
+      subscribeListener?.({ type: 'session-created', session: tabTerm })
+    })
+
+    expect(useSessionStore.getState().selectedSessionId).toBe('term-tab')
+    expect(useWorkspaceStore.getState().bottomTerminalIds).toEqual(['term-bottom'])
   })
 })

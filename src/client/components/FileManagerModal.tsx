@@ -1,6 +1,6 @@
 // Session file manager: SVAR file explorer wired to the /api/files routes, with
 // lazy directory loading from "/" and Agentboard's own preview and path input.
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ComponentProps, type DragEvent } from 'react'
 import { Filemanager, Willow, WillowDark } from '@svar-ui/react-filemanager'
 import type { IApi, IEntity, IParsedEntity } from '@svar-ui/react-filemanager'
 import { Locale } from '@svar-ui/react-core'
@@ -17,7 +17,16 @@ import FilePreviewModal, { fileUrl, type FilePreviewTarget, type ResolvedFileRef
 import FilePathInput from './FilePathInput'
 import FileManagerActions, { type FileClipboard } from './FileManagerActions'
 import FileUploadProgress from './FileUploadProgress'
-import { startUpload, subscribeUploadSettled, useUploadStore } from '../stores/uploadStore'
+import { startUpload, subscribeFolderChanged, subscribeUploadSettled, useUploadStore } from '../stores/uploadStore'
+import { startDownload } from '../stores/downloadStore'
+import {
+  captureDataTransfer,
+  hasOsFiles,
+  osFileDropEffect,
+  resolveCapturedDrop,
+  uploadNodesFromFiles,
+  uploadTreeNodes,
+} from '../lib/uploadEntries'
 import { resolveTypedFileReference } from '../lib/typedFileReference'
 import { ancestorPaths, listingsToEntities, withFolderChain } from '../lib/svarFileTree'
 import { fileManagerWords, fileMenuOptions } from '../lib/svarFileManagerLocale'
@@ -25,7 +34,6 @@ import {
   copyEntries,
   createFolder,
   deleteEntry,
-  downloadUrl,
   listDirectory,
   moveEntries,
   renameEntry,
@@ -172,10 +180,7 @@ export default function FileManagerModal({
       return false
     })
     api.intercept('download-file', ({ id }) => {
-      const link = document.createElement('a')
-      link.href = downloadUrl(ctxRef.current, id)
-      link.download = api.getFile(id)?.name ?? ''
-      link.click()
+      void startDownload(ctxRef.current, id, api.getFile(id)?.name ?? '').catch(() => {})
       return false
     })
     api.intercept('create-file', async ({ file, parent }) => {
@@ -234,14 +239,26 @@ export default function FileManagerModal({
 
   useEffect(() => useUploadStore.getState().addManagerView(), [])
 
-  // An upload started before this dialog opened lands in a folder it may already show.
-  useEffect(() => subscribeUploadSettled((item, uploadError) => {
-    const api = apiRef.current
-    if (uploadError || !api || item.sessionId !== session.id) return
-    const folder = api.getFile(item.parent)
-    const child = `${item.parent.replace(/\/+$/, '')}/${item.name}`
-    if (folder && !folder.lazy && !api.getFile(child)) void provideListing(item.parent).catch(() => {})
-  }), [provideListing, session.id])
+  // An upload or folder creation started outside SVAR may land in a folder it already shows.
+  useEffect(() => {
+    const offUpload = subscribeUploadSettled((item, uploadError) => {
+      const api = apiRef.current
+      if (uploadError || !api || item.sessionId !== session.id) return
+      const folder = api.getFile(item.parent)
+      const child = `${item.parent.replace(/\/+$/, '')}/${item.name}`
+      if (folder && !folder.lazy && !api.getFile(child)) void provideListing(item.parent).catch(() => {})
+    })
+    const offFolder = subscribeFolderChanged((sessionId, parent) => {
+      const api = apiRef.current
+      if (!api || sessionId !== session.id) return
+      const folder = api.getFile(parent)
+      if (folder && !folder.lazy) void provideListing(parent).catch(() => {})
+    })
+    return () => {
+      offUpload()
+      offFolder()
+    }
+  }, [provideListing, session.id])
 
   // api.exec resolves to undefined when an intercept rejected the action.
   const run = useCallback(async (action: string, params: object) => {
@@ -257,6 +274,10 @@ export default function FileManagerModal({
           parent: currentPath,
         })
       }
+    },
+    onUploadFolder: (files: File[]) => {
+      const nodes = uploadNodesFromFiles(files)
+      if (nodes.length) void uploadTreeNodes(ctxRef.current, currentPath, nodes, { mode: 'merge' })
     },
     onCreateFolder: (name: string) => run('create-file', {
       file: { name, type: 'folder', date: new Date() },
@@ -337,7 +358,7 @@ export default function FileManagerModal({
         if (event.target === event.currentTarget) onClose()
       }}
     >
-      <div className="flex h-[100dvh] w-full max-w-[1600px] flex-col overflow-hidden border-0 bg-elevated shadow-2xl sm:h-[94dvh] sm:rounded-lg sm:border">
+      <div className="flex h-[100dvh] w-full max-w-[1600px] flex-col overflow-hidden border-0 bg-elevated shadow-2xl sm:h-[94dvh] sm:rounded-xl sm:border sm:border-border">
         <div className="flex shrink-0 items-center gap-3 border-b border-border px-3 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] md:px-4 md:py-3">
           <FolderIcon width={18} height={18} className="shrink-0 text-accent" aria-hidden="true" />
           <div className="min-w-0 flex-1">
@@ -352,7 +373,7 @@ export default function FileManagerModal({
               testId="file-manager-path-input"
             />
           </div>
-          <button type="button" className="btn h-9 w-9 p-0" onClick={onClose} aria-label={t('common.close')}>
+          <button type="button" className="btn size-[44px] p-0 md:size-9" onClick={onClose} aria-label={t('common.close')}>
             <XCloseIcon width={16} height={16} />
           </button>
         </div>
@@ -364,7 +385,24 @@ export default function FileManagerModal({
           </div>
         )}
 
-        <div className="agentboard-svar min-h-0 min-w-0 flex-1" data-testid="svar-file-manager">
+        <div
+          className="agentboard-svar min-h-0 min-w-0 flex-1"
+          data-testid="svar-file-manager"
+          onDragOver={(event: DragEvent) => {
+            if (!hasOsFiles(event)) return
+            event.preventDefault()
+            event.dataTransfer.dropEffect = osFileDropEffect(event.dataTransfer.effectAllowed)
+          }}
+          onDrop={(event: DragEvent) => {
+            if (!hasOsFiles(event)) return
+            event.preventDefault()
+            const captured = captureDataTransfer(event.dataTransfer)
+            const target = currentPath
+            void resolveCapturedDrop(captured).then((nodes) => {
+              if (nodes.length) return uploadTreeNodes(ctxRef.current, target, nodes, { mode: 'merge' })
+            })
+          }}
+        >
           {initialTree ? (
             <Theme fonts={false}>
               <Locale words={words}>

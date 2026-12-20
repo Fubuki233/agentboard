@@ -1,6 +1,7 @@
 // Thin client for the session-scoped /api/files routes used by the file manager.
 import type { ManagedFileListing } from '@shared/types'
 import { STAGED_UPLOAD_MIN_BYTES, type StagedUploadStatus, type UploadTicketResponse } from '@shared/stagedUpload'
+import type { DownloadTicketResponse, StagedDownloadStatus } from '@shared/stagedDownload'
 import { appPath } from './basePath'
 
 export interface FileApiContext {
@@ -47,11 +48,33 @@ export async function listDirectory(ctx: FileApiContext, path: string): Promise<
   return await response.json() as ManagedFileListing
 }
 
-export async function createFolder(ctx: FileApiContext, parent: string, name: string): Promise<void> {
-  await ensureOk(
-    await fetch(appPath('/api/files/folders'), sendJson('POST', { ...ctx, path: parent, name })),
+export type FolderConflictPolicy = 'fail' | 'existOk' | 'rename'
+export type UploadConflictPolicy = 'fail' | 'rename'
+
+export interface CreatedEntryResult {
+  name: string
+  path: string
+}
+
+function joinPosixPath(parent: string, name: string): string {
+  return parent.endsWith('/') ? `${parent}${name}` : `${parent}/${name}`
+}
+
+export async function createFolder(
+  ctx: FileApiContext,
+  parent: string,
+  name: string,
+  options?: { onConflict?: FolderConflictPolicy }
+): Promise<CreatedEntryResult> {
+  const payload: Record<string, unknown> = { ...ctx, path: parent, name }
+  if (options?.onConflict && options.onConflict !== 'fail') payload.onConflict = options.onConflict
+  const response = await ensureOk(
+    await fetch(appPath('/api/files/folders'), sendJson('POST', payload)),
     'Failed to create folder'
   )
+  const data = await response.json().catch(() => null) as { name?: string; path?: string } | null
+  const createdName = data?.name || name
+  return { name: createdName, path: data?.path || joinPosixPath(parent, createdName) }
 }
 
 export async function renameEntry(ctx: FileApiContext, path: string, name: string): Promise<void> {
@@ -101,7 +124,7 @@ function sendBody(
   url: string,
   file: File,
   onProgress: ((loaded: number, total: number) => void) | undefined
-): Promise<void> {
+): Promise<string> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     xhr.open(method, url)
@@ -110,7 +133,7 @@ function sendBody(
       if (event.lengthComputable) onProgress?.(event.loaded, event.total)
     }
     xhr.onload = () => {
-      if (xhr.status >= 200 && xhr.status < 300) resolve()
+      if (xhr.status >= 200 && xhr.status < 300) resolve(xhr.responseText || '')
       else if (xhr.status === 413) reject(new UploadTooLargeError())
       else reject(new Error(errorMessage(xhr.responseText, 'Failed to upload')))
     }
@@ -119,23 +142,30 @@ function sendBody(
   })
 }
 
-async function requestTicket(ctx: FileApiContext, parent: string, file: File): Promise<UploadTicketResponse> {
+async function requestTicket(
+  ctx: FileApiContext,
+  parent: string,
+  file: File,
+  onConflict?: UploadConflictPolicy
+): Promise<UploadTicketResponse> {
+  const payload: Record<string, unknown> = { ...ctx, path: parent, name: file.name, size: file.size }
+  if (onConflict && onConflict !== 'fail') payload.onConflict = onConflict
   const response = await ensureOk(
-    await fetch(appPath('/api/files/upload-ticket'), sendJson('POST', { ...ctx, path: parent, name: file.name, size: file.size })),
+    await fetch(appPath('/api/files/upload-ticket'), sendJson('POST', payload)),
     'Failed to upload'
   )
   return await response.json() as UploadTicketResponse
 }
 
 // Waits for the server to finish pulling the staged object into place.
-async function awaitStaged(ticket: string, onProgress: UploadProgressListener | undefined): Promise<void> {
+async function awaitStaged(ticket: string, onProgress: UploadProgressListener | undefined): Promise<string> {
   const response = await ensureOk(
     await fetch(appPath('/api/files/upload-complete'), sendJson('POST', { ticket })),
     'Failed to upload'
   )
   let status = await response.json() as StagedUploadStatus
   for (;;) {
-    if (status.state === 'done') return
+    if (status.state === 'done') return status.name
     if (status.state === 'failed') throw new Error(status.message || 'Failed to upload')
     onProgress?.(status.loaded, status.total, 'receiving')
     await new Promise((resolve) => setTimeout(resolve, STATUS_POLL_MS))
@@ -147,24 +177,39 @@ async function awaitStaged(ticket: string, onProgress: UploadProgressListener | 
   }
 }
 
+function parseSavedName(body: string, fallback: string): string {
+  if (!body) return fallback
+  try {
+    const parsed = JSON.parse(body) as { name?: string }
+    return parsed.name || fallback
+  } catch {
+    return fallback
+  }
+}
+
 // Small files stream straight to the server. Large ones go to object storage
 // first when the server has a bucket, so they skip the slow link to the server.
 export async function uploadFile(
   ctx: FileApiContext,
   parent: string,
   file: File,
-  onProgress?: UploadProgressListener
-): Promise<void> {
+  onProgress?: UploadProgressListener,
+  options?: { onConflict?: UploadConflictPolicy }
+): Promise<CreatedEntryResult> {
+  const onConflict = options?.onConflict
   const sending = (loaded: number, total: number) => onProgress?.(loaded, total, 'sending')
-  const ticket = file.size >= STAGED_UPLOAD_MIN_BYTES ? await requestTicket(ctx, parent, file) : null
+  const ticket = file.size >= STAGED_UPLOAD_MIN_BYTES ? await requestTicket(ctx, parent, file, onConflict) : null
   if (ticket?.mode === 'staged') {
     await sendBody('PUT', ticket.url, file, sending)
-    await awaitStaged(ticket.ticket, onProgress)
-    return
+    const savedName = (await awaitStaged(ticket.ticket, onProgress)) || file.name
+    return { name: savedName, path: joinPosixPath(parent, savedName) }
   }
   const params = new URLSearchParams(query(ctx, parent))
   params.set('name', file.name)
-  await sendBody('POST', appPath(`/api/files/upload?${params}`), file, sending)
+  if (onConflict && onConflict !== 'fail') params.set('onConflict', onConflict)
+  const responseText = await sendBody('POST', appPath(`/api/files/upload?${params}`), file, sending)
+  const savedName = parseSavedName(responseText, file.name)
+  return { name: savedName, path: joinPosixPath(parent, savedName) }
 }
 
 export interface ResolvedEntry {
@@ -184,4 +229,62 @@ export async function resolveEntry(ctx: FileApiContext, path: string): Promise<R
 
 export function downloadUrl(ctx: FileApiContext, path: string): string {
   return appPath(`/api/files/download?${query(ctx, path)}`)
+}
+
+export function previewUrl(ctx: FileApiContext, path: string): string {
+  return appPath(`/api/files/preview?${query(ctx, path)}`)
+}
+
+export type DownloadProgressListener = (loaded: number, total: number) => void
+export interface DownloadPollOptions {
+  first?: number
+  interval?: number
+}
+
+const FIRST_DOWNLOAD_POLL_MS = 250
+
+export async function requestDownloadTicket(
+  ctx: FileApiContext,
+  path: string
+): Promise<DownloadTicketResponse> {
+  const response = await ensureOk(
+    await fetch(appPath('/api/files/download-ticket'), sendJson('POST', { ...ctx, path })),
+    'Failed to download'
+  )
+  return await response.json() as DownloadTicketResponse
+}
+
+// Polls until the server finishes staging the file into object storage and returns a presigned GET URL.
+export async function awaitStagedDownload(
+  ticket: string,
+  onProgress?: DownloadProgressListener,
+  pollMs?: DownloadPollOptions
+): Promise<{ name: string; url: string }> {
+  const firstDelay = pollMs?.first ?? FIRST_DOWNLOAD_POLL_MS
+  const intervalDelay = pollMs?.interval ?? STATUS_POLL_MS
+  let delay = firstDelay
+  for (;;) {
+    if (delay > 0) await new Promise((resolve) => setTimeout(resolve, delay))
+    const poll = await ensureOk(
+      await fetch(appPath(`/api/files/download-status?${new URLSearchParams({ ticket })}`)),
+      'Failed to download'
+    )
+    const status = await poll.json() as StagedDownloadStatus
+    if (status.state === 'ready') return { name: status.name, url: status.url }
+    if (status.state === 'failed') throw new Error(status.message || 'Failed to download')
+    onProgress?.(status.loaded, status.total)
+    delay = intervalDelay
+  }
+}
+
+export function triggerBrowserDownload(url: string, name?: string): void {
+  if (typeof document === 'undefined') return
+  const link = document.createElement('a')
+  link.href = url
+  if (name) link.download = name
+  link.rel = 'noopener noreferrer'
+  link.style.display = 'none'
+  document.body.appendChild(link)
+  link.click()
+  link.remove()
 }

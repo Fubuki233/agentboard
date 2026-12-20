@@ -185,15 +185,23 @@ describe('writing layout changes to the active identity only', () => {
 })
 
 describe('the persisted workspace store keeps no layout', () => {
-  test('partialize persists view, sidebar and file panel only', () => {
+  test('partialize persists view, sidebar, file/ports panels and bottom terminal prefs only', () => {
     enterWorkspaceLayout(A.user, A.slot)
     useWorkspaceStore.getState().setPanes(['s1'])
     useWorkspaceStore.getState().setDockLayout({ x: 1 })
+    useWorkspaceStore.getState().openBottomTerminal('b1')
     useWorkspaceStore.getState().toggleSidebar()
     const persisted = data.get('agentboard-workspace')
     if (persisted === undefined) throw new Error('expected the workspace store to persist its UI fields')
     const state = (JSON.parse(persisted) as { state: Record<string, unknown> }).state
-    expect(Object.keys(state).sort()).toEqual(['filePanelOpen', 'sidebarCollapsed', 'view'])
+    expect(Object.keys(state).sort()).toEqual([
+      'bottomTerminalHeight',
+      'bottomTerminalOpen',
+      'filePanelOpen',
+      'portsPanelOpen',
+      'sidebarCollapsed',
+      'view',
+    ])
   })
 })
 

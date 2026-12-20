@@ -1,3 +1,5 @@
+import type { PortEntry, PortForwardConfig } from './portForward'
+
 // History sessions lookback limits (in hours)
 export const HISTORY_MAX_AGE_MIN_HOURS = 1
 export const HISTORY_MAX_AGE_MAX_HOURS = 720 // 30 days
@@ -11,7 +13,7 @@ export type SessionStatus = 'working' | 'waiting' | 'permission' | 'unknown'
 export type AgentNotificationKind = 'completion' | 'permission'
 
 export type SessionSource = 'managed' | 'external'
-export type AgentType = 'claude' | 'claude-rp' | 'codex' | 'pi'
+export type AgentType = 'claude' | 'claude-rp' | 'codex' | 'pi' | 'agy'
 export type ClipboardOfferSource = 'tmux-buffer' | 'osc52'
 export type SessionKillSource =
   | 'keyboard_shortcut'
@@ -250,11 +252,21 @@ export type ServerMessage =
       title: string
       body: string
     }
+  | {
+      type: 'chat-status'
+      chatId: string
+      systemUser: string
+      slot?: string
+      liveStatus: 'idle' | 'running' | 'waiting'
+      activeBackgroundTaskCount?: number
+      updatedAt?: string
+    }
   | { type: 'error'; message: string }
   | { type: 'session-peek-result'; sessionId: string; text: string; hash: string }
   | { type: 'system-metrics'; metrics: SystemMetrics }
   | { type: 'monitor-hosts'; hosts: MonitorHostState[] }
   | { type: 'host-metrics'; hostId: string; metrics: SystemMetrics }
+  | { type: 'port-forwards'; ports: PortEntry[]; config: PortForwardConfig }
   | { type: 'kill-failed'; sessionId: string; message: string }
 
 export interface WakeError {
@@ -282,7 +294,13 @@ export type ClientMessage =
     }
   // Pasted text delivered as a single bracketed paste (via tmux paste-buffer),
   // so multi-line content isn't auto-submitted line-by-line by the pane's app.
-  | { type: 'terminal-paste'; sessionId: string; data: string }
+  | {
+      type: 'terminal-paste'
+      sessionId: string
+      data: string
+      /** Exit tmux copy-mode before pasting so dropped paths are not swallowed. */
+      exitCopyMode?: boolean
+    }
   | { type: 'terminal-resize'; sessionId: string; cols: number; rows: number }
   /** Answer a yes/no agent approval without attaching a terminal. */
   | { type: 'session-quick-reply'; sessionId: string; action: 'allow' | 'deny' }
@@ -339,3 +357,38 @@ export type ServerEnvelope = ServerMessage & TerminalChannel
 
 export type SendClientMessage = (message: ClientMessage) => void
 export type SubscribeServerMessage = (listener: (message: ServerMessage) => void) => () => void
+
+export type QuotaProviderId = 'claude' | 'codex' | 'agy'
+
+export type SubscriptionQuotaStatus =
+  | 'ok'
+  | 'rate_limited'
+  | 'not_logged_in'
+  | 'unavailable'
+  | 'error'
+
+export interface SubscriptionQuotaWindow {
+  id: string
+  label: string
+  usedPercent: number | null
+  remainingPercent: number | null
+  resetsAt?: string | null
+  windowMinutes?: number | null
+}
+
+export interface SubscriptionQuotaProvider {
+  provider: QuotaProviderId
+  status: SubscriptionQuotaStatus
+  plan?: string | null
+  windows: SubscriptionQuotaWindow[]
+  note?: string | null
+  error?: string | null
+  source?: string
+  fetchedAt: string
+}
+
+export interface SubscriptionQuotasResponse {
+  systemUser: string
+  fetchedAt: string
+  providers: Record<QuotaProviderId, SubscriptionQuotaProvider>
+}

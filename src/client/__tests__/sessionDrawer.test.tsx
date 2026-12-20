@@ -311,24 +311,14 @@ describe('SessionDrawer', () => {
       card.props.onClick()
     })
 
-    const buttons = renderer!.root.findAllByType('button')
-    const newSessionButton = buttons.find((button) => {
-      const { children } = button.props
-      if (typeof children === 'string') return children.includes('New Session')
-      if (Array.isArray(children)) {
-        return children.some((child) => typeof child === 'string' && child.includes('New Session'))
-      }
-      return false
-    })
-
-    expect(newSessionButton).toBeTruthy()
+    const newChatFab = renderer!.root.findByProps({ 'data-testid': 'drawer-new-chat-fab' })
+    expect(newChatFab).toBeTruthy()
 
     act(() => {
-      newSessionButton!.props.onClick()
+      newChatFab.props.onClick()
     })
 
     expect(selectCalls).toEqual(['session-1'])
-    expect(newSessionCalls).toHaveLength(1)
     expect(closeCalls).toHaveLength(2)
 
     act(() => {

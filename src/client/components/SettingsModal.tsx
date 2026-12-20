@@ -197,7 +197,7 @@ export default function SettingsModal({
   const [showAddForm, setShowAddForm] = useState(false)
   const [newLabel, setNewLabel] = useState('')
   const [newCommand, setNewCommand] = useState('')
-  const [newAgentType, setNewAgentType] = useState<'claude' | 'codex' | ''>('')
+  const [newAgentType, setNewAgentType] = useState<'claude' | 'codex' | 'agy' | ''>('')
   const terminalColorsLoadIdRef = useRef(0)
 
   useModalFocusRestore(isOpen)
@@ -708,12 +708,13 @@ export default function SettingsModal({
                 <div className="flex items-center gap-2">
                   <select
                     value={newAgentType}
-                    onChange={(e) => setNewAgentType(e.target.value as 'claude' | 'codex' | '')}
+                    onChange={(e) => setNewAgentType(e.target.value as 'claude' | 'codex' | 'agy' | '')}
                     className="input text-xs py-1 px-2 w-auto"
                   >
                     <option value="">{t('settings.terminalIcon')}</option>
                     <option value="claude">{t('settings.claudeIcon')}</option>
                     <option value="codex">{t('settings.codexIcon')}</option>
+                    <option value="agy">{t('settings.agyIcon')}</option>
                   </select>
                   <div className="flex-1" />
                   <button

@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { IDockviewPanelHeaderProps } from 'dockview-react'
-import { Maximize02Icon, Minimize02Icon, XCloseIcon } from '@untitledui-icons/react/line'
+import { LayoutBottomIcon, Maximize02Icon, MessageSquare01Icon, Minimize02Icon, XCloseIcon } from '@untitledui-icons/react/line'
 import { useSessionStore } from '../stores/sessionStore'
 import { useRemoteControl } from './workspaceHooks'
 import { getBoardColumn } from '../lib/sessionBoard'
@@ -145,6 +145,38 @@ export default function TerminalTab({ api, containerApi, params }: IDockviewPane
         <span className={`max-w-[180px] truncate font-medium ${params.preview ? 'italic' : ''}`}>{name}</span>
       )}
       {project && <ProjectBadge name={project} className="shrink-0" />}
+      {live && actions.onMoveToBottom && (
+        <button
+          type="button"
+          data-testid="terminal-tab-move-bottom"
+          aria-label="移到底部终端栏"
+          title="移到底部终端栏"
+          onClick={(event) => {
+            event.stopPropagation()
+            actions.onMoveToBottom?.(params.sessionId)
+          }}
+          onDoubleClick={(event) => event.stopPropagation()}
+          className="ab-tab-close flex h-[22px] w-[22px] items-center justify-center rounded"
+        >
+          <LayoutBottomIcon width={13} height={13} />
+        </button>
+      )}
+      {live && canControl && actions.onSwitchSessionToAcp && (
+        <button
+          type="button"
+          data-testid="terminal-tab-switch-acp"
+          aria-label="切为 ACP 聊天"
+          title="切为 ACP 聊天"
+          onClick={(event) => {
+            event.stopPropagation()
+            actions.onSwitchSessionToAcp?.(params.sessionId)
+          }}
+          onDoubleClick={(event) => event.stopPropagation()}
+          className="ab-tab-close flex h-[22px] w-[22px] items-center justify-center rounded"
+        >
+          <MessageSquare01Icon width={13} height={13} />
+        </button>
+      )}
       <button
         type="button"
         data-testid="terminal-pane-maximize"
@@ -182,7 +214,9 @@ export default function TerminalTab({ api, containerApi, params }: IDockviewPane
             {item(t('workspace.closeTab'), close)}
             {item(t('workspace.closeOthers'), closeOthers)}
             {params.preview && item(t('workspace.pinTab'), pin)}
+            {live && actions.onMoveToBottom && item('移到底部终端栏', () => actions.onMoveToBottom?.(params.sessionId))}
             {live && canControl && item(t('session.rename'), () => setRenameValue(name))}
+            {live && canControl && actions.onSwitchSessionToAcp && item('切为 ACP 聊天', () => actions.onSwitchSessionToAcp?.(params.sessionId))}
             {canHibernate && item(t('session.hibernate'), () => actions.onHibernate(agentSessionId!))}
             {live && canControl && item(t('terminal.killConfirmTitle'), () => setConfirmingEnd(true), true)}
           </div>,

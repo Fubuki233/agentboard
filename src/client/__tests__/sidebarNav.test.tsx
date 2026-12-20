@@ -1,6 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test'
 import TestRenderer, { act, type ReactTestInstance } from 'react-test-renderer'
-import { SESSION_DRAG_TYPE } from '../lib/sessionDrag'
 
 await import('../i18n/index')
 const { default: i18n } = await import('i18next')
@@ -75,10 +74,12 @@ beforeEach(() => {
   useThemeStore.setState({ theme: 'dark' })
 })
 
-function renderNav(shortcutsEnabled = true) {
+function renderNav(shortcutsEnabled = true, onNewChat?: () => void) {
   let renderer: TestRenderer.ReactTestRenderer | undefined
   act(() => {
-    renderer = TestRenderer.create(<SidebarNav shortcutsEnabled={shortcutsEnabled} />)
+    renderer = TestRenderer.create(
+      <SidebarNav shortcutsEnabled={shortcutsEnabled} onNewChat={onNewChat} />
+    )
   })
   mounted.push(renderer!)
   return renderer!.root
@@ -100,42 +101,34 @@ function press(key: string, options: Record<string, unknown> = {}) {
   })
 }
 
-function tab(root: ReactTestInstance, view: 'board' | 'terminal'): ReactTestInstance {
-  return root.findAll((node) => node.type === 'button' && node.props['data-testid'] === `view-tab-${view}`)[0]!
-}
-
 describe('SidebarNav view tabs', () => {
-  test('exactly two view tabs are rendered: board and terminal', () => {
+  test('renders no legacy board or terminal view tabs', () => {
     const root = renderNav()
     const tabs = root.findAll(
       (node) => node.type === 'button' && typeof node.props['data-testid'] === 'string' && node.props['data-testid'].startsWith('view-tab-')
     )
-    expect(tabs.map((node) => node.props['data-testid'])).toEqual(['view-tab-board', 'view-tab-terminal'])
+    expect(tabs).toHaveLength(0)
   })
 
-  test.each(['board', 'terminal'] as const)('clicking the %s tab sets the view', (view) => {
-    useWorkspaceStore.setState({ view: view === 'board' ? 'terminal' : 'board' })
-    const root = renderNav()
+  test('renders single 新建聊天 button inline when onNewChat is provided and expanded', () => {
+    const onNewChat = mock(() => {})
+    const root = renderNav(true, onNewChat)
+    const btn = root.findByProps({ 'data-testid': 'sidebar-new-chat' })
+    expect(allText(btn)).toContain('新建聊天')
     act(() => {
-      tab(root, view).props.onClick()
+      btn.props.onClick()
     })
-    expect(useWorkspaceStore.getState().view).toBe(view)
-  })
-
-  test('the current view is marked as the page', () => {
-    useWorkspaceStore.setState({ view: 'board' })
-    const root = renderNav()
-    expect(tab(root, 'board').props['aria-current']).toBe('page')
-    expect(tab(root, 'terminal').props['aria-current']).toBeUndefined()
+    expect(onNewChat).toHaveBeenCalledTimes(1)
   })
 })
 
 describe('SidebarNav keyboard shortcuts', () => {
-  test('plain k switches to board', () => {
+  test('plain k no longer switches to board', () => {
     useWorkspaceStore.setState({ view: 'terminal' })
     renderNav()
     press('k')
-    expect(useWorkspaceStore.getState().view).toBe('board')
+    press('K')
+    expect(useWorkspaceStore.getState().view).toBe('terminal')
   })
 
   test('plain a switches to terminal', () => {
@@ -143,13 +136,6 @@ describe('SidebarNav keyboard shortcuts', () => {
     renderNav()
     press('a')
     expect(useWorkspaceStore.getState().view).toBe('terminal')
-  })
-
-  test('uppercase K switches to board', () => {
-    useWorkspaceStore.setState({ view: 'terminal' })
-    renderNav()
-    press('K')
-    expect(useWorkspaceStore.getState().view).toBe('board')
   })
 
   test('uppercase A switches to terminal', () => {
@@ -218,34 +204,6 @@ describe('SidebarNav keyboard shortcuts', () => {
   })
 })
 
-describe('SidebarNav drag and drop', () => {
-  function dropEvent(payload: string | null) {
-    return {
-      preventDefault: () => {},
-      dataTransfer: {
-        types: [SESSION_DRAG_TYPE],
-        getData: (type: string) => (type === SESSION_DRAG_TYPE && payload ? payload : ''),
-      },
-    }
-  }
-
-  test('dropping a session on the terminal item adds it to the panes', () => {
-    const root = renderNav()
-    act(() => {
-      tab(root, 'terminal').props.onDrop(dropEvent('s1'))
-    })
-    expect(useWorkspaceStore.getState().panes).toEqual(['s1'])
-  })
-
-  test('dropping on the board item does nothing', () => {
-    const root = renderNav()
-    act(() => {
-      tab(root, 'board').props.onDrop(dropEvent('s1'))
-    })
-    expect(useWorkspaceStore.getState().panes).toEqual([])
-  })
-})
-
 describe('SidebarNav collapse', () => {
   function toggle(root: ReactTestInstance) {
     return root.findAll((node) => node.type === 'button' && node.props['data-testid'] === 'sidebar-toggle')[0]!
@@ -263,31 +221,15 @@ describe('SidebarNav collapse', () => {
     expect(useWorkspaceStore.getState().sidebarCollapsed).toBe(false)
   })
 
-  test('collapsed hides labels and key hints but keeps the tabs', () => {
+  test('collapsed hides 新建聊天 label and keeps the collapse toggle', () => {
     useWorkspaceStore.setState({ sidebarCollapsed: true })
-    const root = renderNav()
+    const root = renderNav(true, () => {})
     const text = allText(root)
     expect(text).not.toContain('Board')
     expect(text).not.toContain('Terminals')
+    expect(text).not.toContain('新建聊天')
     expect(root.findAllByType('kbd')).toHaveLength(0)
-    expect(tab(root, 'board')).toBeDefined()
-    expect(tab(root, 'terminal')).toBeDefined()
-  })
-
-  test('expanded shows labels and no separate key chips', () => {
-    const root = renderNav()
-    const text = allText(root)
-    expect(text).toContain('Board')
-    expect(text).toContain('Terminals')
-    expect(root.findAllByType('kbd')).toHaveLength(0)
-  })
-
-  test('each tab exposes its shortcut through aria-keyshortcuts and the title', () => {
-    const root = renderNav()
-    expect(tab(root, 'board').props['aria-keyshortcuts']).toBe('K')
-    expect(tab(root, 'board').props.title).toBe('Board (K)')
-    expect(tab(root, 'terminal').props['aria-keyshortcuts']).toBe('A')
-    expect(tab(root, 'terminal').props.title).toBe('Terminals (A)')
+    expect(toggle(root)).toBeDefined()
   })
 })
 

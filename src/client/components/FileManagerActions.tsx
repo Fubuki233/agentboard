@@ -2,13 +2,14 @@
 // delete, download and copy/cut/paste through right-click menus, which phones
 // cannot reach. Labels collapse to icons below the sm breakpoint so every
 // button fits at phone width without scrolling.
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type InputHTMLAttributes } from 'react'
 import type { IParsedEntity } from '@svar-ui/react-filemanager'
 import {
   ClipboardIcon,
   CopyIcon,
   DownloadIcon,
   EditIcon,
+  FolderIcon,
   FolderPlusIcon,
   ScissorsIcon,
   TrashIcon,
@@ -24,6 +25,7 @@ export interface FileClipboard {
 
 export interface FileManagerActionHandlers {
   onUpload: (files: File[]) => void
+  onUploadFolder?: (files: File[]) => void
   onCreateFolder: (name: string) => Promise<boolean>
   onRename: (entity: IParsedEntity, name: string) => Promise<boolean>
   onDelete: (entities: IParsedEntity[]) => Promise<boolean>
@@ -74,6 +76,7 @@ export default function FileManagerActions({
   selection,
   clipboard,
   onUpload,
+  onUploadFolder,
   onCreateFolder,
   onRename,
   onDelete,
@@ -85,6 +88,7 @@ export default function FileManagerActions({
   const [dialog, setDialog] = useState<ActionDialog>(null)
   const [busy, setBusy] = useState(false)
   const fileInputRef = useRef<HTMLInputElement>(null)
+  const folderInputRef = useRef<HTMLInputElement>(null)
   const nameInputRef = useRef<HTMLInputElement>(null)
   const single = selection.length === 1 ? selection[0] : null
 
@@ -118,6 +122,9 @@ export default function FileManagerActions({
         data-testid="file-manager-actions"
       >
         <ActionButton icon={UploadIcon} label={t('files.upload')} tone="primary" onClick={() => fileInputRef.current?.click()} />
+        {onUploadFolder && (
+          <ActionButton icon={FolderIcon} label={t('files.uploadFolder')} onClick={() => folderInputRef.current?.click()} />
+        )}
         <ActionButton icon={FolderPlusIcon} label={t('files.newFolder')} onClick={() => setDialog({ type: 'folder', value: '' })} />
         {clipboard && (
           <>
@@ -160,6 +167,21 @@ export default function FileManagerActions({
             if (files.length) onUpload(files)
           }}
         />
+        {onUploadFolder && (
+          <input
+            ref={folderInputRef}
+            type="file"
+            multiple
+            hidden
+            data-testid="file-manager-upload-folder-input"
+            {...({ webkitdirectory: '', directory: '' } as InputHTMLAttributes<HTMLInputElement>)}
+            onChange={(event) => {
+              const files = Array.from(event.target.files ?? [])
+              event.target.value = ''
+              if (files.length) onUploadFolder(files)
+            }}
+          />
+        )}
       </div>
 
       {dialog && (

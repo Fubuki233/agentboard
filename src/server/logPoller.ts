@@ -373,6 +373,7 @@ export class LogPoller {
       const orphanCandidates: OrphanCandidate[] = []
       const orphanRecords: typeof dormantSessions = []
       for (const record of dormantSessions) {
+        if (record.agentType === 'agy') continue
         if (!canAttemptDormantRematch(record)) continue
         const logFilePath = record.logFilePath
         if (!logFilePath) continue
@@ -1098,6 +1099,7 @@ export class LogPoller {
       if (this.startupLastMessageBackfillPending) {
         for (const record of sessionRecords) {
           if (!record.currentWindow) continue
+          if (record.agentType === 'agy') continue
           if (
             record.lastUserMessage &&
             !isToolNotificationText(record.lastUserMessage)

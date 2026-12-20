@@ -19,13 +19,19 @@ import {
   copyEntries,
   createFolder,
   deleteEntry,
-  downloadUrl,
   listDirectory,
   moveEntries,
   renameEntry,
   type FileApiContext,
 } from '../../lib/fileManagerApi'
-import { startUpload, subscribeUploadSettled } from '../../stores/uploadStore'
+import { startUpload, subscribeFolderChanged, subscribeUploadSettled } from '../../stores/uploadStore'
+import { startDownload } from '../../stores/downloadStore'
+import {
+  resolveCapturedDrop,
+  uploadNodesFromFiles,
+  uploadTreeNodes,
+  type CapturedDrop,
+} from '../../lib/uploadEntries'
 import { copyText } from '../../utils/copyText'
 import { useAppTranslation } from '../../i18n/useAppTranslation'
 import { ExplorerCache } from './explorerCache'
@@ -111,12 +117,22 @@ export function useExplorerTree(ctx: FileApiContext, root: string, openPreview: 
   })
   treeRef.current = tree
 
-  // Show uploads (including new empty files) in folders this tree has listed.
-  useEffect(() => subscribeUploadSettled((item, uploadError) => {
-    if (uploadError || item.sessionId !== ctx.sessionId) return
-    // Dropping on a folder expands it, so its first listing can still be in flight here.
-    cache.refreshIfListed(item.parent)
-  }), [cache, ctx.sessionId])
+  // Show uploads (including new empty files and created folders) in folders this tree has listed.
+  useEffect(() => {
+    const offUpload = subscribeUploadSettled((item, uploadError) => {
+      if (uploadError || item.sessionId !== ctx.sessionId) return
+      // Dropping on a folder expands it, so its first listing can still be in flight here.
+      cache.refreshIfListed(item.parent)
+    })
+    const offFolder = subscribeFolderChanged((sessionId, parent) => {
+      if (sessionId !== ctx.sessionId) return
+      cache.refreshIfListed(parent)
+    })
+    return () => {
+      offUpload()
+      offFolder()
+    }
+  }, [cache, ctx.sessionId])
 
   const entry = (path: string) => cache.entry(path)
   const isFolder = (path: string) => entry(path).kind === 'directory'
@@ -282,9 +298,19 @@ export function useExplorerTree(ctx: FileApiContext, root: string, openPreview: 
   }
 
   function uploadInto(files: File[], target: string) {
+    const nodes = uploadNodesFromFiles(files)
+    if (!nodes.length) return
     expand(target)
     // Progress and failures show in the page's upload tray.
-    for (const file of files) void startUpload(ctx, target, file).catch(() => {})
+    void uploadTreeNodes(ctx, target, nodes, { mode: 'merge' })
+  }
+
+  function uploadDrop(captured: CapturedDrop, target: string) {
+    if (!captured.entries.length && !captured.files.length) return
+    expand(target)
+    void resolveCapturedDrop(captured).then((nodes) => {
+      if (nodes.length) return uploadTreeNodes(ctx, target, nodes, { mode: 'merge' })
+    })
   }
 
   function copyPaths(paths: string[], relative: boolean) {
@@ -293,10 +319,7 @@ export function useExplorerTree(ctx: FileApiContext, root: string, openPreview: 
 
   function download(paths: string[]) {
     for (const path of paths.filter((item) => !isFolder(item))) {
-      const link = document.createElement('a')
-      link.href = downloadUrl(ctx, path)
-      link.download = entry(path).name
-      link.click()
+      void startDownload(ctx, path, entry(path).name).catch(() => {})
     }
   }
 
@@ -330,6 +353,7 @@ export function useExplorerTree(ctx: FileApiContext, root: string, openPreview: 
     copy,
     paste,
     uploadInto,
+    uploadDrop,
     copyPaths,
     download,
     refresh,

@@ -98,9 +98,43 @@ describe('file manager formatting', () => {
       .toBe('/project/images/demo.png')
     expect(resolveMarkdownAssetPath('/project/README.md', 'assets/hero%20image.png'))
       .toBe('/project/assets/hero image.png')
+    expect(resolveMarkdownAssetPath('/project/README.md', 'file:///home/zyh/pic.jpg'))
+      .toBe('/home/zyh/pic.jpg')
     expect(resolveMarkdownAssetPath('/project/README.md', 'https://example.com/badge.svg'))
       .toBeNull()
     expect(resolveMarkdownAssetPath('/project/README.md', 'data:image/png;base64,abc'))
       .toBeNull()
+  })
+
+  test('renders Antigravity carousel blocks, file:// images, remote images, and GitHub alerts', () => {
+    const md = [
+      '````carousel',
+      '![方案 A](/home/zyh/a.jpg)',
+      '<!-- slide -->',
+      '![方案 B](file:///home/zyh/b.jpg)',
+      '````',
+      '',
+      '![Remote](https://example.com/pic.png)',
+      '',
+      '> [!WARNING]',
+      '> Watch out for this.',
+    ].join('\n')
+
+    const html = renderToStaticMarkup(createElement(MarkdownDocumentContent, {
+      content: md,
+      resolveImageUrl: (src) => {
+        const asset = resolveMarkdownAssetPath('/home/zyh/doc.md', src)
+        return asset ? `/api/files/preview?path=${encodeURIComponent(asset)}` : null
+      },
+      onImageOpen: () => {},
+    }))
+
+    expect(html).toContain('data-testid="markdown-carousel"')
+    expect(html).toContain('/api/files/preview?path=%2Fhome%2Fzyh%2Fa.jpg')
+    expect(html).toContain('<figcaption')
+    expect(html).toContain('1 / 2')
+    expect(html).toContain('https://example.com/pic.png')
+    expect(html).toContain('data-alert="warning"')
+    expect(html).toContain('Watch out for this.')
   })
 })

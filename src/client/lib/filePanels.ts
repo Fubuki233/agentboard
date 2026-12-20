@@ -7,9 +7,29 @@
 export const MAX_PANES = 9
 
 const FILE_PANEL_PREFIX = 'file:'
+const PREVIEW_PANEL_PREFIX = 'preview:'
+const CHAT_PANEL_PREFIX = 'chat:'
 
 /** The docked file explorer: one panel that can sit at either edge or among the tabs. */
 export const EXPLORER_PANEL_ID = 'explorer'
+/** The docked ports panel: lists forwarded and auto-detected local ports. */
+export const PORTS_PANEL_ID = 'ports'
+
+export function previewPanelId(port: number): string {
+  return `${PREVIEW_PANEL_PREFIX}${port}`
+}
+
+export function parsePreviewPanelId(id: string): number | null {
+  if (!id.startsWith(PREVIEW_PANEL_PREFIX)) return null
+  const raw = id.slice(PREVIEW_PANEL_PREFIX.length)
+  if (!/^\d{1,5}$/.test(raw)) return null
+  const port = Number(raw)
+  return Number.isInteger(port) && port >= 1 && port <= 65535 ? port : null
+}
+
+export function isPreviewPanelId(id: string): boolean {
+  return parsePreviewPanelId(id) !== null
+}
 
 export function filePanelId(sessionId: string, path: string): string {
   return `${FILE_PANEL_PREFIX}${JSON.stringify([sessionId, path])}`
@@ -27,13 +47,38 @@ export function parseFilePanelId(id: string): { sessionId: string; path: string 
   }
 }
 
+export function chatPanelId(chatId: string): string {
+  return `${CHAT_PANEL_PREFIX}${chatId}`
+}
+
+export function parseChatPanelId(id: string): string | null {
+  if (!id.startsWith(CHAT_PANEL_PREFIX)) return null
+  const chatId = id.slice(CHAT_PANEL_PREFIX.length)
+  return chatId.length > 0 ? chatId : null
+}
+
+export function isChatPanelId(id: string): boolean {
+  return parseChatPanelId(id) !== null
+}
+
 export function isFilePanelId(id: string): boolean {
   return parseFilePanelId(id) !== null
 }
 
-/** Panels that are not sessions: file tabs and the explorer. */
+/** Panels that are not terminal sessions: file tabs, preview tabs, chat tabs, explorer and ports. */
 export function isToolPanelId(id: string): boolean {
-  return id === EXPLORER_PANEL_ID || isFilePanelId(id)
+  return (
+    id === EXPLORER_PANEL_ID ||
+    id === PORTS_PANEL_ID ||
+    isFilePanelId(id) ||
+    isPreviewPanelId(id) ||
+    isChatPanelId(id)
+  )
+}
+
+/** Edge tool panels that should not receive new terminal/file/preview content tabs. */
+export function isSidebarToolPanelId(id: string): boolean {
+  return id === EXPLORER_PANEL_ID || id === PORTS_PANEL_ID
 }
 
 /** Terminals are capped at MAX_PANES; file tabs and the explorer are not counted. */
@@ -48,9 +93,16 @@ export function terminalPaneCount(ids: readonly string[]): number {
 export function keepPanes(ids: readonly string[], validIds: ReadonlySet<string>): string[] {
   let terminals = 0
   return ids.filter((id) => {
-    if (id === EXPLORER_PANEL_ID) return true
+    if (
+      id === EXPLORER_PANEL_ID ||
+      id === PORTS_PANEL_ID ||
+      isPreviewPanelId(id) ||
+      isChatPanelId(id)
+    ) {
+      return true
+    }
     const file = parseFilePanelId(id)
-    if (file) return validIds.has(file.sessionId)
+    if (file) return isChatPanelId(file.sessionId) || validIds.has(file.sessionId)
     if (!validIds.has(id) || terminals >= MAX_PANES) return false
     terminals += 1
     return true
@@ -98,9 +150,9 @@ export interface GroupSummary {
  * every group is explorer-only (or there are none); open beside the explorer then.
  */
 export function pickContentGroup(groups: readonly GroupSummary[], activeGroupId: string | null): string | null {
-  const explorerOnly = (group: GroupSummary) =>
-    group.panelIds.length > 0 && group.panelIds.every((id) => id === EXPLORER_PANEL_ID)
+  const sidebarOnly = (group: GroupSummary) =>
+    group.panelIds.length > 0 && group.panelIds.every((id) => isSidebarToolPanelId(id))
   const active = groups.find((group) => group.id === activeGroupId)
-  if (active && !explorerOnly(active)) return active.id
-  return groups.find((group) => !explorerOnly(group))?.id ?? null
+  if (active && !sidebarOnly(active)) return active.id
+  return groups.find((group) => !sidebarOnly(group))?.id ?? null
 }

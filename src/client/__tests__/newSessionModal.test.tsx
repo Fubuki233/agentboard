@@ -1,6 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
 import NewSessionModal from '../components/NewSessionModal'
+import { clearClientQuotaCache } from '../components/SubscriptionQuotaPreview'
 import { DEFAULT_PRESETS } from '../stores/settingsStore'
 
 const globalAny = globalThis as typeof globalThis & {
@@ -12,6 +13,7 @@ const originalWindow = globalAny.window
 const originalDocument = globalAny.document
 
 afterEach(() => {
+  clearClientQuotaCache()
   globalAny.window = originalWindow
   globalAny.document = originalDocument
 })
@@ -236,5 +238,130 @@ describe('NewSessionModal component', () => {
     act(() => {
       renderer.unmount()
     })
+  })
+
+  test('offers agy preset and previews claude, codex, and agy subscription quotas', async () => {
+    setupDom()
+    const originalFetch = globalThis.fetch
+    const requestedUrls: string[] = []
+    globalThis.fetch = (async (input: string | URL | Request) => {
+      const url = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
+      requestedUrls.push(url)
+      return new Response(
+        JSON.stringify({
+          systemUser: 'alice',
+          fetchedAt: '2026-11-30T12:00:00.000Z',
+          providers: {
+            claude: {
+              provider: 'claude',
+              status: 'ok',
+              plan: 'Max',
+              windows: [
+                { id: 'five_hour', label: '5h', usedPercent: 25, remainingPercent: 75, resetsAt: null },
+              ],
+              fetchedAt: '2026-11-30T12:00:00.000Z',
+            },
+            codex: {
+              provider: 'codex',
+              status: 'ok',
+              plan: 'Pro',
+              windows: [
+                { id: 'primary_window', label: '5h', usedPercent: 10, remainingPercent: 90, resetsAt: null },
+              ],
+              fetchedAt: '2026-11-30T12:00:00.000Z',
+            },
+            agy: {
+              provider: 'agy',
+              status: 'ok',
+              plan: 'Ultra',
+              windows: [
+                { id: 'gemini_pro', label: 'Gemini Pro', usedPercent: 40, remainingPercent: 60, resetsAt: null },
+              ],
+              fetchedAt: '2026-11-30T12:00:00.000Z',
+            },
+          },
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      )
+    }) as typeof fetch
+
+    try {
+      const created: Array<{ command?: string }> = []
+      let renderer!: TestRenderer.ReactTestRenderer
+
+      await act(async () => {
+        renderer = TestRenderer.create(
+          <NewSessionModal
+            isOpen
+            onClose={() => {}}
+            onCreate={(_path, _name, command) => {
+              created.push({ command })
+            }}
+            defaultProjectDir="/base"
+            commandPresets={DEFAULT_PRESETS}
+            defaultPresetId="claude"
+            systemUser="alice"
+          />
+        )
+        await Promise.resolve()
+      })
+
+      expect(requestedUrls[0]).toBe('/api/subscription-quotas?systemUser=alice')
+      expect(renderer.root.findByProps({ 'data-testid': 'quota-card-claude' })).toBeTruthy()
+      expect(renderer.root.findByProps({ 'data-testid': 'quota-card-codex' })).toBeTruthy()
+      const agyCard = renderer.root.findByProps({ 'data-testid': 'quota-card-agy' })
+      expect(agyCard).toBeTruthy()
+
+      // Clicking the Agy quota card selects the Agy preset
+      act(() => {
+        agyCard.props.onClick()
+      })
+      act(() => {
+        renderer.root.findByType('form').props.onSubmit({ preventDefault: () => {} })
+      })
+      expect(created).toEqual([{ command: 'agy' }])
+
+      // Reopening modal within 10 minutes should reuse client cache without fetching again
+      await act(async () => {
+        renderer.update(
+          <NewSessionModal
+            isOpen={false}
+            onClose={() => {}}
+            onCreate={() => {}}
+            defaultProjectDir="/base"
+            commandPresets={DEFAULT_PRESETS}
+            defaultPresetId="claude"
+            systemUser="alice"
+          />
+        )
+        renderer.update(
+          <NewSessionModal
+            isOpen
+            onClose={() => {}}
+            onCreate={() => {}}
+            defaultProjectDir="/base"
+            commandPresets={DEFAULT_PRESETS}
+            defaultPresetId="claude"
+            systemUser="alice"
+          />
+        )
+        await Promise.resolve()
+      })
+      expect(requestedUrls.length).toBe(1)
+
+      // Refresh button triggers force refresh
+      const refreshBtn = renderer.root.findByProps({ 'data-testid': 'quota-refresh-button' })
+      await act(async () => {
+        refreshBtn.props.onClick()
+        await Promise.resolve()
+      })
+      expect(requestedUrls[1]).toBe('/api/subscription-quotas?systemUser=alice&refresh=1')
+
+      act(() => {
+        renderer.unmount()
+      })
+    } finally {
+      globalThis.fetch = originalFetch
+    }
   })
 })

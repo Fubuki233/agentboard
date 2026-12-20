@@ -7,7 +7,7 @@
 import { useState, useRef, useEffect } from 'react'
 import type { TouchEvent as ReactTouchEvent } from 'react'
 import type { AgentType, Session } from '@shared/types'
-import { CornerDownLeftIcon } from '@untitledui-icons/react/line'
+import { Attachment01Icon, CornerDownLeftIcon } from '@untitledui-icons/react/line'
 import DPad from './DPad'
 import NumPad from './NumPad'
 import { isIOSDevice } from '../utils/device'
@@ -40,6 +40,8 @@ interface TerminalControlsProps {
   onEnterTextMode?: () => void
   /** Open a natively selectable text view of the terminal (touch copy). */
   onSelectText?: () => void
+  /** Upload images or files from the device and inject their paths into the terminal. */
+  onUploadFiles?: (files: File[]) => Promise<void> | void
 }
 
 interface ControlKey {
@@ -177,12 +179,14 @@ export default function TerminalControls({
   isKeyboardVisible,
   onEnterTextMode,
   onSelectText,
+  onUploadFiles,
 }: TerminalControlsProps) {
   const { t } = useAppTranslation()
   const [showPasteInput, setShowPasteInput] = useState(false)
   const [pasteValue, setPasteValue] = useState('')
   const [pasteError, setPasteError] = useState<string | null>(null)
   const [isUploading, setIsUploading] = useState(false)
+  const [isUploadingFiles, setIsUploadingFiles] = useState(false)
   const [ctrlActive, setCtrlActive] = useState(false)
   const pasteInputRef = useRef<HTMLTextAreaElement>(null)
   const pasteZoneRef = useRef<HTMLDivElement>(null)
@@ -202,6 +206,7 @@ export default function TerminalControls({
     const handleTouchStartCapture = (event: TouchEvent) => {
       if (disabled) return
       if (!controls.contains(event.target as Node)) return
+      if ((event.target as HTMLElement | null)?.closest?.('[data-allow-native-touch="true"]')) return
       if (isKeyboardVisible?.()) {
         event.preventDefault()
       }
@@ -594,6 +599,47 @@ export default function TerminalControls({
             {control.label}
           </button>
         ))}
+        {/* Upload image or file button (native photo/file picker on mobile) */}
+        {onUploadFiles && (
+          <label
+            data-testid="terminal-upload-button"
+            data-allow-native-touch="true"
+            aria-label="上传图片或文件"
+            title="上传图片或文件"
+            className={`
+              terminal-key
+              flex items-center justify-center
+              h-[44px] w-full min-w-0 p-0
+              text-sm font-medium
+              bg-surface border border-border rounded-md
+              active:bg-hover active:scale-95
+              transition-transform duration-75
+              select-none touch-manipulation cursor-pointer
+              ${isUploadingFiles ? 'border-accent/50 bg-accent/15 text-accent animate-pulse' : 'text-secondary'}
+              ${disabled || isUploadingFiles ? 'opacity-50 pointer-events-none' : ''}
+            `}
+          >
+            <input
+              type="file"
+              multiple
+              disabled={disabled || isUploadingFiles}
+              data-testid="terminal-file-input"
+              data-allow-native-touch="true"
+              className="sr-only"
+              onChange={(event) => {
+                const picked = Array.from(event.target.files ?? [])
+                event.target.value = ''
+                if (picked.length === 0 || isUploadingFiles) return
+                triggerHaptic()
+                setIsUploadingFiles(true)
+                void Promise.resolve(onUploadFiles(picked)).finally(() => {
+                  setIsUploadingFiles(false)
+                })
+              }}
+            />
+            <Attachment01Icon className="h-[18px] w-[18px]" />
+          </label>
+        )}
         {/* Paste button */}
         <button
           type="button"

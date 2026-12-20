@@ -10,10 +10,12 @@ export interface StagedDestination {
   path: string
   name: string
   size: number
+  onConflict?: 'fail' | 'rename'
 }
 
-// Writes the staged stream to its destination; throws on conflict or a short body.
-export type StagedWriter = (stream: ReadableStream<Uint8Array>, size: number) => Promise<void>
+// Writes the staged stream to its destination and returns the saved file name;
+// throws on conflict or a short body.
+export type StagedWriter = (stream: ReadableStream<Uint8Array>, size: number) => Promise<string | void>
 
 export type FailureDescriber = (error: unknown) => { error: string; message: string }
 
@@ -85,8 +87,8 @@ export class StagedUploads {
           controller.enqueue(chunk)
         },
       }))
-      await write(counted, size)
-      entry.status = { state: 'done', name }
+      const writtenName = (await write(counted, size)) || name
+      entry.status = { state: 'done', name: writtenName }
     } catch (error) {
       entry.status = { state: 'failed', ...this.describeFailure(error) }
     } finally {

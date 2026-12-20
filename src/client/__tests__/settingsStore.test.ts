@@ -464,7 +464,7 @@ describe('settings persistence migration', () => {
 
   test('runs the hibernating/history expansion rename for v5 persisted state', async () => {
     const options = useSettingsStore.persist.getOptions()
-    expect(options.version).toBe(13)
+    expect(options.version).toBe(15)
     if (!options.migrate) {
       throw new Error('Expected settings migration to be configured')
     }

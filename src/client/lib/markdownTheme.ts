@@ -32,7 +32,14 @@ const OVERRIDES = [
 let installed = false
 
 export function installMarkdownTheme(): void {
-  if (installed || typeof document === 'undefined') return
+  if (
+    installed ||
+    typeof document === 'undefined' ||
+    typeof document.createElement !== 'function' ||
+    !document.head
+  ) {
+    return
+  }
   installed = true
   const style = document.createElement('style')
   style.dataset.markdownTheme = 'github'

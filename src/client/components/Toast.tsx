@@ -40,6 +40,15 @@ function ToastItem({ toast }: { toast: BaseToast.Root.ToastObject }) {
             {toast.description}
           </BaseToast.Description>
         )}
+        {toast.actionProps && (
+          <BaseToast.Action
+            {...toast.actionProps}
+            className={cn(
+              'mt-2 inline-flex items-center rounded border border-border bg-surface px-2 py-1 text-xs font-medium text-primary transition-colors hover:bg-hover hover:text-accent',
+              toast.actionProps.className
+            )}
+          />
+        )}
       </div>
       <BaseToast.Close
         className="shrink-0 text-muted hover:text-primary transition-colors"
@@ -79,8 +88,11 @@ function ToastList() {
 export function ToastViewport() {
   return (
     <BaseToast.Provider timeout={DEFAULT_TIMEOUT} toastManager={toastManager}>
-      <ToastList />
-      <BaseToast.Viewport className="fixed bottom-4 right-4 z-[100] flex flex-col gap-2" />
+      <BaseToast.Portal>
+        <BaseToast.Viewport className="fixed bottom-4 right-4 z-[100] flex flex-col gap-2">
+          <ToastList />
+        </BaseToast.Viewport>
+      </BaseToast.Portal>
     </BaseToast.Provider>
   )
 }

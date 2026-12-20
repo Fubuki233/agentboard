@@ -2,6 +2,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { isValidSystemUsername, parseSystemUsers } from './systemUsers'
 import { HISTORY_MAX_AGE_DEFAULT_HOURS } from '../shared/types'
+import { parsePortProxyDomains } from './portForward/config'
 
 const terminalModeRaw = process.env.TERMINAL_MODE
 const terminalMode =
@@ -240,6 +241,17 @@ const backendServerUrls = parseBackendServerUrls(
   process.env.AGENTBOARD_SERVER_URLS || process.env.AGENTBOARD_DEFAULT_URLS
 )
 
+const portProxyDomains = parsePortProxyDomains(
+  process.env.AGENTBOARD_PORT_PROXY_DOMAINS || process.env.AGENTBOARD_PORT_PROXY_DOMAIN
+)
+const portProxyAuth =
+  process.env.AGENTBOARD_PORT_PROXY_AUTH === 'true' ||
+  process.env.AGENTBOARD_PORT_PROXY_AUTH === '1'
+const portScanIntervalMsRaw = Number(process.env.AGENTBOARD_PORT_SCAN_MS)
+const portScanIntervalMs = Number.isFinite(portScanIntervalMsRaw) && portScanIntervalMsRaw >= 0
+  ? Math.floor(portScanIntervalMsRaw)
+  : 3000
+
 export const config = {
   port: Number(process.env.PORT) || 4040,
   hostname: resolveBindHostname(),
@@ -305,6 +317,9 @@ export const config = {
   authAllowedHosts,
   authAllowedOrigins,
   backendServerUrls,
+  portProxyDomains,
+  portProxyAuth,
+  portScanIntervalMs,
   logPollIntervalMs,
   logPollMax,
   rgThreads,
@@ -316,6 +331,7 @@ export const config = {
   claudeResumeCmd: process.env.CLAUDE_RESUME_CMD || 'claude --resume {sessionId}',
   codexResumeCmd: process.env.CODEX_RESUME_CMD || 'codex resume {sessionId}',
   piResumeCmd: process.env.PI_RESUME_CMD || 'pi --session {logFilePath}',
+  agyResumeCmd: process.env.AGY_RESUME_CMD || 'agy --conversation {sessionId}',
   enterRefreshDelayMs,
   workingGracePeriodMs,
   historySessionMaxAgeHours,

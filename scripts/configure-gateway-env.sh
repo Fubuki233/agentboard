@@ -31,8 +31,10 @@ set_env_value() {
 set_env_value AGENTBOARD_SERVER_URLS \
   'https://agentboard.zyh111.icu:8443,https://www.zyh111.icu:8443/agentboard'
 set_env_value AGENTBOARD_ALLOWED_HOSTS \
-  'agentboard.zyh111.icu,www.zyh111.icu,192.168.100.121,192.168.100.123,WIN-99IUJVKN3H3'
+  'agentboard.zyh111.icu,www.zyh111.icu,oversea.zyh111.icu,192.168.100.121,192.168.100.123,WIN-99IUJVKN3H3'
 set_env_value AGENTBOARD_ALLOWED_ORIGINS \
-  'https://agentboard.zyh111.icu,https://agentboard.zyh111.icu:8443,https://www.zyh111.icu,https://www.zyh111.icu:8443'
+  'https://agentboard.zyh111.icu,https://agentboard.zyh111.icu:8443,https://www.zyh111.icu,https://www.zyh111.icu:8443,https://oversea.zyh111.icu,https://oversea.zyh111.icu:8443'
+set_env_value AGENTBOARD_PORT_PROXY_DOMAINS \
+  'agentboard.zyh111.icu=p.zyh111.icu,www.zyh111.icu=p.zyh111.icu,oversea.zyh111.icu=oversea.zyh111.icu,p.zyh111.icu'
 
 echo "Agentboard gateway origins are configured."

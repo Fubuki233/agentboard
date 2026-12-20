@@ -16,6 +16,8 @@ import PathDropHint from './PathDropHint'
 import TerminalScrollbar from './TerminalScrollbar'
 import { useTerminalPathDrop } from '../hooks/useTerminalPathDrop'
 import { useFileViewer } from '../hooks/useFileViewer'
+import { useSpeechEnabled } from '../hooks/useVoiceInput'
+import VoiceFloatingButton from './VoiceFloatingButton'
 
 interface TerminalPaneProps {
   session: Session
@@ -82,10 +84,26 @@ export default function TerminalPane({ session, isSelected, systemUser }: Termin
     if (isSelected) terminalRef.current?.focus()
   }, [isSelected, terminalRef])
 
+  const resolvedSystemUser = session.systemUser || systemUser
   const canType = session.remote !== true || remoteAllowAttach
-  const { isPathOver, pathDropProps } = useTerminalPathDrop(
-    canType ? (data) => connection.sendMessage({ type: 'terminal-input', sessionId: session.id, data }) : null,
-    () => terminalRef.current?.focus()
+  const speechEnabled = useSpeechEnabled()
+  // Dictation types into the agent's input as it is recognised; the user still presses Enter.
+  const typeDictation = useCallback(
+    (data: string) => sendPaneMessage({ type: 'terminal-input', sessionId: session.id, data }),
+    [sendPaneMessage, session.id]
+  )
+  const { isPathOver, dropKind, pathDropProps } = useTerminalPathDrop(
+    canType
+      ? (data) => {
+          setTmuxCopyMode(false)
+          terminalRef.current?.scrollToBottom()
+          connection.sendMessage({ type: 'terminal-paste', sessionId: session.id, data, exitCopyMode: true })
+        }
+      : null,
+    () => terminalRef.current?.focus(),
+    canType && session.projectPath.trim() && resolvedSystemUser.trim()
+      ? { ctx: { sessionId: session.id, systemUser: resolvedSystemUser }, projectPath: session.projectPath }
+      : null
   )
 
   const column = getBoardColumn(session.status, isUnread, session.backgroundOnly)
@@ -102,7 +120,7 @@ export default function TerminalPane({ session, isSelected, systemUser }: Termin
       style={{ backgroundColor: theme.background }}
     >
       <div className="relative min-h-0 flex-1" {...pathDropProps}>
-        {isPathOver && <PathDropHint />}
+        {isPathOver && <PathDropHint mode={dropKind ?? 'path'} />}
         <div
           ref={containerRef}
           className="agentboard-terminal absolute inset-0"
@@ -115,6 +133,15 @@ export default function TerminalPane({ session, isSelected, systemUser }: Termin
             enabled={connection.connectionStatus === 'connected' && isInputReady}
             sendMessage={connection.sendMessage}
             metrics={scrollback}
+          />
+        )}
+        {canType && speechEnabled && (
+          <VoiceFloatingButton
+            key={session.id}
+            terminalRef={terminalRef}
+            containerRef={containerRef}
+            onInput={typeDictation}
+            disabled={connection.connectionStatus !== 'connected' || !isInputReady}
           />
         )}
         {!canType && (

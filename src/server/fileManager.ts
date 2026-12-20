@@ -3,13 +3,15 @@ import fs from 'node:fs/promises'
 import os from 'node:os'
 import type { Context, Hono } from 'hono'
 import type { ManagedFileEntry, ManagedFileListing, Session } from '../shared/types'
-import { describeFilePreview } from '../shared/filePreview'
+import { describeFilePreview, renderContentType } from '../shared/filePreview'
 import { shellQuote } from './shellQuote'
 import { REMOTE_REFERENCE_SEARCH_PY, searchFileReference } from './fileReferenceSearch'
 import { REMOTE_TRANSFER_PY, TransferError, transferLocal, type TransferMode } from './fileTransfer'
 import { STAGED_UPLOAD_MAX_BYTES, STAGED_UPLOAD_MIN_BYTES } from '../shared/stagedUpload'
+import { STAGED_DOWNLOAD_MAX_BYTES, STAGED_DOWNLOAD_MIN_BYTES } from '../shared/stagedDownload'
 import type { UploadStagingStore } from './uploadStaging'
 import { StagedUploads } from './stagedUploads'
+import { StagedDownloads } from './stagedDownloads'
 
 const MAX_FILE_ENTRIES = 500
 const MAX_TRANSFER_ITEMS = 1000
@@ -86,6 +88,16 @@ ${REMOTE_TRANSFER_PY}
 def valid_name(value):
     return bool(value) and value not in (".", "..") and "/" not in value and "\\" not in value and len(value.encode("utf-8")) <= 255
 
+def unique_conflict_name(name, is_dir, attempt):
+    dot = -1 if is_dir else name.rfind(".")
+    stem, ext = (name[:dot], name[dot:]) if dot > 0 else (name, "")
+    suffix = "-" + str(attempt + 1)
+    max_stem = max(1, 255 - len(suffix.encode("utf-8")) - len(ext.encode("utf-8")))
+    encoded = stem.encode("utf-8")
+    if len(encoded) > max_stem:
+        stem = encoded[:max_stem].decode("utf-8", "ignore")
+    return stem + suffix + ext
+
 try:
     root = existing(root)
     if action == "resolve" and not os.path.lexists(os.path.join(root, os.path.expanduser(requested_path))):
@@ -116,13 +128,37 @@ try:
         print(json.dumps({"root": root, "path": target, "parent": parent, "entries": rows[:${MAX_FILE_ENTRIES}], "truncated": truncated}))
     elif action == "mkdir":
         name = sys.argv[4] if len(sys.argv) > 4 else ""
-        if not os.path.isdir(target) or not valid_name(name):
+        on_conflict = sys.argv[5] if len(sys.argv) > 5 else "fail"
+        if not os.path.isdir(target) or not valid_name(name) or on_conflict not in ("fail", "existOk", "rename"):
             fail("invalid_request", "Invalid folder name", 2)
-        destination = os.path.join(target, name)
-        if os.path.lexists(destination):
-            fail("conflict", "A file or folder with that name already exists", 5)
-        os.mkdir(destination)
-        print(json.dumps({"ok": True}))
+        if on_conflict == "rename":
+            created = False
+            chosen = None
+            destination = None
+            for attempt in range(1000):
+                candidate = name if attempt == 0 else unique_conflict_name(name, True, attempt)
+                candidate_path = os.path.join(target, candidate)
+                try:
+                    os.mkdir(candidate_path)
+                    chosen = candidate
+                    destination = candidate_path
+                    created = True
+                    break
+                except FileExistsError:
+                    continue
+            if not created:
+                fail("conflict", "A file or folder with that name already exists", 5)
+            print(json.dumps({"ok": True, "created": True, "name": chosen, "path": destination}))
+        else:
+            destination = os.path.join(target, name)
+            try:
+                os.mkdir(destination)
+                print(json.dumps({"ok": True, "created": True, "name": name, "path": destination}))
+            except FileExistsError:
+                if on_conflict == "existOk" and os.path.isdir(destination):
+                    print(json.dumps({"ok": True, "created": False, "name": name, "path": destination}))
+                else:
+                    fail("conflict", "A file or folder with that name already exists", 5)
     elif action == "rename":
         name = sys.argv[4] if len(sys.argv) > 4 else ""
         if protected(target) or not valid_name(name):
@@ -145,15 +181,30 @@ try:
         print(json.dumps({"path": transfer(action, target, destination)}))
     elif action == "upload":
         name = sys.argv[4] if len(sys.argv) > 4 else ""
-        if not os.path.isdir(target) or not valid_name(name):
-            fail("invalid_request", "Invalid upload destination", 2)
-        destination = os.path.join(target, name)
-        if os.path.lexists(destination):
-            fail("conflict", "A file or folder with that name already exists", 5)
         expected = int(sys.argv[5]) if len(sys.argv) > 5 else -1
+        on_conflict = sys.argv[6] if len(sys.argv) > 6 else "fail"
+        if not os.path.isdir(target) or not valid_name(name) or on_conflict not in ("fail", "rename"):
+            fail("invalid_request", "Invalid upload destination", 2)
+        chosen = None
+        destination = None
+        output = None
+        max_attempts = 1000 if on_conflict == "rename" else 1
+        for attempt in range(max_attempts):
+            candidate = name if attempt == 0 else unique_conflict_name(name, False, attempt)
+            candidate_path = os.path.join(target, candidate)
+            try:
+                output = open(candidate_path, "xb")
+                chosen = candidate
+                destination = candidate_path
+                break
+            except FileExistsError:
+                if on_conflict != "rename":
+                    fail("conflict", "A file or folder with that name already exists", 5)
+        if output is None:
+            fail("conflict", "A file or folder with that name already exists", 5)
         written = 0
         try:
-            with open(destination, "xb") as output:
+            with output:
                 while True:
                     chunk = sys.stdin.buffer.read(1048576)
                     if not chunk:
@@ -169,7 +220,7 @@ try:
         if expected >= 0 and written != expected:
             os.unlink(destination)
             fail("invalid_request", "Upload was interrupted", 2)
-        print(json.dumps({"ok": True}))
+        print(json.dumps({"ok": True, "name": chosen, "path": destination}))
     elif action == "resolve":
         if not os.path.isfile(target) and not os.path.isdir(target):
             fail("not_found", "Path is not a file or folder", 4)
@@ -335,9 +386,9 @@ function runRemote(
   action: string,
   root: string,
   requestedPath: string,
-  name?: string
+  ...extraArgs: string[]
 ): Promise<RemoteResult> {
-  return collectRemote(spawnRemote(target, [action, root, requestedPath, ...(name ? [name] : [])]), REMOTE_TIMEOUT_MS)
+  return collectRemote(spawnRemote(target, [action, root, requestedPath, ...extraArgs]), REMOTE_TIMEOUT_MS)
 }
 
 function parseRemoteJson<T>(result: RemoteResult): T {
@@ -381,12 +432,55 @@ function previewHeaders(
   }
 }
 
-async function localChildPath(target: FileTarget, requestedPath: string, name: string): Promise<string> {
+type FolderConflictPolicy = 'fail' | 'existOk' | 'rename'
+type UploadConflictPolicy = 'fail' | 'rename'
+
+const MAX_RENAME_ATTEMPTS = 1000
+
+function parseFolderConflict(value: unknown): FolderConflictPolicy {
+  if (value === undefined || value === 'fail') return 'fail'
+  if (value === 'existOk' || value === 'rename') return value
+  throw new FileManagerError('invalid_request', 'Invalid conflict policy', 400)
+}
+
+function parseUploadConflict(value: unknown): UploadConflictPolicy {
+  if (value === undefined || value === '' || value === 'fail') return 'fail'
+  if (value === 'rename') return value
+  throw new FileManagerError('invalid_request', 'Invalid conflict policy', 400)
+}
+
+function truncateUtf8(value: string, maxBytes: number): string {
+  if (Buffer.byteLength(value, 'utf8') <= maxBytes) return value
+  let out = ''
+  let used = 0
+  for (const ch of value) {
+    const bytes = Buffer.byteLength(ch, 'utf8')
+    if (used + bytes > maxBytes) break
+    out += ch
+    used += bytes
+  }
+  return out
+}
+
+function uniqueConflictName(name: string, isDirectory: boolean, attempt: number): string {
+  const dot = isDirectory ? -1 : name.lastIndexOf('.')
+  const stem = dot > 0 ? name.slice(0, dot) : name
+  const ext = dot > 0 ? name.slice(dot) : ''
+  const suffix = `-${attempt + 1}`
+  const maxStemBytes = Math.max(1, 255 - Buffer.byteLength(suffix, 'utf8') - Buffer.byteLength(ext, 'utf8'))
+  return `${truncateUtf8(stem, maxStemBytes)}${suffix}${ext}`
+}
+
+async function localParentDir(target: FileTarget, requestedPath: string, name: string): Promise<string> {
   const resolved = await localExisting(target.root, requestedPath)
   if (!validName(name)) throw new FileManagerError('invalid_request', 'Invalid file name', 400)
   const stats = await fs.stat(resolved.path)
   if (!stats.isDirectory()) throw new FileManagerError('not_found', 'Path is not a directory', 404)
-  return path.join(resolved.path, name)
+  return resolved.path
+}
+
+async function localChildPath(target: FileTarget, requestedPath: string, name: string): Promise<string> {
+  return path.join(await localParentDir(target, requestedPath, name), name)
 }
 
 async function* streamChunks(body: ReadableStream<Uint8Array> | null): AsyncGenerator<Uint8Array> {
@@ -406,17 +500,34 @@ async function localUpload(
   requestedPath: string,
   name: string,
   body: ReadableStream<Uint8Array> | null,
-  expectedBytes: number | null
-): Promise<void> {
-  const destination = await localChildPath(target, requestedPath, name)
+  expectedBytes: number | null,
+  onConflict: UploadConflictPolicy = 'fail'
+): Promise<{ name: string; path: string }> {
+  const parentDir = await localParentDir(target, requestedPath, name)
+  let chosenName = ''
+  let destination = ''
+  const maxAttempts = onConflict === 'rename' ? MAX_RENAME_ATTEMPTS : 1
   // Claim the name exclusively first so an existing item is never overwritten.
-  try {
-    await (await fs.open(destination, 'wx')).close()
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-      throw new FileManagerError('conflict', 'A file or folder with that name already exists', 409)
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const candidate = attempt === 0 ? name : uniqueConflictName(name, false, attempt)
+    const candidatePath = path.join(parentDir, candidate)
+    try {
+      await (await fs.open(candidatePath, 'wx')).close()
+      chosenName = candidate
+      destination = candidatePath
+      break
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+        if (onConflict !== 'rename') {
+          throw new FileManagerError('conflict', 'A file or folder with that name already exists', 409)
+        }
+        continue
+      }
+      throw error
     }
-    throw error
+  }
+  if (!destination) {
+    throw new FileManagerError('conflict', 'A file or folder with that name already exists', 409)
   }
   // Bun's FileSink, flushed per chunk, keeps memory flat; Node write streams
   // let the whole body pile up in memory when the disk is slower than the network.
@@ -432,6 +543,7 @@ async function localUpload(
     if (expectedBytes !== null && written !== expectedBytes) {
       throw new FileManagerError('invalid_request', 'Upload was interrupted', 400)
     }
+    return { name: chosenName, path: destination }
   } catch (error) {
     try { await writer.end() } catch {}
     await fs.rm(destination, { force: true })
@@ -439,24 +551,49 @@ async function localUpload(
   }
 }
 
+async function localMkdir(
+  target: FileTarget,
+  requestedPath: string,
+  name: string,
+  onConflict: FolderConflictPolicy = 'fail'
+): Promise<{ created: boolean; name: string; path: string }> {
+  const parentDir = await localParentDir(target, requestedPath, name)
+  if (onConflict === 'rename') {
+    for (let attempt = 0; attempt < MAX_RENAME_ATTEMPTS; attempt++) {
+      const candidate = attempt === 0 ? name : uniqueConflictName(name, true, attempt)
+      const candidatePath = path.join(parentDir, candidate)
+      try {
+        await fs.mkdir(candidatePath)
+        return { created: true, name: candidate, path: candidatePath }
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') continue
+        throw error
+      }
+    }
+    throw new FileManagerError('conflict', 'A file or folder with that name already exists', 409)
+  }
+  const destination = path.join(parentDir, name)
+  try {
+    await fs.mkdir(destination)
+    return { created: true, name, path: destination }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
+      if (onConflict === 'existOk') {
+        const stats = await fs.stat(destination).catch(() => null)
+        if (stats?.isDirectory()) return { created: false, name, path: destination }
+      }
+      throw new FileManagerError('conflict', 'A file or folder with that name already exists', 409)
+    }
+    throw error
+  }
+}
+
 async function localMutation(
   target: FileTarget,
-  action: 'mkdir' | 'rename' | 'delete',
+  action: 'rename' | 'delete',
   requestedPath: string,
   name?: string
 ): Promise<void> {
-  if (action === 'mkdir') {
-    const destination = await localChildPath(target, requestedPath, name ?? '')
-    try {
-      await fs.mkdir(destination)
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') {
-        throw new FileManagerError('conflict', 'A file or folder with that name already exists', 409)
-      }
-      throw error
-    }
-    return
-  }
   const resolved = await localExisting(target.root, requestedPath, false)
   if (resolved.path === resolved.root || parentOf(resolved.path) === null) {
     throw new FileManagerError('forbidden', 'The session or filesystem root cannot be changed', 403)
@@ -553,13 +690,23 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
 
   app.post('/api/files/folders', async (c) => {
     try {
-      const body = await c.req.json<{ sessionId?: string; systemUser?: string; path?: string; name?: string }>()
+      const body = await c.req.json<{
+        sessionId?: string
+        systemUser?: string
+        path?: string
+        name?: string
+        onConflict?: unknown
+      }>()
       const target = resolveTarget(body.sessionId ?? '', body.systemUser ?? '')
       const requestedPath = body.path?.trim() || target.root
       const name = body.name?.trim() || ''
-      if (target.remote) parseRemoteJson(await runRemote(target.remote, 'mkdir', target.root, requestedPath, name))
-      else await localMutation(target, 'mkdir', requestedPath, name)
-      return c.json({ ok: true }, 201)
+      const onConflict = parseFolderConflict(body.onConflict)
+      const result = target.remote
+        ? parseRemoteJson<{ ok: true; created?: boolean; name: string; path: string }>(
+          await runRemote(target.remote, 'mkdir', target.root, requestedPath, name, onConflict)
+        )
+        : await localMkdir(target, requestedPath, name, onConflict)
+      return c.json({ ok: true, name: result.name, path: result.path }, result.created === false ? 200 : 201)
     } catch (error) {
       return respondError(c, error)
     }
@@ -629,14 +776,17 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
     requestedPath: string,
     name: string,
     body: ReadableStream<Uint8Array> | null,
-    expectedBytes: number | null
-  ) => {
+    expectedBytes: number | null,
+    onConflict: UploadConflictPolicy = 'fail'
+  ): Promise<string> => {
     if (target.remote) {
-      const args = ['upload', target.root, requestedPath, name, String(expectedBytes ?? -1)]
-      parseRemoteJson(await collectRemote(spawnRemote(target.remote, args, body ?? undefined)))
-    } else {
-      await localUpload(target, requestedPath, name, body, expectedBytes)
+      const args = ['upload', target.root, requestedPath, name, String(expectedBytes ?? -1), onConflict]
+      const result = parseRemoteJson<{ name?: string }>(
+        await collectRemote(spawnRemote(target.remote, args, body ?? undefined))
+      )
+      return result.name || name
     }
+    return (await localUpload(target, requestedPath, name, body, expectedBytes, onConflict)).name
   }
 
   // The raw request body is the file; metadata rides in the query string so
@@ -646,22 +796,35 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
       const target = resolveTarget(c.req.query('sessionId') ?? '', c.req.query('systemUser') ?? '')
       const requestedPath = c.req.query('path')?.trim() || target.root
       const name = c.req.query('name') ?? ''
+      const onConflict = parseUploadConflict(c.req.query('onConflict'))
       const declaredLength = c.req.header('content-length')
       const expectedBytes = declaredLength && /^\d+$/.test(declaredLength) ? Number(declaredLength) : null
-      await writeUpload(target, requestedPath, name, c.req.raw.body, expectedBytes)
-      return c.json({ ok: true, name }, 201)
+      const savedName = await writeUpload(target, requestedPath, name, c.req.raw.body, expectedBytes, onConflict)
+      return c.json({ ok: true, name: savedName }, 201)
     } catch (error) {
       return respondError(c, error)
     }
   })
 
-  const staged = dependencies.staging
-    ? new StagedUploads(dependencies.staging, (error) => {
-      const managed = error instanceof FileManagerError ? error : null
-      return managed
-        ? { error: managed.code, message: managed.message }
-        : { error: 'internal_error', message: 'File operation failed' }
-    })
+  const describeStagingFailure = (error: unknown) => {
+    const managed = error instanceof FileManagerError ? error : null
+    return managed
+      ? { error: managed.code, message: managed.message }
+      : { error: 'internal_error', message: 'File operation failed' }
+  }
+
+  const stagingStore = dependencies.staging
+  const staged = stagingStore ? new StagedUploads(stagingStore, describeStagingFailure) : null
+  const stagedDownloads = stagingStore?.put && stagingStore?.presignGet
+    ? new StagedDownloads(
+      {
+        put: (key, stream, options) => stagingStore.put!(key, stream, options),
+        presignGet: (key, expiresInSeconds, contentDisposition) =>
+          stagingStore.presignGet!(key, expiresInSeconds, contentDisposition),
+        remove: (key) => stagingStore.remove(key),
+      },
+      describeStagingFailure
+    )
     : null
 
   // Large files skip the server: the browser PUTs them to the bucket with the
@@ -674,6 +837,7 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
       const target = resolveTarget(sessionId, systemUser)
       const requestedPath = (typeof body.path === 'string' ? body.path.trim() : '') || target.root
       const name = typeof body.name === 'string' ? body.name : ''
+      const onConflict = parseUploadConflict(body.onConflict)
       const size = body.size
       if (typeof size !== 'number' || !Number.isSafeInteger(size) || size < 0) {
         throw new FileManagerError('invalid_request', 'Invalid upload size', 400)
@@ -683,13 +847,13 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
         return c.json({ mode: 'direct' })
       }
       // Refuse a taken name before the browser spends minutes sending the file.
-      if (!target.remote) {
+      if (!target.remote && onConflict !== 'rename') {
         const destination = await localChildPath(target, requestedPath, name)
         if (await fs.lstat(destination).then(() => true, () => false)) {
           throw new FileManagerError('conflict', 'A file or folder with that name already exists', 409)
         }
       }
-      const issued = staged.issue({ sessionId, systemUser, path: requestedPath, name, size })
+      const issued = staged.issue({ sessionId, systemUser, path: requestedPath, name, size, onConflict })
       return c.json({ mode: 'staged', ...issued }, 201)
     } catch (error) {
       return respondError(c, error)
@@ -705,7 +869,7 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
       // Re-check access: the session may have ended or changed hands since the ticket.
       const target = resolveTarget(destination.sessionId, destination.systemUser)
       const status = staged.complete(ticket, (stream, size) =>
-        writeUpload(target, destination.path, destination.name, stream, size))
+        writeUpload(target, destination.path, destination.name, stream, size, destination.onConflict ?? 'fail'))
       if (!status) throw new FileManagerError('not_found', 'Upload expired', 404)
       return c.json(status, 202)
     } catch (error) {
@@ -752,6 +916,83 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
     } catch (error) {
       return respondError(c, error)
     }
+  })
+
+  // Large downloads stage through object storage: the server uploads the file to
+  // the bucket and hands the browser a presigned GET URL so downloads skip the slow tunnel.
+  app.post('/api/files/download-ticket', async (c) => {
+    try {
+      const body = await c.req.json<Record<string, unknown>>().catch(() => ({} as Record<string, unknown>))
+      const sessionId = typeof body.sessionId === 'string' ? body.sessionId : ''
+      const systemUser = typeof body.systemUser === 'string' ? body.systemUser : ''
+      const target = resolveTarget(sessionId, systemUser)
+      const requestedPath = typeof body.path === 'string' ? body.path.trim() : ''
+
+      if (target.remote) {
+        const remote = target.remote
+        const info = parseRemoteJson<{ name: string; size: number }>(
+          await runRemote(remote, 'stat', target.root, requestedPath)
+        )
+        if (!stagedDownloads || info.size < STAGED_DOWNLOAD_MIN_BYTES || info.size > STAGED_DOWNLOAD_MAX_BYTES) {
+          return c.json({ mode: 'direct' })
+        }
+        const started = stagedDownloads.start(
+          {
+            name: info.name,
+            size: info.size,
+            contentDisposition: fileNameHeader(info.name),
+            contentType: 'application/octet-stream',
+          },
+          () => {
+            const proc = spawnRemote(remote, ['read', target.root, requestedPath])
+            const stderrPromise = new Response(proc.stderr).text()
+            return {
+              stream: proc.stdout,
+              verify: async () => {
+                const exitCode = await proc.exited
+                if (exitCode !== 0) {
+                  const message = (await stderrPromise).trim()
+                  throw new FileManagerError('internal_error', message || 'Remote read failed', 500)
+                }
+              },
+              abort: () => {
+                try { proc.kill() } catch {}
+              },
+            }
+          }
+        )
+        return c.json({ mode: 'staged', ...started }, 201)
+      }
+
+      const resolved = await localExisting(target.root, requestedPath)
+      const stats = await fs.stat(resolved.path)
+      if (!stats.isFile()) throw new FileManagerError('not_found', 'Path is not a file', 404)
+      if (!stagedDownloads || stats.size < STAGED_DOWNLOAD_MIN_BYTES || stats.size > STAGED_DOWNLOAD_MAX_BYTES) {
+        return c.json({ mode: 'direct' })
+      }
+      const name = path.basename(resolved.path)
+      const size = stats.size
+      const started = stagedDownloads.start(
+        {
+          name,
+          size,
+          contentDisposition: fileNameHeader(name),
+          contentType: 'application/octet-stream',
+        },
+        () => ({
+          stream: Bun.file(resolved.path).slice(0, size).stream(),
+        })
+      )
+      return c.json({ mode: 'staged', ...started }, 201)
+    } catch (error) {
+      return respondError(c, error)
+    }
+  })
+
+  app.get('/api/files/download-status', (c) => {
+    const status = stagedDownloads?.status(c.req.query('ticket') ?? '')
+    if (!status) return c.json({ error: 'not_found', message: 'Download expired' }, 404)
+    return c.json(status)
   })
 
   app.get('/api/files/download', async (c) => {
@@ -846,6 +1087,135 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
           contentLength,
           stats.size > previewLimit
         ),
+      })
+    } catch (error) {
+      return respondError(c, error)
+    }
+  })
+
+  // Serves HTML files and their relative assets (CSS, JS, images, fonts, video,
+  // audio, linked pages) from a path-based URL so relative navigation and media
+  // playback work natively inside the preview iframe.
+  app.get('/api/files/render/:sessionSeg/:userSeg/*', async (c) => {
+    try {
+      const sessionSeg = c.req.param('sessionSeg') ?? ''
+      const userSeg = c.req.param('userSeg') ?? ''
+      if (!sessionSeg.startsWith('session=') || !userSeg.startsWith('user=')) {
+        throw new FileManagerError('invalid_request', 'Invalid render target', 400)
+      }
+      const sessionId = decodeURIComponent(sessionSeg.slice('session='.length))
+      const systemUser = decodeURIComponent(userSeg.slice('user='.length))
+      const target = resolveTarget(sessionId, systemUser)
+
+      const pathname = new URL(c.req.url).pathname
+      const parts = pathname.split('/')
+      // ['', 'api', 'files', 'render', sessionSeg, userSeg, ...pathSegments]
+      const rawPathSegments = parts.slice(6)
+      if (rawPathSegments.length === 0) {
+        throw new FileManagerError('invalid_request', 'Missing file path', 400)
+      }
+      const decodedSegments = rawPathSegments
+        .filter((segment) => segment.length > 0)
+        .map((segment) => decodeURIComponent(segment))
+      if (decodedSegments.length === 0) {
+        throw new FileManagerError('invalid_request', 'Missing file path', 400)
+      }
+      const requestedPath = `/${decodedSegments.join('/')}`
+
+      if (target.remote) {
+        const info = parseRemoteJson<{ name: string; size: number }>(
+          await runRemote(target.remote, 'stat', target.root, requestedPath)
+        )
+        const proc = spawnRemote(target.remote, ['read', target.root, requestedPath])
+        void new Response(proc.stderr).text()
+        c.req.raw.signal.addEventListener('abort', () => { try { proc.kill() } catch {} })
+        return new Response(proc.stdout, {
+          headers: {
+            'Content-Type': renderContentType(info.name) ?? 'application/octet-stream',
+            'Content-Length': String(info.size),
+            'Content-Disposition': inlineFileNameHeader(info.name),
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        })
+      }
+
+      let resolved = await localExisting(target.root, requestedPath)
+      let stats = await fs.stat(resolved.path)
+      if (stats.isDirectory()) {
+        const indexPath = path.join(resolved.path, 'index.html')
+        try {
+          const indexStats = await fs.stat(indexPath)
+          if (indexStats.isFile()) {
+            resolved = { ...resolved, path: indexPath }
+            stats = indexStats
+          }
+        } catch {
+          // Fall through to not_found below.
+        }
+      }
+      if (!stats.isFile()) throw new FileManagerError('not_found', 'Path is not a file', 404)
+
+      const fileName = path.basename(resolved.path)
+      const file = Bun.file(resolved.path)
+      const contentType = renderContentType(fileName) || file.type || 'application/octet-stream'
+      const totalSize = stats.size
+      const rangeHeader = c.req.header('range')
+
+      if (rangeHeader) {
+        const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim())
+        if (!match || (!match[1] && !match[2]) || totalSize === 0) {
+          return new Response(null, {
+            status: 416,
+            headers: { 'Content-Range': `bytes */${totalSize}` },
+          })
+        }
+        let start: number
+        let end: number
+        if (!match[1]) {
+          const suffix = Number.parseInt(match[2], 10)
+          if (Number.isNaN(suffix) || suffix <= 0) {
+            return new Response(null, {
+              status: 416,
+              headers: { 'Content-Range': `bytes */${totalSize}` },
+            })
+          }
+          start = Math.max(0, totalSize - suffix)
+          end = totalSize - 1
+        } else {
+          start = Number.parseInt(match[1], 10)
+          end = match[2] ? Math.min(Number.parseInt(match[2], 10), totalSize - 1) : totalSize - 1
+        }
+        if (Number.isNaN(start) || Number.isNaN(end) || start < 0 || start >= totalSize || end < start) {
+          return new Response(null, {
+            status: 416,
+            headers: { 'Content-Range': `bytes */${totalSize}` },
+          })
+        }
+        const chunkLength = end - start + 1
+        return new Response(file.slice(start, end + 1).stream(), {
+          status: 206,
+          headers: {
+            'Content-Type': contentType,
+            'Content-Length': String(chunkLength),
+            'Content-Range': `bytes ${start}-${end}/${totalSize}`,
+            'Accept-Ranges': 'bytes',
+            'Content-Disposition': inlineFileNameHeader(fileName),
+            'Cache-Control': 'no-store',
+            'X-Content-Type-Options': 'nosniff',
+          },
+        })
+      }
+
+      return new Response(file.stream(), {
+        headers: {
+          'Content-Type': contentType,
+          'Content-Length': String(totalSize),
+          'Accept-Ranges': 'bytes',
+          'Content-Disposition': inlineFileNameHeader(fileName),
+          'Cache-Control': 'no-store',
+          'X-Content-Type-Options': 'nosniff',
+        },
       })
     } catch (error) {
       return respondError(c, error)

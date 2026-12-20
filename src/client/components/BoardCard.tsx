@@ -49,10 +49,10 @@ export default function BoardCard({ session, column, touch = false, onOpen, onQu
         if (event.key === 'Enter') onOpen(session.id)
       }}
       style={project ? { ...getProjectColorStyle(project), borderLeftColor: 'hsl(var(--badge-hue) 60% 55%)' } : undefined}
-      className={`flex cursor-pointer flex-col gap-2 rounded-[10px] border border-l-[3px] p-3 text-left transition-colors ${
+      className={`flex cursor-pointer flex-col gap-2 rounded-xl border border-l-[3px] p-3 text-left transition-colors ${
         needsYou
-          ? 'border-approval/50 bg-approval/10 hover:bg-approval/15'
-          : 'border-border bg-surface hover:bg-hover'
+          ? 'border-approval/45 bg-approval/10 hover:bg-approval/15'
+          : 'border-border bg-elevated hover:bg-surface'
       }`}
     >
       {project && (

@@ -48,6 +48,35 @@ describe('AgentIcon', () => {
     expect(renderer.root.findByProps({ 'aria-label': 'OpenAI' })).toBeTruthy()
   })
 
+  test('renders Antigravity icon for agy agentType and command', () => {
+    const byType = TestRenderer.create(
+      <AgentIcon agentType="agy" className="agy-icon" />
+    )
+    const monoSvg = byType.root.findByProps({ 'aria-label': 'Antigravity' })
+    expect(monoSvg.props.className).toBe('agy-icon')
+    expect(monoSvg.props['data-colorful']).toBeUndefined()
+
+    const byCommand = TestRenderer.create(
+      <AgentIcon command="agy --model gemini" />
+    )
+    expect(byCommand.root.findByProps({ 'aria-label': 'Antigravity' })).toBeTruthy()
+  })
+
+  test('renders colorful multi-stop gradient logos when colorful is enabled', () => {
+    const agy = TestRenderer.create(
+      <AgentIcon agentType="agy" colorful className="h-12 w-12" />
+    )
+    const agySvg = agy.root.findByProps({ 'aria-label': 'Antigravity' })
+    expect(agySvg.props['data-colorful']).toBe('true')
+    expect(agy.root.findAllByType('radialGradient').length).toBeGreaterThanOrEqual(4)
+
+    const claude = TestRenderer.create(<AgentIcon agentType="claude" colorful />)
+    expect(claude.root.findByProps({ 'aria-label': 'Anthropic' }).props['data-colorful']).toBe('true')
+
+    const codex = TestRenderer.create(<AgentIcon agentType="codex" colorful />)
+    expect(codex.root.findByProps({ 'aria-label': 'OpenAI' }).props['data-colorful']).toBe('true')
+  })
+
   test('falls back to terminal icon for unknown agent', () => {
     const renderer = TestRenderer.create(
       <AgentIcon command="bash" className="fallback" />

@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { type CommandPreset, getFullCommand } from '../stores/settingsStore'
 import { DirectoryBrowser } from './DirectoryBrowser'
 import AgentIcon from './AgentIcon'
-import type { HostStatus } from '@shared/types'
+import SubscriptionQuotaPreview from './SubscriptionQuotaPreview'
+import type { HostStatus, QuotaProviderId } from '@shared/types'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import { useModalFocusRestore } from '../hooks/useModalFocusRestore'
 
@@ -15,6 +16,7 @@ interface NewSessionModalProps {
   defaultPresetId: string
   lastProjectPath?: string | null
   activeProjectPath?: string
+  systemUser?: string | null
   remoteHosts?: HostStatus[]
   remoteAllowControl?: boolean
   /** Pre-fill host for duplicate of remote session */
@@ -34,6 +36,7 @@ export default function NewSessionModal({
   defaultPresetId,
   lastProjectPath,
   activeProjectPath,
+  systemUser,
   remoteHosts = [],
   remoteAllowControl = false,
   initialHost,
@@ -189,6 +192,32 @@ export default function NewSessionModal({
   const isCustomMode = selectedPresetId === null
   const isRemoteHost = selectedHost !== ''
 
+  const activeQuotaProvider: QuotaProviderId | null = (() => {
+    const selectedPreset = selectedPresetId
+      ? commandPresets.find((p) => p.id === selectedPresetId)
+      : undefined
+    const candidate =
+      selectedPreset?.agentType ||
+      command.trim().split(/\s+/)[0]?.split('/').pop()?.toLowerCase() ||
+      ''
+    if (candidate === 'claude' || candidate === 'codex' || candidate === 'agy') {
+      return candidate
+    }
+    return null
+  })()
+
+  const handleSelectQuotaProvider = (provider: QuotaProviderId) => {
+    const preset =
+      commandPresets.find((p) => p.agentType === provider) ??
+      commandPresets.find((p) => p.id === provider)
+    if (preset) {
+      handlePresetSelect(preset.id)
+    } else {
+      setSelectedPresetId(null)
+      setCommand(provider)
+    }
+  }
+
   const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault()
     const trimmedPath = projectPath.trim()
@@ -229,7 +258,7 @@ export default function NewSessionModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="new-session-title"
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+      className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-[2px]"
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose()
       }}
@@ -237,9 +266,9 @@ export default function NewSessionModal({
       <form
         ref={formRef}
         onSubmit={handleSubmit}
-        className="w-full max-w-md border border-border bg-elevated p-6"
+        className="w-full max-w-lg rounded-xl border border-border bg-elevated p-6 shadow-2xl"
       >
-        <h2 id="new-session-title" className="text-sm font-semibold uppercase tracking-wider text-primary text-balance">
+        <h2 id="new-session-title" className="text-sm font-semibold text-primary text-balance">
           {t('newSession.title')}
         </h2>
 
@@ -360,6 +389,15 @@ export default function NewSessionModal({
               className="input mt-2 font-mono text-xs"
             />
           </div>
+
+          {!isRemoteHost && (
+            <SubscriptionQuotaPreview
+              isOpen={isOpen}
+              systemUser={systemUser}
+              activeProvider={activeQuotaProvider}
+              onSelectProvider={handleSelectQuotaProvider}
+            />
+          )}
           <div>
             <label className="mb-1.5 block text-xs text-secondary">
               {t('newSession.projectPath')}

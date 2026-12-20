@@ -2298,6 +2298,69 @@ describe('useTerminal', () => {
     })
   })
 
+  test('appMouse=false disables tmux mouse tracking immediately and after repaints so drag-selection works without scrolling', async () => {
+    globalAny.navigator = {
+      userAgent: 'Chrome',
+      platform: 'MacIntel',
+      maxTouchPoints: 0,
+      clipboard: { writeText: () => Promise.resolve(), readText: () => Promise.resolve('') },
+    } as unknown as Navigator
+
+    const listeners: Array<(message: ServerMessage) => void> = []
+    const { container } = createContainerMock()
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <TerminalHarness
+          sessionId="session-1"
+          tmuxTarget="agentboard:@1"
+          sendMessage={() => {}}
+          subscribe={(listener) => {
+            listeners.push(listener)
+            return () => {}
+          }}
+          theme={{ background: '#000' }}
+          fontSize={12}
+        />,
+        { createNodeMock: () => container },
+      )
+      await Promise.resolve()
+    })
+
+    const terminal = TerminalMock.instances[0]
+    if (!terminal) throw new Error('Expected terminal instance')
+    terminal.writes.length = 0
+
+    act(() => {
+      listeners[0]?.({
+        type: 'tmux-copy-mode-status',
+        sessionId: 'session-1',
+        inCopyMode: false,
+        appMouse: false,
+      })
+    })
+    expect(terminal.writes).toContain('\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l')
+
+    terminal.writes.length = 0
+    await act(async () => {
+      listeners[0]?.({
+        type: 'terminal-output',
+        sessionId: 'session-1',
+        data: '\x1b[?1000h\x1b[?1006hhello agy',
+      })
+      await new Promise((resolve) => setTimeout(resolve, 30))
+    })
+
+    expect(
+      terminal.writes.some((write) => write.endsWith('\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l'))
+    ).toBe(true)
+
+    act(() => {
+      renderer.unmount()
+    })
+  })
+
   test('appMouse false-to-true status reasserts xterm mouse tracking', async () => {
     globalAny.navigator = {
       userAgent: 'Chrome',

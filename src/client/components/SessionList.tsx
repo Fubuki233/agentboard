@@ -79,12 +79,17 @@ interface SessionListProps {
   onHibernate?: (sessionId: string) => void
   onKill?: (sessionId: string, source?: SessionKillSource) => void
   onDuplicate?: (sessionId: string) => void
+  onSwitchToAcp?: (sessionId: string) => void
   /** Open the "move to workspace slot" chooser for a running session. */
   onMoveToSlot?: (sessionId: string) => void
   onMoveToHistory?: (sessionId: string) => void
   onNewSession?: () => void
   /** Desktop sidebar: grouped by project with one-line rows. */
   variant?: 'sidebar' | 'drawer'
+  /** Render inside an outer scroll container without creating a nested vertical scroller. */
+  embedded?: boolean
+  /** Disable dnd-kit row drag listeners (e.g. inside mobile touch drawer so touch scroll is never hijacked). */
+  disableDrag?: boolean
 }
 
 /** Status pill classes for the time/activity badge */
@@ -119,10 +124,13 @@ export default function SessionList({
   onHibernate,
   onKill,
   onDuplicate,
+  onSwitchToAcp,
   onMoveToSlot,
   onMoveToHistory,
   onNewSession,
   variant = 'drawer',
+  embedded = false,
+  disableDrag = false,
 }: SessionListProps) {
   const { t } = useAppTranslation()
   const isSidebar = variant === 'sidebar'
@@ -619,7 +627,13 @@ export default function SessionList({
   )
 
   return (
-    <aside className={`flex min-h-0 flex-1 flex-col border-r border-border ${isSidebar ? 'bg-sidebar' : 'bg-elevated'}`}>
+    <aside
+      className={
+        embedded
+          ? `flex flex-col ${isSidebar ? 'bg-sidebar' : 'bg-transparent'}`
+          : `flex min-h-0 flex-1 flex-col border-r border-border ${isSidebar ? 'bg-sidebar' : 'bg-elevated'}`
+      }
+    >
       {isSidebar && (
         <div className="flex shrink-0 items-center gap-1.5 px-3 pt-3">
           <input
@@ -639,9 +653,15 @@ export default function SessionList({
         </div>
       )}
 
-      <div className="mobile-scroll-y min-h-0 flex-1 overflow-y-auto">
+      <div className={embedded ? '' : 'mobile-scroll-y min-h-0 flex-1 overflow-y-auto'}>
         {!isSidebar && (
-          <div className="sticky top-0 z-10 flex h-10 items-center justify-start gap-2 border-b border-border bg-elevated px-3">
+          <div
+            className={
+              embedded
+                ? 'flex h-10 items-center justify-start gap-2 border-b border-border/60 px-2'
+                : 'sticky top-0 z-10 flex h-10 items-center justify-start gap-2 border-b border-border bg-elevated px-3'
+            }
+          >
             {renderFilters(false)}
           </div>
         )}
@@ -724,6 +744,7 @@ export default function SessionList({
                             session={session}
                             compact={isSidebar}
                             terminalDrag={terminalDrag}
+                            disableDrag={disableDrag}
                             nativeSort={nativeSort}
                             inGrid={isSidebar && gridPanes.includes(session.id)}
                             groupLabel={
@@ -762,6 +783,7 @@ export default function SessionList({
                                 : undefined
                             }
                             onDuplicate={onDuplicate && canControl ? () => onDuplicate(session.id) : undefined}
+                            onSwitchToAcp={onSwitchToAcp && canControl ? () => onSwitchToAcp(session.id) : undefined}
                             onMoveToSlot={onMoveToSlot && canControl ? () => onMoveToSlot(session.id) : undefined}
                           />
                         )
@@ -837,6 +859,7 @@ export default function SessionList({
                               : undefined
                           }
                           onDuplicate={onDuplicate && canControl ? () => onDuplicate(session.id) : undefined}
+                          onSwitchToAcp={onSwitchToAcp && canControl ? () => onSwitchToAcp(session.id) : undefined}
                           onMoveToSlot={onMoveToSlot && canControl ? () => onMoveToSlot(session.id) : undefined}
                         />
                       )
@@ -972,6 +995,7 @@ interface SortableSessionItemProps {
   onPin?: () => void
   compact: boolean
   terminalDrag: boolean
+  disableDrag?: boolean
   inGrid: boolean
   groupLabel?: string
   session: Session
@@ -997,6 +1021,7 @@ interface SortableSessionItemProps {
   onHibernate?: () => void
   onKill?: () => void
   onDuplicate?: () => void
+  onSwitchToAcp?: () => void
   onMoveToSlot?: () => void
 }
 
@@ -1005,6 +1030,7 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
   onPin,
   compact,
   terminalDrag,
+  disableDrag = false,
   nativeSort,
   inGrid,
   groupLabel,
@@ -1030,6 +1056,7 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
   onHibernate,
   onKill,
   onDuplicate,
+  onSwitchToAcp,
   onMoveToSlot,
 }, ref) {
   const {
@@ -1041,7 +1068,7 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
     isDragging,
   } = useSortable({
     id: session.id,
-    disabled: isPinned || terminalDrag,
+    disabled: isPinned || terminalDrag || disableDrag,
     animateLayoutChanges: ({ isSorting, wasDragging }) => isSorting || wasDragging,
   })
   const sortsNatively = terminalDrag && !isPinned
@@ -1117,10 +1144,10 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
               height: { duration: exitDuration / 1000, ease: 'easeOut' },
             }
       }
-      {...attributes}
+      {...(disableDrag ? {} : attributes)}
       // dnd-kit is off beside the terminals, where rows are dragged natively.
-      aria-disabled={terminalDrag ? undefined : attributes['aria-disabled']}
-      {...listeners}
+      aria-disabled={terminalDrag || disableDrag ? undefined : attributes['aria-disabled']}
+      {...(disableDrag ? {} : listeners)}
     >
       {/* Drop indicator line */}
       {dropIndicator === 'above' && (
@@ -1169,6 +1196,7 @@ const SortableSessionItem = forwardRef<HTMLDivElement, SortableSessionItemProps>
         onHibernate={onHibernate}
         onKill={onKill}
         onDuplicate={onDuplicate}
+        onSwitchToAcp={onSwitchToAcp}
         onMoveToSlot={onMoveToSlot}
       />
       </div>
@@ -1204,6 +1232,7 @@ interface SessionRowProps {
   onHibernate?: () => void
   onKill?: () => void
   onDuplicate?: () => void
+  onSwitchToAcp?: () => void
   onMoveToSlot?: () => void
 }
 
@@ -1230,6 +1259,7 @@ function SessionRow({
   onHibernate,
   onKill,
   onDuplicate,
+  onSwitchToAcp,
   onMoveToSlot,
 }: SessionRowProps) {
   const { t } = useAppTranslation()
@@ -1383,7 +1413,14 @@ function SessionRow({
         {/* Line 1: Icon + Name + Time/Hand */}
         <div className="flex items-center gap-2">
           {compact ? (
-            <StatusGlyph column={getBoardColumn(session.status, isUnread, session.backgroundOnly)} />
+            <span className="inline-flex shrink-0 items-center gap-1.5">
+              <StatusGlyph column={getBoardColumn(session.status, isUnread, session.backgroundOnly)} />
+              <AgentIcon
+                agentType={session.agentType}
+                command={session.command}
+                className="h-3.5 w-3.5 shrink-0 text-muted"
+              />
+            </span>
           ) : (
             <AgentIcon
               agentType={session.agentType}
@@ -1460,7 +1497,7 @@ function SessionRow({
 
         {/* Line 2: Project badge + last user message (up to 2 lines total) */}
         {(showDirectory || showHostBadge || showMessage) && (
-          <div className="flex flex-wrap items-center gap-1 pl-[1.375rem]">
+          <div className={`flex flex-wrap items-center gap-1 ${compact ? 'pl-[2.75rem]' : 'pl-[1.375rem]'}`}>
             {showHostBadge && <HostBadge name={hostLabel!} />}
             {showDirectory && (
               <ProjectBadge name={directoryLeaf!} fullPath={session.projectPath} />
@@ -1550,6 +1587,21 @@ function SessionRow({
           >
             {isHidden ? t('session.showActive') : t('session.hide')}
           </button>
+          {onSwitchToAcp && (
+            <button
+              onClick={(e) => {
+                e.stopPropagation()
+                setContextMenu(null)
+                onSwitchToAcp()
+              }}
+              data-testid="session-switch-to-acp"
+              className="w-full px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary flex items-center gap-2"
+              role="menuitem"
+            >
+              <SwitchHorizontal01Icon width={14} height={14} />
+              切为 ACP 聊天
+            </button>
+          )}
           {onHibernate && (
             <button
               onClick={(e) => {

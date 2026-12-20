@@ -178,8 +178,8 @@ describe('persisted state migration', () => {
     version: number
   ) => Record<string, unknown>
 
-  test('persist version is 2', () => {
-    expect(persistOptions.version).toBe(2)
+  test('persist version is 3', () => {
+    expect(persistOptions.version).toBe(3)
   })
 
   test('version 0 slots become a compact panes list with no dock layout', () => {

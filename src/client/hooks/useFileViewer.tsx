@@ -88,5 +88,5 @@ export function useFileViewer(session: Session | null, systemUser: string, fallb
 }
 
 function portalToBody(node: ReactNode): ReactNode {
-  return typeof document === 'undefined' ? node : createPortal(node, document.body)
+  return typeof document === 'undefined' || !document.body ? node : createPortal(node, document.body)
 }

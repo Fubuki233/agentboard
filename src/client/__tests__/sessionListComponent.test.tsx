@@ -670,6 +670,30 @@ describe('SessionList filter layout', () => {
     })
   })
 
+  test('sidebar: renders CLI vendor logo alongside status glyph for active sessions', () => {
+    const sessions = [
+      makeSession({ id: 'claude-1', name: 'claude-win', agentType: 'claude' }),
+      makeSession({ id: 'codex-1', name: 'codex-win', agentType: 'codex' }),
+      makeSession({ id: 'agy-1', name: 'agy-win', agentType: 'agy' }),
+    ]
+    let renderer!: TestRenderer.ReactTestRenderer
+    act(() => {
+      renderer = TestRenderer.create(
+        <SessionList {...props} sessions={sessions} variant="sidebar" />
+      )
+    })
+
+    const cards = renderer.root.findAll((node) => node.props['data-testid'] === 'session-card')
+    expect(cards).toHaveLength(3)
+    expect(renderer.root.findAll((node) => node.type === 'svg' && node.props['aria-label'] === 'Anthropic')).toHaveLength(1)
+    expect(renderer.root.findAll((node) => node.type === 'svg' && node.props['aria-label'] === 'OpenAI')).toHaveLength(1)
+    expect(renderer.root.findAll((node) => node.type === 'svg' && node.props['aria-label'] === 'Antigravity')).toHaveLength(1)
+
+    act(() => {
+      renderer.unmount()
+    })
+  })
+
   test('no shortcut key chips in either variant', () => {
     for (const variant of ['sidebar', 'drawer'] as const) {
       const renderer = TestRenderer.create(<SessionList {...props} variant={variant} />)

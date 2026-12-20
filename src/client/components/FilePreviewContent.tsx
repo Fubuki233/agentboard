@@ -1,13 +1,14 @@
 // FilePreviewContent.tsx - A file's preview with its header: text in Monaco, Markdown,
 // images, PDF. Shown in a floating dialog (FilePreviewModal) or a workspace tab.
-import { createPortal } from 'react-dom'
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type HTMLAttributes } from 'react'
-import { describeFilePreview, isMarkdownFileName } from '@shared/filePreview'
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type HTMLAttributes, type MouseEvent } from 'react'
+import { describeFilePreview, isHtmlFileName, isMarkdownFileName } from '@shared/filePreview'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import { DownloadIcon, FileIcon, FolderIcon, XCloseIcon } from './LocalIcons'
+import ImageLightbox, { ZoomableImageCanvas } from './ImageLightbox'
 import MarkdownDocumentContent from './MarkdownDocumentContent'
 import FilePathInput from './FilePathInput'
 import { appPath } from '../lib/basePath'
+import { startDownload } from '../stores/downloadStore'
 
 const MonacoFilePreview = lazy(() => import('./MonacoFilePreview'))
 
@@ -56,14 +57,36 @@ export function fileUrl(
   return appPath(`/api/files/${action}?${params.toString()}`)
 }
 
+export function htmlRenderUrl(
+  sessionId: string,
+  systemUser: string,
+  filePath: string
+): string {
+  const encodedSegments = filePath
+    .replace(/\\/g, '/')
+    .split('/')
+    .filter(Boolean)
+    .map((segment) => encodeURIComponent(segment))
+    .join('/')
+  return appPath(
+    `/api/files/render/session=${encodeURIComponent(sessionId)}/user=${encodeURIComponent(systemUser)}/${encodedSegments}`
+  )
+}
+
 function pathName(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).at(-1) || path
 }
 
 export function resolveMarkdownAssetPath(documentPath: string, source: string): string | null {
-  const trimmed = source.trim()
+  let trimmed = source.trim()
   if (!trimmed || trimmed.startsWith('#') || trimmed.startsWith('//')) return null
-  if (/^[a-z][a-z\d+.-]*:/i.test(trimmed)) return null
+  if (/^file:\/\//i.test(trimmed)) {
+    trimmed = trimmed.replace(/^file:\/\//i, '')
+    // Windows file:///C:/... -> C:/...
+    if (/^\/[a-zA-Z]:\//.test(trimmed)) trimmed = trimmed.slice(1)
+  } else if (/^[a-z][a-z\d+.-]*:/i.test(trimmed)) {
+    return null
+  }
 
   const withoutSuffix = trimmed.split(/[?#]/, 1)[0] ?? ''
   let decoded = withoutSuffix
@@ -111,12 +134,17 @@ export default function FilePreviewContent({
   const [resolvedName, setResolvedName] = useState(name)
   const descriptor = useMemo(() => describeFilePreview(resolvedName), [resolvedName])
   const markdown = useMemo(() => isMarkdownFileName(resolvedName), [resolvedName])
+  const html = useMemo(() => isHtmlFileName(resolvedName), [resolvedName])
   const resolveUrl = useMemo(
     () => fileUrl('resolve', sessionId, systemUser, path),
     [path, sessionId, systemUser]
   )
   const previewUrl = useMemo(
     () => resolvedPath ? fileUrl('preview', sessionId, systemUser, resolvedPath) : '',
+    [resolvedPath, sessionId, systemUser]
+  )
+  const renderUrl = useMemo(
+    () => resolvedPath ? htmlRenderUrl(sessionId, systemUser, resolvedPath) : '',
     [resolvedPath, sessionId, systemUser]
   )
   const downloadUrl = useMemo(
@@ -135,13 +163,21 @@ export default function FilePreviewContent({
   const [truncated, setTruncated] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [markdownView, setMarkdownView] = useState<'reader' | 'source'>('reader')
+  const [htmlView, setHtmlView] = useState<'preview' | 'source'>(line ? 'source' : 'preview')
+  const [htmlReloadKey, setHtmlReloadKey] = useState(0)
   const [enlargedImage, setEnlargedImage] = useState<{ src: string; alt: string } | null>(null)
-  const sourceEditorVisible = descriptor.kind === 'text' && (!markdown || markdownView === 'source')
+  const htmlPreviewVisible = descriptor.kind === 'text' && html && htmlView === 'preview'
+  const sourceEditorVisible =
+    descriptor.kind === 'text' &&
+    (!markdown || markdownView === 'source') &&
+    (!html || htmlView === 'source')
 
   useEffect(() => {
     setMarkdownView('reader')
+    setHtmlView(line ? 'source' : 'preview')
+    setHtmlReloadKey(0)
     setEnlargedImage(null)
-  }, [path])
+  }, [path, line])
 
   useEffect(() => {
     if (!enlargedImage) return
@@ -197,7 +233,7 @@ export default function FilePreviewContent({
 
   useEffect(() => {
     if (!resolvedPath) return
-    if (descriptor.kind !== 'text') {
+    if (descriptor.kind !== 'text' || htmlPreviewVisible) {
       setLoading(descriptor.kind !== 'unsupported')
       setError(null)
       setTextContent('')
@@ -233,7 +269,7 @@ export default function FilePreviewContent({
         if (!controller.signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [descriptor.kind, previewUrl, resolvedPath, t])
+  }, [descriptor.kind, htmlPreviewVisible, previewUrl, resolvedPath, t])
 
   const finishMediaLoad = () => {
     setLoading(false)
@@ -243,6 +279,12 @@ export default function FilePreviewContent({
   const failMediaLoad = () => {
     setLoading(false)
     setError(t('files.previewFailed'))
+  }
+
+  const handleDownloadClick = (event: MouseEvent<HTMLAnchorElement>) => {
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return
+    event.preventDefault()
+    void startDownload({ sessionId, systemUser }, resolvedPath ?? path, resolvedName).catch(() => {})
   }
 
   return (
@@ -284,6 +326,7 @@ export default function FilePreviewContent({
             href={downloadUrl}
             download={resolvedName}
             aria-label={`${t('files.download')} ${resolvedName}`}
+            onClick={handleDownloadClick}
           >
             <DownloadIcon width={14} height={14} />
             <span>{t('files.download')}</span>
@@ -322,7 +365,72 @@ export default function FilePreviewContent({
           </div>
         )}
 
-        <div className={`relative min-h-0 min-w-0 flex-1 bg-base/70 ${sourceEditorVisible ? 'overflow-hidden' : 'mobile-scroll-y overflow-auto'}`}>
+        {html && (
+          <div
+            className="flex shrink-0 items-center justify-end gap-2 border-b border-border bg-surface/40 px-3 py-2 md:px-4"
+            role="toolbar"
+            aria-label={t('files.htmlView')}
+          >
+            {htmlView === 'preview' && resolvedPath && (
+              <button
+                type="button"
+                className="btn h-7 px-2.5 text-xs"
+                onClick={() => {
+                  setLoading(true)
+                  setError(null)
+                  setHtmlReloadKey((key) => key + 1)
+                }}
+              >
+                {t('files.reload')}
+              </button>
+            )}
+            {renderUrl && (
+              <a
+                className="btn flex h-7 items-center px-2.5 text-xs"
+                href={renderUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                data-testid="html-open-new-tab"
+              >
+                {t('files.openInNewTab')}
+              </a>
+            )}
+            <div className="flex rounded-md border border-border bg-base p-0.5">
+              <button
+                type="button"
+                className={`rounded px-3 py-1 text-xs transition-colors ${htmlView === 'preview' ? 'bg-accent text-accent-foreground' : 'text-muted hover:text-primary'}`}
+                onClick={() => setHtmlView('preview')}
+                aria-pressed={htmlView === 'preview'}
+              >
+                {t('files.preview')}
+              </button>
+              <button
+                type="button"
+                className={`rounded px-3 py-1 text-xs transition-colors ${htmlView === 'source' ? 'bg-accent text-accent-foreground' : 'text-muted hover:text-primary'}`}
+                onClick={() => setHtmlView('source')}
+                aria-pressed={htmlView === 'source'}
+              >
+                {t('files.source')}
+              </button>
+            </div>
+          </div>
+        )}
+
+        <div className={`relative min-h-0 min-w-0 flex-1 bg-base/70 ${sourceEditorVisible || htmlPreviewVisible ? 'overflow-hidden' : 'mobile-scroll-y overflow-auto'}`}>
+          {htmlPreviewVisible && resolvedPath && !error && (
+            <iframe
+              key={`${renderUrl}#${htmlReloadKey}`}
+              src={renderUrl}
+              title={resolvedName}
+              data-testid="html-preview-frame"
+              sandbox="allow-scripts allow-same-origin allow-forms allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-presentation"
+              allow="autoplay; fullscreen; picture-in-picture; clipboard-read; clipboard-write"
+              allowFullScreen
+              className="h-full min-h-[60dvh] w-full border-0 bg-white"
+              onLoad={finishMediaLoad}
+              onError={failMediaLoad}
+            />
+          )}
           {sourceEditorVisible && !loading && !error && resolvedPath && (
             <Suspense
               fallback={(
@@ -351,14 +459,14 @@ export default function FilePreviewContent({
             </article>
           )}
           {descriptor.kind === 'image' && resolvedPath && !error && (
-            <div className="flex min-h-full items-center justify-center p-3 md:p-6">
-              <img
+            <div className="h-full min-h-[60dvh] w-full p-2 md:p-4">
+              <ZoomableImageCanvas
                 src={previewUrl}
                 alt={resolvedName}
-                className="max-h-full max-w-full cursor-zoom-in object-contain shadow-xl"
+                imageClassName="shadow-xl"
                 onLoad={finishMediaLoad}
                 onError={failMediaLoad}
-                onClick={() => setEnlargedImage({ src: previewUrl, alt: resolvedName })}
+                onOpenFullscreen={() => setEnlargedImage({ src: previewUrl, alt: resolvedName })}
               />
             </div>
           )}
@@ -374,7 +482,7 @@ export default function FilePreviewContent({
             <div className="flex h-full min-h-60 flex-col items-center justify-center gap-3 p-6 text-center">
               <FileIcon width={32} height={32} className="text-muted" aria-hidden="true" />
               <p className="text-sm text-secondary">{t('files.previewUnsupported')}</p>
-              <a className="btn btn-primary" href={downloadUrl} download={resolvedName}>{t('files.download')}</a>
+              <a className="btn btn-primary" href={downloadUrl} download={resolvedName} onClick={handleDownloadClick}>{t('files.download')}</a>
             </div>
           )}
           {loading && (
@@ -394,33 +502,16 @@ export default function FilePreviewContent({
           </p>
         )}
 
-      {/* Portaled: a split pane is the containing block of fixed children and would clip it. */}
-      {enlargedImage && createPortal(
-        <div
-          className="fixed inset-0 z-[110] flex items-center justify-center bg-black/90 p-3 md:p-8"
-          role="dialog"
-          aria-modal="true"
-          aria-label={t('files.imagePreview')}
-          data-testid="image-lightbox"
-          onMouseDown={(event) => {
-            if (event.target === event.currentTarget) setEnlargedImage(null)
-          }}
-        >
-          <img
-            src={enlargedImage.src}
-            alt={enlargedImage.alt}
-            className="max-h-full max-w-full object-contain"
-          />
-          <button
-            type="button"
-            className="absolute right-3 top-3 flex h-11 w-11 items-center justify-center rounded-md border border-white/20 bg-black/70 text-white hover:bg-black md:right-6 md:top-6"
-            onClick={() => setEnlargedImage(null)}
-            aria-label={t('common.close')}
-          >
-            <XCloseIcon width={18} height={18} />
-          </button>
-        </div>,
-        document.body
+      {enlargedImage && (
+        <ImageLightbox
+          src={enlargedImage.src}
+          alt={enlargedImage.alt}
+          title={enlargedImage.alt}
+          ariaLabel={t('files.imagePreview')}
+          closeLabel={t('common.close')}
+          dataTestId="image-lightbox"
+          onClose={() => setEnlargedImage(null)}
+        />
       )}
     </>
   )

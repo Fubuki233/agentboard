@@ -136,6 +136,39 @@ describe('sortSessions', () => {
       'newest',
     ])
   })
+
+  test('places new unlisted sessions at the top (newest first) in manual mode', () => {
+    const sessions = [
+      makeSession({
+        id: 'ordered-1',
+        createdAt: new Date('2024-01-01T00:00:00.000Z').toISOString(),
+      }),
+      makeSession({
+        id: 'ordered-2',
+        createdAt: new Date('2024-01-02T00:00:00.000Z').toISOString(),
+      }),
+      makeSession({
+        id: 'new-older',
+        createdAt: new Date('2024-01-03T00:00:00.000Z').toISOString(),
+      }),
+      makeSession({
+        id: 'new-newest',
+        createdAt: new Date('2024-01-04T00:00:00.000Z').toISOString(),
+      }),
+    ]
+
+    const sorted = sortSessions(sessions, {
+      mode: 'manual',
+      direction: 'desc',
+      manualOrder: ['ordered-2', 'ordered-1'],
+    })
+    expect(sorted.map((session) => session.id)).toEqual([
+      'new-newest',
+      'new-older',
+      'ordered-2',
+      'ordered-1',
+    ])
+  })
 })
 
 describe('useSessionStore', () => {

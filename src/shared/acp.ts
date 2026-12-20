@@ -1,0 +1,345 @@
+/**
+ * Shared types for Agent Client Protocol (ACP) chat sessions, streaming turns,
+ * and configuration options used across server and client.
+ */
+
+export type AcpAgentId = 'agy' | 'claude' | 'codex' | (string & {})
+
+export interface AcpOptionChoice {
+  value: string
+  name: string
+  description?: string
+}
+
+export interface AcpOptionGroup {
+  group: string
+  name: string
+  options: AcpOptionChoice[]
+}
+
+export interface AcpBooleanConfigOption {
+  id: string
+  name: string
+  description?: string
+  category?: string
+  type: 'boolean'
+  currentValue: boolean
+}
+
+export interface AcpSelectConfigOption {
+  id: string
+  name: string
+  description?: string
+  category?: string
+  type: 'select'
+  currentValue: string
+  options: Array<AcpOptionChoice | AcpOptionGroup>
+}
+
+export type AcpConfigOption = AcpBooleanConfigOption | AcpSelectConfigOption
+
+export interface AcpModeInfo {
+  id: string
+  name: string
+  description?: string
+}
+
+export interface AcpModesState {
+  current: string
+  /** If modes are backed by a configOption of category "mode", holds its configId. */
+  optionId?: string
+  available: AcpModeInfo[]
+}
+
+export interface AcpSlashCommand {
+  name: string
+  description?: string
+  hint?: string
+}
+
+export interface AcpAgentSummary {
+  id: string
+  name: string
+  available: boolean
+  running: boolean
+  busy: boolean
+  command: string[]
+  error?: string
+  configOptions?: AcpConfigOption[]
+  modes?: AcpModesState | null
+}
+
+export interface ChatDiffBlock {
+  path: string
+  oldText?: string
+  newText: string
+}
+
+export interface ChatToolLocation {
+  path: string
+  line?: number
+}
+
+export interface ChatPermissionOption {
+  optionId: string
+  name: string
+  kind?: string
+}
+
+export type ChatPart =
+  | { type: 'text'; id: string; text: string }
+  | { type: 'thought'; id: string; text: string; seconds?: number }
+  | {
+      type: 'plan'
+      id: string
+      entries: Array<{ content: string; status: string; priority?: string }>
+    }
+  | {
+      type: 'tool'
+      id: string
+      title: string
+      kind?: string
+      status: 'pending' | 'in_progress' | 'completed' | 'failed'
+      input?: string
+      output?: string
+      diffs?: ChatDiffBlock[]
+      locations?: ChatToolLocation[]
+      seconds?: number
+    }
+  | {
+      type: 'permission'
+      id: string
+      requestId: string
+      title: string
+      description?: string
+      options: ChatPermissionOption[]
+      status: 'pending' | 'answered' | 'expired'
+      chosenOptionId?: string
+      chosenLabel?: string
+    }
+  | { type: 'outputs'; id: string; paths: string[] }
+  | { type: 'error'; id: string; message: string }
+
+export interface ChatAttachment {
+  id: string
+  name: string
+  path: string
+  mime?: string
+  size?: number
+}
+
+export interface QueuedChatMessage {
+  id: string
+  text: string
+  attachments?: ChatAttachment[]
+  createdAt: string
+}
+
+export type ChatBackgroundTaskKind = 'shell' | 'monitor' | 'subagent' | 'autonomous'
+
+export type ChatBackgroundTaskStatus =
+  | 'running'
+  | 'paused'
+  | 'completed'
+  | 'failed'
+  | 'stopped'
+  | 'cancelled'
+
+export interface ChatBackgroundTask {
+  id: string
+  kind: ChatBackgroundTaskKind
+  name: string
+  description?: string
+  status: ChatBackgroundTaskStatus
+  canStop?: boolean
+  outputFilePath?: string
+  toolCallId?: string
+  summary?: string
+  lastToolName?: string
+  previewText?: string
+  startedAt: string
+  updatedAt: string
+  usage?: {
+    totalTokens: number
+    toolUses: number
+    durationMs: number
+  }
+}
+
+export interface AcpRemoteSession {
+  sessionId: string
+  cwd: string
+  title: string
+  updatedAt?: string
+  existingChatId?: string
+  archived?: boolean
+}
+
+export interface ChatMessageMeta {
+  seconds?: number
+  stopReason?: string
+  model?: string
+  mode?: string
+  cancelled?: boolean
+}
+
+export interface ChatMessage {
+  id: string
+  chatId: string
+  role: 'user' | 'assistant' | 'system'
+  content: string
+  parts: ChatPart[]
+  attachments?: ChatAttachment[]
+  meta?: ChatMessageMeta
+  createdAt: string
+}
+
+export type ChatLiveStatus = 'idle' | 'running' | 'waiting'
+
+export interface AcpChatSummary {
+  id: string
+  systemUser: string
+  slot: string | null
+  agentId: string
+  acpSessionId: string | null
+  cwd: string
+  title: string
+  pinned: boolean
+  archived: boolean
+  modeId: string | null
+  configOptions: AcpConfigOption[]
+  modes: AcpModesState | null
+  commands: AcpSlashCommand[]
+  liveStatus: ChatLiveStatus
+  activeBackgroundTaskCount?: number
+  lastMessagePreview: string | null
+  createdAt: string
+  updatedAt: string
+}
+
+export interface AcpChatDetail extends AcpChatSummary {
+  messages: ChatMessage[]
+  hasMoreMessages?: boolean
+  totalMessages?: number
+  activeTurn: {
+    startedAt: number
+    parts: ChatPart[]
+    waitingPermission: boolean
+  } | null
+  queuedMessages?: QueuedChatMessage[]
+  backgroundTasks?: ChatBackgroundTask[]
+}
+
+export type ChatStreamEvent =
+  | { type: 'turn_start'; chatId: string; startedAt: number }
+  | { type: 'part'; part: ChatPart }
+  | { type: 'text_delta'; partId: string; delta: string }
+  | { type: 'thought_delta'; partId: string; delta: string }
+  | { type: 'permission'; part: Extract<ChatPart, { type: 'permission' }> }
+  | { type: 'modes'; modes: AcpModesState }
+  | { type: 'config'; config: AcpConfigOption[]; modes?: AcpModesState | null }
+  | { type: 'commands'; commands: AcpSlashCommand[] }
+  | { type: 'title'; title: string }
+  | { type: 'notice'; text: string }
+  | { type: 'queue_update'; queued: QueuedChatMessage[] }
+  | { type: 'tasks'; tasks: ChatBackgroundTask[] }
+  | { type: 'error'; message: string }
+  | {
+      type: 'end'
+      message?: ChatMessage
+      cancelled?: boolean
+      reconcile?: boolean
+      nextUserMessage?: ChatMessage
+      queuedMessages?: QueuedChatMessage[]
+    }
+
+/** `auth/status` answer of an ACP agent (ACP auth RFD), as the adapter sends it. */
+export interface AcpAuthAccount {
+  label: string
+  description?: string
+  email?: string
+  organization?: string
+  active?: boolean
+  plan?: string
+}
+
+export interface AcpAuthStatus {
+  state: 'authenticated' | 'unauthenticated' | 'unknown' | (string & {})
+  accounts: AcpAuthAccount[]
+}
+
+/** One meter of a `quota/status` pool (e.g. the 5-hour or weekly window). */
+export interface AcpQuotaMeter {
+  meterId: string
+  label: string
+  usedPercent?: number
+  resetsAt?: string
+  status?: string
+  used?: number
+  limit?: number
+  unit?: string
+}
+
+export interface AcpQuotaPool {
+  poolId: string
+  label: string
+  description?: string
+  state?: string
+  meters: AcpQuotaMeter[]
+}
+
+/** Result of the local /status command: what the agent answered, per request. */
+export interface ChatCliStatus {
+  supported: boolean
+  auth: AcpAuthStatus | null
+  authError?: string
+  quota: AcpQuotaPool[] | null
+  quotaError?: string
+  sessionStatus: string | null
+  sessionStatusError?: string
+}
+
+/** Token counters summed from the prompt responses' `usage`. */
+export interface ChatTokenUsage {
+  inputTokens: number
+  outputTokens: number
+  cachedReadTokens: number
+  cachedWriteTokens: number
+  totalTokens: number
+}
+
+/** Session usage collected from `usage_update` notifications and prompt responses. */
+export interface ChatSessionUsage {
+  costAmount: number | null
+  costCurrency: string | null
+  contextUsed: number | null
+  contextSize: number | null
+  tokens: ChatTokenUsage
+  turns: number
+  updatedAt: string
+}
+
+/** A terminal login method the agent offers in its `initialize` answer. */
+export interface ChatLoginMethod {
+  id: string
+  name: string
+  description?: string
+  command: string
+  args: string[]
+  shellCommand: string
+}
+
+/** An earlier user message of the chat that `/rewind` can return to. */
+export interface ChatRewindPoint {
+  cursorId: string
+  messageId: string
+  text: string
+  createdAt: string
+}
+
+export interface ChatRewindResult {
+  rewound: boolean
+  reason?: string
+  removedMessageIds: string[]
+  chat?: AcpChatSummary
+}

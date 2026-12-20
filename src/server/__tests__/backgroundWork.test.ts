@@ -41,6 +41,31 @@ describe('detectsBackgroundWork', () => {
     const content = [CLAUDE_ONE_SHELL, '', 'line 2', '   ', 'line 3', '', 'line 4'].join('\n')
     expect(detectsBackgroundWork(content)).toBe(true)
   })
+
+  test('true for Agy background command and subagent rows above trailing hint divider', () => {
+    const content = [
+      '● Ran 2 commands',
+      '─────────────────────────────────────────────────────',
+      '>',
+      '─────────────────────────────────────────────────────',
+      '  ● [12:46:19] docker run --rm --init ... running',
+      '  ● Agent(self: qrowsfix Directory Method Fixer) ...',
+      '─────────────────────────────────────────────────────',
+      '  Press up to edit queued messages',
+    ].join('\n')
+    expect(detectsBackgroundWork(content)).toBe(true)
+  })
+
+  test('false for idle Agy footer without running tasks or subagents', () => {
+    const content = [
+      'Done.',
+      '─────────────────────────────────────────────────────',
+      '>',
+      '─────────────────────────────────────────────────────',
+      '  Gemini 4 Neon · Auto',
+    ].join('\n')
+    expect(detectsBackgroundWork(content)).toBe(false)
+  })
 })
 
 describe('resolveTurnStatus with background work', () => {

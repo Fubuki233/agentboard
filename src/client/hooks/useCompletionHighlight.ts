@@ -6,25 +6,36 @@ import { useCallback, useEffect, useMemo, useRef, type RefObject } from 'react'
 import type { DockviewApi } from 'dockview-react'
 import type { Session } from '@shared/types'
 import { useSessionStore } from '../stores/sessionStore'
+import { useChatStore } from '../stores/chatStore'
+import { chatPanelId } from '../lib/filePanels'
 import { newlyFinished, paneIsDone, playPaneAnimation } from '../lib/completionHighlight'
 import { isPageVisible, turnJustEnded } from '../utils/unreadSessions'
 
 const PULSE_MS = 1800
 const SINGLE_PULSE_MS = 600
 
-type PanelParams = { sessionId?: string } | undefined
+type PanelParams = { sessionId?: string; chatId?: string; kind?: string } | undefined
 
 export function useCompletionHighlight(apiRef: RefObject<DockviewApi | null>, ready: boolean): () => void {
-  const unreadIds = useSessionStore((state) => state.unreadSessionIds)
+  const unreadSessionIds = useSessionStore((state) => state.unreadSessionIds)
   const sessions = useSessionStore((state) => state.sessions)
-  const unread = useMemo(() => new Set(unreadIds), [unreadIds])
+  const unreadChatIds = useChatStore((state) => state.unreadChatIds)
+  const lastCompletedChatEvent = useChatStore((state) => state.lastCompletedChatEvent)
+  const unread = useMemo(
+    () => new Set([...unreadSessionIds, ...unreadChatIds.map((id) => chatPanelId(id))]),
+    [unreadSessionIds, unreadChatIds]
+  )
   const unreadRef = useRef(unread)
   unreadRef.current = unread
   const running = useRef(new Map<string, () => void>())
 
   const syncMarks = useCallback(() => {
     for (const group of apiRef.current?.groups ?? []) {
-      const active = (group.activePanel?.params as PanelParams)?.sessionId
+      const params = group.activePanel?.params as PanelParams
+      const active =
+        params?.kind === 'chat' && params.chatId
+          ? chatPanelId(params.chatId)
+          : params?.sessionId
       group.element.classList.toggle('ab-pane-done', paneIsDone(active, unreadRef.current))
     }
   }, [apiRef])
@@ -58,6 +69,19 @@ export function useCompletionHighlight(apiRef: RefObject<DockviewApi | null>, re
     const session = sessions.find((item) => item.id === selectedId)
     if (session && turnJustEnded(before.get(session.id), session)) play(session.id, 'ab-pane-done-once', SINGLE_PULSE_MS)
   }, [sessions, ready, play])
+
+  // The focused chat pane never goes unread, so pulse it when its turn completes.
+  const lastCompletedChatNonce = useRef<number>(lastCompletedChatEvent?.nonce ?? 0)
+  useEffect(() => {
+    if (!lastCompletedChatEvent) return
+    if (lastCompletedChatEvent.nonce === lastCompletedChatNonce.current) return
+    lastCompletedChatNonce.current = lastCompletedChatEvent.nonce
+    if (!ready || !isPageVisible()) return
+    const selectedChatId = useChatStore.getState().selectedChatId
+    if (selectedChatId === lastCompletedChatEvent.chatId) {
+      play(chatPanelId(lastCompletedChatEvent.chatId), 'ab-pane-done-once', SINGLE_PULSE_MS)
+    }
+  }, [lastCompletedChatEvent, ready, play])
 
   useEffect(() => {
     const animations = running.current

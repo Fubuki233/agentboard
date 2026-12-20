@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, mock, test } from 'bun:test'
 import { clientLog, setClientLogLevel } from '../utils/clientLog'
 
 const fetchMock = mock(() => Promise.resolve())
+const originalFetch = globalThis.fetch
 
 beforeEach(() => {
   globalThis.fetch = fetchMock as unknown as typeof fetch
@@ -11,6 +12,8 @@ beforeEach(() => {
 
 afterEach(() => {
   setClientLogLevel('info')
+  // Later test files in the same process need the real fetch (unix-socket proxy tests).
+  globalThis.fetch = originalFetch
 })
 
 describe('clientLog', () => {

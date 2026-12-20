@@ -1,15 +1,23 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentSession, ServerMessage, Session, SessionKillSource } from '@shared/types'
 import Header from './components/Header'
-import SessionList from './components/SessionList'
 import Terminal from './components/Terminal'
 import NewSessionModal from './components/NewSessionModal'
+import NewChatModal from './components/chat/NewChatModal'
+import AgentSidebar from './components/chat/AgentSidebar'
+import ChatPane from './components/chat/ChatPane'
+import SessionDrawer from './components/SessionDrawer'
+import { claimChatAlertSound, useChatStore } from './stores/chatStore'
+import { chatPanelId, parseChatPanelId } from './lib/filePanels'
+import { buildTmuxCommandForAcpChat, mapTmuxAgentToAcpId } from './lib/sessionModeSwitch'
 import SettingsModal from './components/SettingsModal'
 import MoveToSlotModal from './components/MoveToSlotModal'
 import SeatProfileModal from './components/SeatProfileModal'
 import { getSelectedSlot } from './lib/workspaceSlot'
 import { DEFAULT_SLOT_ID } from '@shared/slots'
 import { ToastViewport } from './components/Toast'
+import { PortsModal } from './components/PortsPanel'
+import { usePortForwardStore } from './stores/portForwardStore'
 import { useSessionStore } from './stores/sessionStore'
 import {
   useSettingsStore,
@@ -17,6 +25,7 @@ import {
   resolveSystemUserPathPreferences,
   SIDEBAR_MAX_WIDTH,
   SIDEBAR_MIN_WIDTH,
+  TERMINAL_PRESET_COMMAND,
 } from './stores/settingsStore'
 import { useThemeStore } from './stores/themeStore'
 import { useWebSocket } from './hooks/useWebSocket'
@@ -32,15 +41,14 @@ import { useWorkspaceStore } from './stores/workspaceStore'
 import { useSystemMetricsStore } from './stores/systemMetricsStore'
 import { LOCAL_HOST_ID, useHostMetricsStore } from './stores/hostMetricsStore'
 import { isIOSDevice } from './utils/device'
-import type { QuickReplyAction } from '@shared/quickReply'
 import { useIsMobileLayout } from './hooks/useMobileLayout'
 import WorkspaceTopBar from './components/WorkspaceTopBar'
 import { SidebarFooter, SidebarNav } from './components/SidebarNav'
 import UploadTray from './components/UploadTray'
-import BoardView from './components/BoardView'
+import DownloadTray from './components/DownloadTray'
 import TerminalWorkspace, { CLOSE_ACTIVE_TAB_EVENT } from './components/TerminalWorkspace'
+import BottomTerminalPanel from './components/BottomTerminalPanel'
 import { hibernatingPanelId } from './components/workspaceContext'
-import MobileBoard from './components/MobileBoard'
 import {
   configureNativeCompletionNotifications,
   sendCompletionNotification,
@@ -92,10 +100,13 @@ export default function App({
 }: AppProps = {}) {
   const { t } = useAppTranslation()
   const [isModalOpen, setIsModalOpen] = useState(false)
+  const [isNewChatOpen, setIsNewChatOpen] = useState(false)
+  const [mobileChatDrawerOpen, setMobileChatDrawerOpen] = useState(false)
   const [newSessionInitialHost, setNewSessionInitialHost] = useState<string | undefined>(undefined)
   const [newSessionInitialPath, setNewSessionInitialPath] = useState<string | undefined>(undefined)
   const [newSessionInitialCommand, setNewSessionInitialCommand] = useState<string | undefined>(undefined)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
+  const [isPortsModalOpen, setIsPortsModalOpen] = useState(false)
   const [isSeatProfileOpen, setIsSeatProfileOpen] = useState(false)
   const [moveSlotSessionId, setMoveSlotSessionId] = useState<string | null>(null)
   const [serverError, setServerError] = useState<string | null>(null)
@@ -298,6 +309,8 @@ export default function App({
     }
   }, [setSidebarWidth])
 
+  const pendingTerminalPlacementRef = useRef<'auto' | 'bottom' | 'tab' | null>(null)
+
   useEffect(() => {
     const unsubscribe = subscribe((message: ServerMessage) => {
       if (message.type === 'terminal-output') {
@@ -399,13 +412,59 @@ export default function App({
       if (message.type === 'session-update') {
         updateSession(message.session)
       }
+      if (message.type === 'chat-status') {
+        const chatState = useChatStore.getState()
+        chatState.applyChatStatusUpdate({
+          chatId: message.chatId,
+          liveStatus: message.liveStatus,
+          activeBackgroundTaskCount: message.activeBackgroundTaskCount,
+          updatedAt: message.updatedAt,
+        })
+        if (
+          message.liveStatus !== 'idle' &&
+          chatState.selectedChatId === message.chatId &&
+          !chatState.liveTurns[message.chatId]
+        ) {
+          void chatState.loadChatDetail(message.chatId, systemUser, {
+            force: true,
+            silent: true,
+          })
+        }
+        return
+      }
       if (message.type === 'agent-notification') {
         // Sounds follow the same server events as notifications: a finished
         // turn from the agent log or a new input request, not status flips
         const { soundOnPermission, soundOnIdle, notifyOnCompletion } = useSettingsStore.getState()
-        if (message.kind === 'permission' && soundOnPermission) void playPermissionSound()
-        if (message.kind === 'completion' && soundOnIdle) void playIdleSound()
-        if (notifyOnCompletion) notifyAgentEvent(message)
+        const notifiedChatId = message.sessionId ? parseChatPanelId(message.sessionId) : null
+        // Suppress legacy sidecar fallback notifications emitted for tool-only autonomous fragments
+        const isSilentAutonomousFragment =
+          Boolean(notifiedChatId) &&
+          message.kind === 'completion' &&
+          message.body.trim() === '后台任务有新进展'
+        const canPlaySound = notifiedChatId
+          ? !isSilentAutonomousFragment && claimChatAlertSound(notifiedChatId, message.kind)
+          : true
+        if (canPlaySound && message.kind === 'permission' && soundOnPermission) void playPermissionSound()
+        if (canPlaySound && message.kind === 'completion' && soundOnIdle) void playIdleSound()
+        if (notifyOnCompletion && !isSilentAutonomousFragment) notifyAgentEvent(message)
+        if (notifiedChatId) {
+          const chatState = useChatStore.getState()
+          if (message.kind === 'completion' && !isSilentAutonomousFragment) {
+            chatState.noteChatCompleted(notifiedChatId)
+          }
+          const activeSlot = getSelectedSlot() ?? DEFAULT_SLOT_ID
+          void chatState.loadChats({ systemUser, slot: activeSlot, includeArchived: true })
+          if (
+            chatState.selectedChatId === notifiedChatId ||
+            Boolean(chatState.detailsById[notifiedChatId])
+          ) {
+            void chatState.loadChatDetail(notifiedChatId, systemUser, {
+              force: true,
+              silent: true,
+            })
+          }
+        }
         return
       }
       if (message.type === 'session-created') {
@@ -414,7 +473,21 @@ export default function App({
         if (!currentSessions.some((s) => s.id === message.session.id)) {
           setSessions([message.session, ...currentSessions])
         }
-        setSelectedSessionId(message.session.id)
+        const requestedPlacement = pendingTerminalPlacementRef.current ?? 'auto'
+        pendingTerminalPlacementRef.current = null
+        const hasOpenAcpChat = Boolean(useChatStore.getState().selectedChatId)
+        const openInBottom =
+          requestedPlacement === 'bottom' ||
+          (requestedPlacement === 'auto' && hasOpenAcpChat)
+        if (openInBottom) {
+          useWorkspaceStore.getState().openBottomTerminal(message.session.id)
+        } else {
+          const workspace = useWorkspaceStore.getState()
+          if (workspace.bottomTerminalIds.includes(message.session.id)) {
+            workspace.closeBottomTerminal(message.session.id)
+          }
+          setSelectedSessionId(message.session.id)
+        }
         if (
           !message.session.remote ||
           (message.session.systemUser && message.session.systemUser === systemUser)
@@ -436,6 +509,7 @@ export default function App({
         // those stale broadcasts.  Cleanup happens on reconnect (epoch mismatch)
         // or kill-failed (rollback).
         invalidateSnapshotCache(message.sessionId)
+        useWorkspaceStore.getState().removeSession(message.sessionId)
         const currentSessions = useSessionStore.getState().sessions
         const nextSessions = currentSessions.filter(
           (session) => session.id !== message.sessionId
@@ -453,6 +527,9 @@ export default function App({
       if (message.type === 'system-metrics') {
         useHostMetricsStore.getState().apply(LOCAL_HOST_ID, message.metrics)
         useSystemMetricsStore.getState().apply(message.metrics)
+      }
+      if (message.type === 'port-forwards') {
+        usePortForwardStore.getState().setSnapshot(message.ports, message.config)
       }
       if (message.type === 'agent-sessions') {
         const active = Array.isArray(message.active) ? message.active : []
@@ -880,6 +957,7 @@ export default function App({
     // xterm.js rendering. Without flushSync, React 18 may defer the paint.
     flushSync(() => {
       markSessionExiting(sessionId)
+      useWorkspaceStore.getState().removeSession(sessionId)
       setSessions(currentSessions.filter(s => s.id !== sessionId))
     })
     sendMessage({ type: 'session-kill', sessionId, source })
@@ -949,11 +1027,10 @@ export default function App({
         return
       }
 
-      // Workspace views: [mod]+B / M. Digits already select sessions.
-      const workspaceShortcut = { KeyB: 'board', KeyM: 'terminal' } as const
-      if (isShortcut && code in workspaceShortcut) {
+      // Workspace view shortcut: [mod]+M.
+      if (isShortcut && code === 'KeyM') {
         event.preventDefault()
-        useWorkspaceStore.getState().setView(workspaceShortcut[code as keyof typeof workspaceShortcut])
+        useWorkspaceStore.getState().setView('terminal')
         return
       }
 
@@ -967,8 +1044,17 @@ export default function App({
       // New session: [mod]+N
       if (isShortcut && code === 'KeyN') {
         event.preventDefault()
-        if (!isModalOpen && settingsHydrated) {
+        if (!isModalOpen && !isNewChatOpen && settingsHydrated) {
           setIsModalOpen(true)
+        }
+        return
+      }
+
+      // Toggle integrated bottom terminal panel: Ctrl+` (VS Code shortcut)
+      if (event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey && code === 'Backquote') {
+        if (!isModalOpen && !isNewChatOpen && !isSettingsOpen) {
+          event.preventDefault()
+          window.dispatchEvent(new Event('agentboard:toggle-bottom-terminal'))
         }
         return
       }
@@ -987,6 +1073,8 @@ export default function App({
     return () => window.removeEventListener('keydown', handleKeyDown)
   }, [
     isModalOpen,
+    isNewChatOpen,
+    isSettingsOpen,
     selectedSessionId,
     selectedHibernatingSessionId,
     setSelectedSessionId,
@@ -1008,12 +1096,14 @@ export default function App({
   }
   const handleOpenSettings = () => setIsSettingsOpen(true)
 
-  const handleCreateSession = (
+  const handleCreateSession = useCallback((
     projectPath: string,
     name?: string,
     command?: string,
-    host?: string
+    host?: string,
+    placement: 'auto' | 'bottom' | 'tab' = 'auto'
   ) => {
+    pendingTerminalPlacementRef.current = placement
     sendMessage({
       type: 'session-create',
       projectPath,
@@ -1022,7 +1112,7 @@ export default function App({
       host,
     })
     if (!host) setSystemUserLastProjectPath(systemUser, projectPath)
-  }
+  }, [sendMessage, setSystemUserLastProjectPath, systemUser])
 
   const handleResumeSession = (sessionId: string) => {
     sendMessage({ type: 'session-wake', sessionId })
@@ -1080,33 +1170,260 @@ export default function App({
   }, [])
 
   const isMobile = useIsMobileLayout()
-  const workspaceView = useWorkspaceStore((state) => state.view)
   const sidebarCollapsed = useWorkspaceStore((state) => state.sidebarCollapsed)
   // iPads keep the classic terminal for its touch key strip.
   const usesClassicTerminal = isMobile || isIOSDevice()
-  const filePanelSession = selectedSession
-  const mobileBoardOpen = useWorkspaceStore((state) => state.mobileBoardOpen)
-  const setMobileBoardOpen = useWorkspaceStore((state) => state.setMobileBoardOpen)
+  const chats = useChatStore((state) => state.chats)
+  const selectedChatId = useChatStore((state) => state.selectedChatId)
+  const setSelectedChatId = useChatStore((state) => state.setSelectedChatId)
+  const loadChats = useChatStore((state) => state.loadChats)
+  const loadAgents = useChatStore((state) => state.loadAgents)
 
-  // Selecting a session opens or focuses its tab in the terminal workspace.
+  const currentSlotId = getSelectedSlot() ?? DEFAULT_SLOT_ID
+
+  useEffect(() => {
+    void loadAgents(systemUser)
+    void loadChats({ systemUser, slot: currentSlotId, includeArchived: true })
+  }, [systemUser, currentSlotId, loadAgents, loadChats])
+
+  useEffect(() => {
+    const syncChatsOnResume = () => {
+      if (document.visibilityState === 'hidden') return
+      const state = useChatStore.getState()
+      if (state.selectedChatId) {
+        state.clearChatUnread(state.selectedChatId)
+      }
+      void state.loadChats({ systemUser, slot: currentSlotId, includeArchived: true })
+      if (state.selectedChatId) {
+        void state.loadChatDetail(state.selectedChatId, systemUser, {
+          force: true,
+          silent: true,
+        })
+      }
+    }
+    document.addEventListener('visibilitychange', syncChatsOnResume)
+    window.addEventListener('online', syncChatsOnResume)
+    return () => {
+      document.removeEventListener('visibilitychange', syncChatsOnResume)
+      window.removeEventListener('online', syncChatsOnResume)
+    }
+  }, [systemUser, currentSlotId])
+
+  // Lightweight reconcile while any chat appears active or has background work,
+  // so status self-heals even across proxy blips or before sidecar restarts.
+  useEffect(() => {
+    const timer = setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
+      const state = useChatStore.getState()
+      const hasAnyActive =
+        Object.keys(state.liveTurns).length > 0 ||
+        state.chats.some(
+          (c) =>
+            !c.archived &&
+            (c.liveStatus !== 'idle' || (c.activeBackgroundTaskCount ?? 0) > 0)
+        )
+      if (!hasAnyActive) return
+      void state.loadChats({ systemUser, slot: currentSlotId, includeArchived: true })
+    }, 10_000)
+    return () => clearInterval(timer)
+  }, [systemUser, currentSlotId])
+
+  useEffect(() => {
+    const onOpenNewChat = () => setIsNewChatOpen(true)
+    window.addEventListener('agentboard:open-new-chat', onOpenNewChat)
+    return () => window.removeEventListener('agentboard:open-new-chat', onOpenNewChat)
+  }, [])
+
+  const selectedChat = useMemo(
+    () => (selectedChatId ? chats.find((c) => c.id === selectedChatId) ?? null : null),
+    [chats, selectedChatId]
+  )
+
+  const filePanelSession = useMemo<Session | null>(() => {
+    if (selectedChat) {
+      return {
+        id: chatPanelId(selectedChat.id),
+        name: selectedChat.title,
+        tmuxWindow: '',
+        projectPath: selectedChat.cwd,
+        status: 'waiting',
+        lastActivity: selectedChat.updatedAt,
+        createdAt: selectedChat.createdAt,
+        source: 'managed',
+        systemUser: selectedChat.systemUser,
+        slot: selectedChat.slot ?? undefined,
+      }
+    }
+    return selectedSession
+  }, [selectedChat, selectedSession])
+
+  // Selecting a tmux session routes it smartly:
+  // - Already in bottom panel -> focus in bottom panel
+  // - Already in a Dockview tab -> focus tab
+  // - Otherwise: if an ACP chat is open -> dock in bottom panel; else -> open in new tab
   const openSession = useCallback((sessionId: string) => {
     const workspace = useWorkspaceStore.getState()
-    if (workspace.panes.includes(sessionId)) workspace.requestFlash(sessionId)
+    if (workspace.bottomTerminalIds.includes(sessionId)) {
+      workspace.setActiveBottomTerminal(sessionId)
+      return
+    }
+    if (workspace.panes.includes(sessionId)) {
+      setSelectedChatId(null)
+      workspace.requestFlash(sessionId)
+      setSelectedSessionId(sessionId)
+      workspace.setView('terminal')
+      return
+    }
+    if (useChatStore.getState().selectedChatId) {
+      workspace.openBottomTerminal(sessionId)
+      return
+    }
+    setSelectedChatId(null)
     setSelectedSessionId(sessionId)
     workspace.setView('terminal')
+  }, [setSelectedChatId, setSelectedSessionId])
+
+  const handleMoveTerminalToBottom = useCallback((sessionId: string) => {
+    if (useSessionStore.getState().selectedSessionId === sessionId) {
+      setSelectedSessionId(null)
+    }
+    useWorkspaceStore.getState().moveTerminalToBottom(sessionId)
   }, [setSelectedSessionId])
 
+  const handleMoveTerminalToTab = useCallback((sessionId: string) => {
+    setSelectedChatId(null)
+    useWorkspaceStore.getState().moveTerminalToTab(sessionId)
+    setSelectedSessionId(sessionId)
+  }, [setSelectedChatId, setSelectedSessionId])
+
+  const handleCreateBottomTerminal = useCallback(() => {
+    const resolvedCwd =
+      selectedChat?.cwd ||
+      (selectedSession && !selectedSession.remote && selectedSession.systemUser === systemUser
+        ? selectedSession.projectPath
+        : undefined) ||
+      lastProjectPath ||
+      defaultProjectDir ||
+      '~'
+    handleCreateSession(resolvedCwd, undefined, TERMINAL_PRESET_COMMAND, undefined, 'bottom')
+  }, [defaultProjectDir, handleCreateSession, lastProjectPath, selectedChat?.cwd, selectedSession, systemUser])
+
+  const handleToggleBottomTerminal = useCallback(() => {
+    const workspace = useWorkspaceStore.getState()
+    if (workspace.bottomTerminalOpen) {
+      workspace.setBottomTerminalOpen(false)
+      return
+    }
+    if (workspace.bottomTerminalIds.length > 0) {
+      workspace.setBottomTerminalOpen(true)
+      return
+    }
+    workspace.setBottomTerminalOpen(true)
+    handleCreateBottomTerminal()
+  }, [handleCreateBottomTerminal])
+
+  useEffect(() => {
+    const onToggle = () => handleToggleBottomTerminal()
+    window.addEventListener('agentboard:toggle-bottom-terminal', onToggle)
+    return () => window.removeEventListener('agentboard:toggle-bottom-terminal', onToggle)
+  }, [handleToggleBottomTerminal])
+
+  const openChat = useCallback((chatId: string) => {
+    setSelectedChatId(chatId)
+    setMobileChatDrawerOpen(false)
+    useWorkspaceStore.getState().openChat(chatId)
+  }, [setSelectedChatId])
+
+  // An ended (archived) chat leaves the workspace, wherever it was ended from.
+  useEffect(() => {
+    const workspace = useWorkspaceStore.getState()
+    for (const chat of chats) {
+      if (!chat.archived) continue
+      const panelId = chatPanelId(chat.id)
+      if (workspace.panes.includes(panelId)) workspace.removeSession(panelId)
+      if (chat.id === selectedChatId) setSelectedChatId(null)
+    }
+  }, [chats, selectedChatId, setSelectedChatId])
+
+  const handleSwitchChatToTmux = useCallback(async (chatId: string) => {
+    const chat = useChatStore.getState().chats.find((c) => c.id === chatId)
+    if (!chat) return
+    const command = buildTmuxCommandForAcpChat(chat)
+    pendingTerminalPlacementRef.current = 'tab'
+    sendMessage({
+      type: 'session-create',
+      projectPath: chat.cwd,
+      name: chat.title,
+      command,
+    })
+    if (selectedChatId === chatId) setSelectedChatId(null)
+    useWorkspaceStore.getState().removeSession(chatPanelId(chatId))
+    await useChatStore.getState().updateChat(chatId, {
+      systemUser: systemUser || chat.systemUser,
+      archived: true,
+    }).catch(() => {})
+  }, [selectedChatId, sendMessage, setSelectedChatId, systemUser])
+
+  const handleSwitchTmuxToAcp = useCallback(async (sessionId: string) => {
+    const session = sessions.find((s) => s.id === sessionId)
+    if (!session) return
+    const agentId = mapTmuxAgentToAcpId(session.agentType, session.command)
+    const created = await useChatStore.getState().createChat({
+      systemUser: systemUser || session.systemUser,
+      slot: currentSlotId,
+      agentId,
+      cwd: session.projectPath,
+      title: session.agentSessionName?.trim() || session.name,
+      acpSessionId: session.agentSessionId?.trim() || undefined,
+    })
+    if (session.agentSessionId?.trim() && !session.remote && session.source === 'managed') {
+      handleHibernateSession(session.agentSessionId.trim())
+    } else {
+      handleKillSession(session.id, 'session_list_context_menu')
+    }
+    useWorkspaceStore.getState().removeSession(session.id)
+    openChat(created.id)
+  }, [currentSlotId, handleHibernateSession, handleKillSession, openChat, sessions, systemUser])
+
+  const handleSwitchAllToTmux = useCallback(async () => {
+    const activeChats = useChatStore.getState().chats.filter((c) => !c.archived)
+    for (const chat of activeChats) {
+      await handleSwitchChatToTmux(chat.id)
+    }
+  }, [handleSwitchChatToTmux])
+
+  const handleSwitchAllToAcp = useCallback(async () => {
+    const activeTmux = [...sessions]
+    let lastChatId: string | null = null
+    for (const session of activeTmux) {
+      const agentId = mapTmuxAgentToAcpId(session.agentType, session.command)
+      const created = await useChatStore.getState().createChat({
+        systemUser: systemUser || session.systemUser,
+        slot: currentSlotId,
+        agentId,
+        cwd: session.projectPath,
+        title: session.agentSessionName?.trim() || session.name,
+        acpSessionId: session.agentSessionId?.trim() || undefined,
+      })
+      if (session.agentSessionId?.trim() && !session.remote && session.source === 'managed') {
+        handleHibernateSession(session.agentSessionId.trim())
+      } else {
+        handleKillSession(session.id, 'session_list_context_menu')
+      }
+      useWorkspaceStore.getState().removeSession(session.id)
+      lastChatId = created.id
+    }
+    if (lastChatId) openChat(lastChatId)
+  }, [currentSlotId, handleHibernateSession, handleKillSession, openChat, sessions, systemUser])
+
   const openHibernatingSession = useCallback((sessionId: string) => {
+    setSelectedChatId(null)
     const workspace = useWorkspaceStore.getState()
     const panelId = hibernatingPanelId(sessionId)
     if (workspace.panes.includes(panelId)) workspace.requestFlash(panelId)
     setSelectedHibernatingSessionId(sessionId)
     workspace.setView('terminal')
-  }, [setSelectedHibernatingSessionId])
-
-  const handleQuickReply = useCallback((sessionId: string, action: QuickReplyAction) => {
-    sendMessage({ type: 'session-quick-reply', sessionId, action })
-  }, [sendMessage])
+  }, [setSelectedChatId, setSelectedHibernatingSessionId])
 
   useEffect(() => {
     if (!hasLoaded || connectionStatus !== 'connected') return
@@ -1150,29 +1467,48 @@ export default function App({
           hideNewSession
           hideSettings
         />}
-        <SidebarNav shortcutsEnabled={!isMobile && !isModalOpen && !isSettingsOpen} />
-        {sidebarCollapsed ? <div className="flex-1" /> : <SessionList
-          variant="sidebar"
+        <SidebarNav
+          shortcutsEnabled={!isMobile && !isModalOpen && !isNewChatOpen && !isSettingsOpen}
+          onNewChat={() => setIsNewChatOpen(true)}
+        />
+        {sidebarCollapsed ? <div className="flex-1" /> : <AgentSidebar
+          systemUser={systemUser || ''}
+          slot={currentSlotId}
+          selectedChatId={selectedChatId}
+          onSelectChat={openChat}
+          onNewChat={() => setIsNewChatOpen(true)}
+          hideNewChat
+          onSwitchChatToTmux={(id) => void handleSwitchChatToTmux(id)}
+          onSwitchSessionToAcp={(id) => void handleSwitchTmuxToAcp(id)}
+          onSwitchAllToTmux={() => void handleSwitchAllToTmux()}
+          onSwitchAllToAcp={() => void handleSwitchAllToAcp()}
           sessions={sessions}
           activeAgentSessions={activeAgentSessions}
           hibernatingSessions={hibernatingAgentSessions}
           historySessions={historyAgentSessions}
           selectedSessionId={selectedSessionId}
           selectedHibernatingSessionId={selectedHibernatingSessionId}
-          onSelect={openSession}
+          onSelectSession={openSession}
+          onOpenSessionInBottom={handleMoveTerminalToBottom}
+          onOpenSessionInTab={handleMoveTerminalToTab}
           onSelectHibernating={openHibernatingSession}
-          onRename={handleRenameSession}
-          onResume={handleResumeSession}
-          onHibernate={handleHibernateSession}
-          onKill={handleKillSession}
-          onDuplicate={handleDuplicateSession}
+          onRenameSession={handleRenameSession}
+          onResumeSession={handleResumeSession}
+          onHibernateSession={handleHibernateSession}
+          onKillSession={handleKillSession}
+          onDuplicateSession={handleDuplicateSession}
           onMoveToSlot={systemUser ? handleMoveToSlot : undefined}
           onMoveToHistory={handleMoveToHistory}
           onNewSession={handleNewSession}
           loading={!hasLoaded}
           error={connectionError || serverError}
         />}
-        <SidebarFooter onOpenSettings={handleOpenSettings} onNewSession={handleNewSession} />
+        <SidebarFooter
+          onOpenSettings={handleOpenSettings}
+          onNewSession={handleNewSession}
+          onNewChat={() => setIsNewChatOpen(true)}
+          hideNewSession={!sidebarCollapsed}
+        />
       </div>
 
       {/* Sidebar resize handle */}
@@ -1186,11 +1522,46 @@ export default function App({
           sessions={filteredSortedSessions}
           selectedSessionId={selectedSessionId}
           onOpen={openSession}
+          onOpenChat={openChat}
+          onToggleBottomTerminal={handleToggleBottomTerminal}
         />
         <div className="flex min-h-0 min-w-0 flex-1">
+          {/* Mobile full-screen ChatPane when a Chat session is selected */}
+          {isMobile && selectedChatId && (
+            <div className="min-h-0 min-w-0 flex-1">
+              <ChatPane
+                chatId={selectedChatId}
+                systemUser={systemUser || ''}
+                onDeleted={() => setSelectedChatId(null)}
+                onForked={(newId) => openChat(newId)}
+                onSwitchToTmux={(id) => void handleSwitchChatToTmux(id)}
+                onToggleBottomTerminal={handleToggleBottomTerminal}
+                mobileHeaderLeft={
+                  <button
+                    type="button"
+                    aria-label="打开会话菜单"
+                    onClick={() => setMobileChatDrawerOpen(true)}
+                    className="flex size-[44px] shrink-0 items-center justify-center rounded-full text-secondary hover:bg-hover hover:text-primary active:scale-95"
+                  >
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="1.75"
+                      strokeLinecap="round"
+                      className="h-5 w-5"
+                      aria-hidden="true"
+                    >
+                      <path d="M4 9h16M4 15h16" />
+                    </svg>
+                  </button>
+                }
+              />
+            </div>
+          )}
           {/* Desktop board and grid replace the terminal; its socket must detach
               so one tmux window is never resized by two clients. */}
-          {(isMobile || (usesClassicTerminal && workspaceView === 'terminal')) && (
+          {((isMobile && !selectedChatId) || (!isMobile && usesClassicTerminal)) && (
           <Terminal
             session={selectedSession}
             sessions={filteredSortedSessions}
@@ -1208,6 +1579,7 @@ export default function App({
             onKillSession={handleKillSession}
             onRenameSession={handleRenameSession}
             onOpenSettings={handleOpenSettings}
+            onOpenPorts={() => setIsPortsModalOpen(true)}
             authUsername={authUsername}
             systemUser={systemUser}
             onSignOut={onSignOut}
@@ -1222,10 +1594,7 @@ export default function App({
             error={connectionError || serverError}
           />
           )}
-          {!isMobile && workspaceView === 'board' && (
-            <BoardView sessions={filteredSortedSessions} onOpen={openSession} onQuickReply={handleQuickReply} sendMessage={sendMessage} subscribe={subscribe} />
-          )}
-          {!usesClassicTerminal && workspaceView === 'terminal' && (
+          {!usesClassicTerminal && (
             <TerminalWorkspace
               sessions={filteredSortedSessions}
               hibernatingSessions={hibernatingAgentSessions}
@@ -1238,23 +1607,98 @@ export default function App({
               onKill={handleKillSession}
               onResume={handleResumeSession}
               onMoveToHistory={handleMoveToHistory}
-              onNewSession={handleNewSession}
+              onNewSession={() => setIsNewChatOpen(true)}
+              onSelectSession={openSession}
+              onOpenChat={openChat}
+              onChatDeleted={(deletedId) => {
+                if (selectedChatId === deletedId) setSelectedChatId(null)
+              }}
+              onSwitchChatToTmux={(id) => void handleSwitchChatToTmux(id)}
+              onSwitchSessionToAcp={(id) => void handleSwitchTmuxToAcp(id)}
+              onMoveToBottom={handleMoveTerminalToBottom}
             />
           )}
         </div>
+        {(!usesClassicTerminal || (isMobile && Boolean(selectedChatId))) && (
+          <BottomTerminalPanel
+            sessions={filteredSortedSessions}
+            systemUser={systemUser || ''}
+            canMoveToTab={!usesClassicTerminal}
+            onNewTerminal={handleCreateBottomTerminal}
+            onMoveToTab={handleMoveTerminalToTab}
+            onKillSession={handleKillSession}
+          />
+        )}
       </div>
 
-      {isMobile && mobileBoardOpen && (
-        <MobileBoard
+      {isMobile && selectedChatId && (
+        <SessionDrawer
+          isOpen={mobileChatDrawerOpen}
+          onClose={() => setMobileChatDrawerOpen(false)}
           sessions={filteredSortedSessions}
-          onClose={() => setMobileBoardOpen(false)}
-          onOpen={(sessionId) => {
-            setSelectedSessionId(sessionId)
-            setMobileBoardOpen(false)
+          activeAgentSessions={activeAgentSessions}
+          hibernatingSessions={hibernatingAgentSessions}
+          historySessions={historyAgentSessions}
+          selectedSessionId={selectedSessionId}
+          selectedHibernatingSessionId={selectedHibernatingSessionId}
+          onSelect={(id) => {
+            setMobileChatDrawerOpen(false)
+            openSession(id)
           }}
-          onQuickReply={handleQuickReply}
+          onSelectHibernating={(id) => {
+            setMobileChatDrawerOpen(false)
+            openHibernatingSession(id)
+          }}
+          onSelectChat={(id) => {
+            setMobileChatDrawerOpen(false)
+            openChat(id)
+          }}
+          onNewChat={() => {
+            setMobileChatDrawerOpen(false)
+            setIsNewChatOpen(true)
+          }}
+          onRename={handleRenameSession}
+          onResume={handleResumeSession}
+          onHibernate={handleHibernateSession}
+          onMoveToHistory={handleMoveToHistory}
+          onMoveToSlot={systemUser ? handleMoveToSlot : undefined}
+          onNewSession={() => {
+            setMobileChatDrawerOpen(false)
+            handleNewSession()
+          }}
+          onOpenSettings={handleOpenSettings}
+          onOpenPorts={() => setIsPortsModalOpen(true)}
+          slotName={slotName}
+          onSwitchSlot={onSwitchSlot}
+          loading={!hasLoaded}
+          error={connectionError || serverError}
         />
       )}
+
+      <NewChatModal
+        isOpen={isNewChatOpen}
+        systemUser={systemUser || ''}
+        slot={currentSlotId}
+        hasOpenAcpChat={Boolean(selectedChatId)}
+        initialCwd={
+          selectedChat?.cwd ||
+          (selectedSession && !selectedSession.remote && selectedSession.systemUser === systemUser
+            ? selectedSession.projectPath
+            : undefined)
+        }
+        onClose={() => setIsNewChatOpen(false)}
+        onCreated={openChat}
+        onCreateTerminal={(projectPath, name, command) => {
+          handleCreateSession(projectPath, name, command, undefined, 'auto')
+        }}
+        onOpenAdvancedTerminal={() => {
+          if (!settingsHydrated) return
+          setNewSessionInitialHost(undefined)
+          setNewSessionInitialPath(selectedChat?.cwd || undefined)
+          setNewSessionInitialCommand(TERMINAL_PRESET_COMMAND)
+          setIsModalOpen(true)
+        }}
+      />
 
       <NewSessionModal
         isOpen={isModalOpen}
@@ -1271,6 +1715,7 @@ export default function App({
             ? selectedSession.projectPath
             : undefined
         }
+        systemUser={systemUser}
         remoteHosts={remoteHostStatuses}
         remoteAllowControl={remoteAllowControl}
         initialHost={newSessionInitialHost}
@@ -1316,7 +1761,15 @@ export default function App({
         />
       )}
 
-      <UploadTray />
+      <PortsModal
+        isOpen={isPortsModalOpen}
+        onClose={() => setIsPortsModalOpen(false)}
+      />
+
+      <div className="pointer-events-none fixed bottom-4 right-4 z-[95] flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2">
+        <DownloadTray />
+        <UploadTray />
+      </div>
       <ToastViewport />
     </div>
   )

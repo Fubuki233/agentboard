@@ -10,6 +10,15 @@ import { createMonitorHostStore } from './hostMetrics/hostStore'
 import { createRemoteHostStream } from './hostMetrics/remoteStream'
 import { createLocalExtras } from './hostMetrics/localExtras'
 import { createSshProbe, registerMonitorHostRoutes } from './hostMetrics/routes'
+import { buildPreviewFrameSrc } from './portForward/config'
+import { createPortForwardStore } from './portForward/store'
+import { createPortScannerHub } from './portForward/scanner'
+import {
+  createPortForwardProxy,
+  isPortProxySocketData,
+  type PortProxySocketData,
+} from './portForward/proxy'
+import { registerPortForwardRoutes } from './portForward/routes'
 import path from 'node:path'
 import fs from 'node:fs/promises'
 import { createInterface } from 'node:readline'
@@ -116,8 +125,20 @@ import {
   type DirectoryCreateResult,
 } from './directoryCreate'
 import { registerFileManagerRoutes } from './fileManager'
+import { AgySessionTitleStore } from './agySessionTitles'
+import {
+  reconcileLiveAgySession,
+  stripAgyResumeFlags,
+  verifyAgyWindowAssociation,
+} from './agySessionPersistence'
+import { getSubscriptionQuotas } from './subscriptionQuota'
 import { createOssStagingStore } from './uploadStaging'
 import { registerSlotRoutes } from './slotRoutes'
+import { AcpChatService } from './acp/service'
+import { AcpChatStore } from './acp/store'
+import { createAcpRoutes } from './acp/routes'
+import { createAcpProxyRoutes, subscribeAcpDaemonNotifications } from './acp/proxy'
+import { createSpeechStream, isSpeechSocketData, registerSpeechRoutes, type SpeechSocketData } from './speechTranscribe'
 import {
   createWorkspaceSlotStore,
   SLOT_WINDOW_OPTION,
@@ -554,22 +575,39 @@ logger.info('terminal_mode_resolved', {
   resolved: resolvedTerminalMode,
 })
 
+const portProxyDomains = Array.isArray(config.portProxyDomains) ? config.portProxyDomains : []
+const portScanIntervalMs =
+  typeof config.portScanIntervalMs === 'number' ? config.portScanIntervalMs : 3000
+
+const previewFrameSrcTargets = [
+  "'self'",
+  'http://localhost:*',
+  'https://localhost:*',
+  'http://127.0.0.1:*',
+  'https://127.0.0.1:*',
+  ...buildPreviewFrameSrc(portProxyDomains),
+].join(' ')
+
 const app = new Hono()
 const requestClientKeys = new WeakMap<Request, string>()
 
 app.use('*', async (c, next) => {
   await next()
-  // A PDF preview is shown in an iframe of this page by the browser's PDF viewer,
-  // which a frame ban or object-src 'none' would block. It may be framed by this
-  // origin only; every other response keeps the strict policy.
-  const framedPdf = new URL(c.req.url).pathname === '/api/files/preview' &&
+  // A PDF or HTML render preview is shown in an iframe of this page, which a
+  // frame ban or strict script/media CSP would block. Both may be framed by
+  // this origin only; every other response keeps the strict policy.
+  const pathname = new URL(c.req.url).pathname
+  const framedPdf = pathname === '/api/files/preview' &&
     c.res.headers.get('content-type')?.startsWith('application/pdf')
-  c.header('Content-Security-Policy', framedPdf
-    ? "frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
-    : "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' http: https: ws: wss:; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' http: https:")
+  const framedHtmlRender = pathname.startsWith('/api/files/render/')
+  c.header('Content-Security-Policy', framedHtmlRender
+    ? "frame-ancestors 'self'"
+    : framedPdf
+      ? "frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+      : `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' http: https: ws: wss:; frame-src ${previewFrameSrcTargets}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' http: https:`)
   c.header('Referrer-Policy', 'strict-origin-when-cross-origin')
   c.header('X-Content-Type-Options', 'nosniff')
-  c.header('X-Frame-Options', framedPdf ? 'SAMEORIGIN' : 'DENY')
+  c.header('X-Frame-Options', framedPdf || framedHtmlRender ? 'SAMEORIGIN' : 'DENY')
   if (config.tlsCert && config.tlsKey) {
     c.header('Strict-Transport-Security', 'max-age=31536000')
   }
@@ -1325,6 +1363,19 @@ async function verifyAllSessions(
         return [agentSession.sessionId, decision]
       }
 
+      if (agentSession.agentType === 'agy') {
+        const { verification, nameMatches } = verifyAgyWindowAssociation(
+          agentSession,
+          windowByTarget.get(currentWindow)
+        )
+        const decision: VerificationDecision = {
+          verification,
+          nameMatches,
+          windowExists: true,
+        }
+        return [agentSession.sessionId, decision]
+      }
+
       const excludeLogPaths = allLogPaths
         .filter((entry) => entry.sessionId !== agentSession.sessionId)
         .map((entry) => entry.logPath)
@@ -1367,6 +1418,8 @@ async function verifyAllSessions(
 
   return new Map(entries)
 }
+
+const agySessionTitles = new AgySessionTitleStore()
 
 export function hydrateSessionsWithAgentSessions(
   sessions: Session[],
@@ -1429,25 +1482,31 @@ export function hydrateSessionsWithAgentSessions(
       verification = precomputed.verification
       nameMatches = precomputed.nameMatches
     } else if (verifyAssociations) {
-      const otherSessionLogPaths = activeSessions
-        .filter((s) => s.sessionId !== agentSession.sessionId && s.currentWindow)
-        .map((s) => s.logFilePath)
-
-      verification = verifyWindowLogAssociationDetailed(
-        currentWindow,
-        agentSession.logFilePath,
-        logDirs,
-        {
-          context: {
-            agentType: agentSession.agentType,
-            projectPath: agentSession.projectPath,
-          },
-          excludeLogPaths: otherSessionLogPaths,
-        }
-      )
-
       const window = sessions.find((s) => s.tmuxWindow === currentWindow)
-      nameMatches = Boolean(window && window.name === agentSession.displayName)
+      if (agentSession.agentType === 'agy') {
+        const result = verifyAgyWindowAssociation(agentSession, window)
+        verification = result.verification
+        nameMatches = result.nameMatches
+      } else {
+        const otherSessionLogPaths = activeSessions
+          .filter((s) => s.sessionId !== agentSession.sessionId && s.currentWindow)
+          .map((s) => s.logFilePath)
+
+        verification = verifyWindowLogAssociationDetailed(
+          currentWindow,
+          agentSession.logFilePath,
+          logDirs,
+          {
+            context: {
+              agentType: agentSession.agentType,
+              projectPath: agentSession.projectPath,
+            },
+            excludeLogPaths: otherSessionLogPaths,
+          }
+        )
+
+        nameMatches = Boolean(window && window.name === agentSession.displayName)
+      }
     }
 
     if (verification) {
@@ -1496,7 +1555,31 @@ export function hydrateSessionsWithAgentSessions(
     activeMap.set(currentWindow, agentSession)
   }
 
+  let dormantChanged = false
   const hydrated = sessions.map((session) => {
+    if (session.agentType === 'agy') {
+      if (session.remote) {
+        return session
+      }
+      const agySummary = agySessionTitles.getForWindow(session.tmuxWindow)
+      const reconciled = reconcileLiveAgySession({
+        db,
+        session,
+        agySummary,
+        activeMap,
+        getConversationDbPath: (conversationId) =>
+          agySessionTitles.getConversationDbPath(conversationId),
+        resolveDisplayName: resolveAgentSessionDisplayName,
+      })
+      if (reconciled.dormantChanged) {
+        dormantChanged = true
+      }
+      for (const orphanedRecord of reconciled.orphaned) {
+        orphaned.push(toSlottedAgentSession(orphanedRecord))
+      }
+      return reconciled.session
+    }
+
     const agentSession = activeMap.get(session.tmuxWindow)
     if (!agentSession) {
       return session
@@ -1533,9 +1616,12 @@ export function hydrateSessionsWithAgentSessions(
       broadcast({ type: 'session-orphaned', session })
     }
     updateDormantAgentSessions()
+  } else if (dormantChanged) {
+    updateDormantAgentSessions()
   } else {
     updateActiveAgentSessions()
   }
+  agySessionTitles.pruneWindows(new Set(sessions.map((session) => session.tmuxWindow)))
   return hydrated
 }
 
@@ -2187,6 +2273,51 @@ registerMonitorHostRoutes(app, {
   probe: createSshProbe(monitorSshOptions),
 })
 
+const portProxyAuthRequired = config.portProxyAuth === true && auth.required
+const portForwardConfig = {
+  domainMappings: portProxyDomains,
+  selfPort: config.port,
+  authRequired: portProxyAuthRequired,
+}
+const portForwardStore = createPortForwardStore({
+  getAppSetting: (key) => db.getAppSetting(key),
+  setAppSetting: (key, value) => db.setAppSetting(key, value),
+  selfPort: config.port,
+})
+const portScannerHub = createPortScannerHub({
+  store: portForwardStore,
+  selfPort: config.port,
+  intervalMs: portScanIntervalMs,
+  getSessions: () => registry.getAll(),
+  onChange: (ports) => broadcast({ type: 'port-forwards', ports, config: portForwardConfig }),
+})
+const portForwardProxy = createPortForwardProxy({
+  authRequired: portProxyAuthRequired,
+  isMainSessionValid: (sessionId) => auth.isSessionValid(sessionId),
+  store: portForwardStore,
+  getEntries: () => portScannerHub.entries(),
+  refreshEntries: () => portScannerHub.scanNow(),
+  selfPort: config.port,
+  mappings: portProxyDomains,
+  secureCookie: config.authSecureCookie,
+})
+registerPortForwardRoutes(app, {
+  store: portForwardStore,
+  scanner: portScannerHub,
+  proxy: portForwardProxy,
+  config: portForwardConfig,
+  authenticate: (req) => auth.authenticate(req),
+  tlsEnabled: Boolean(config.tlsCert && config.tlsKey),
+})
+// Establish initial baseline of pre-existing listening ports so newly started
+// dev servers are auto-forwarded (VS Code style) while old background daemons stay quiet.
+if (portScanIntervalMs > 0) {
+  void portScannerHub.scanNow()
+}
+
+registerSpeechRoutes(app)
+const speechStream = createSpeechStream()
+
 registerSlotRoutes(app, {
   store: slotStore,
   profileStore: seatIdentity.profileStore,
@@ -2201,6 +2332,114 @@ registerSlotRoutes(app, {
     updateDormantAgentSessions()
   },
 })
+
+const acpSocketPath = process.env.AGENTBOARD_ACP_SOCKET?.trim() || ''
+const acpChatStore = new AcpChatStore(db.db)
+const broadcastAcpNotification = ({
+  kind,
+  chatId,
+  systemUser,
+  slot,
+  title,
+  body,
+}: {
+  kind: 'completion' | 'permission'
+  chatId: string
+  systemUser: string
+  slot: string | null
+  title: string
+  body: string
+}) => {
+  broadcast({
+    type: 'agent-notification',
+    kind,
+    sessionId: `chat:${chatId}`,
+    systemUser,
+    slot: slot ?? DEFAULT_SLOT_ID,
+    title,
+    body,
+  })
+}
+
+const broadcastAcpChatStatus = ({
+  chatId,
+  systemUser,
+  slot,
+  liveStatus,
+  activeBackgroundTaskCount,
+  updatedAt,
+}: {
+  chatId: string
+  systemUser: string
+  slot: string | null
+  liveStatus: 'idle' | 'running' | 'waiting'
+  activeBackgroundTaskCount?: number
+  updatedAt?: string
+}) => {
+  broadcast({
+    type: 'chat-status',
+    chatId,
+    systemUser,
+    slot: slot ?? DEFAULT_SLOT_ID,
+    liveStatus,
+    activeBackgroundTaskCount,
+    updatedAt,
+  })
+}
+
+let acpChatService: AcpChatService | null = null
+let unsubscribeAcpDaemon: (() => void) | null = null
+
+if (acpSocketPath) {
+  logger.info('acp_proxy_mode_enabled', { socketPath: acpSocketPath })
+  unsubscribeAcpDaemon = subscribeAcpDaemonNotifications({
+    socketPath: acpSocketPath,
+    onNotify: broadcastAcpNotification,
+    onChatStatusChange: broadcastAcpChatStatus,
+  })
+} else {
+  acpChatService = new AcpChatService(db.db, {
+    onNotify: broadcastAcpNotification,
+    onChatStatusChange: broadcastAcpChatStatus,
+  })
+}
+
+function getSyntheticChatSession(sessionId: string): Session | undefined {
+  if (!sessionId.startsWith('chat:')) return undefined
+  const chatId = sessionId.slice('chat:'.length)
+  const chat = acpChatStore.getChat(chatId)
+  if (!chat) return undefined
+  const isRemoteUser = chat.systemUser !== config.localSystemUser
+  return {
+    id: sessionId,
+    name: chat.title,
+    tmuxWindow: '',
+    projectPath: chat.cwd,
+    status: 'waiting',
+    lastActivity: chat.updatedAt,
+    createdAt: chat.createdAt,
+    source: 'managed',
+    systemUser: chat.systemUser,
+    host: isRemoteUser ? getSystemUserSshTarget(chat.systemUser) : undefined,
+    remote: isRemoteUser,
+    slot: chat.slot ?? undefined,
+  }
+}
+
+app.route(
+  '/api',
+  acpSocketPath
+    ? createAcpProxyRoutes({
+        socketPath: acpSocketPath,
+        resolveSystemUser: resolveAllowedSystemUser,
+      })
+    : createAcpRoutes({
+        chatService: acpChatService!,
+        resolveSystemUser: resolveAllowedSystemUser,
+        defaultCwd: (systemUser) =>
+          systemUser === config.localSystemUser ? process.cwd() : path.posix.join('/home', systemUser),
+      })
+)
 
 app.get('/api/sessions', (c) => {
   const systemUser = resolveAllowedSystemUser(c.req.query('systemUser'))
@@ -2530,7 +2769,7 @@ app.post('/api/directories', async (c) => {
 })
 
 registerFileManagerRoutes(app, {
-  getSession: (sessionId) => registry.get(sessionId),
+  getSession: (sessionId) => registry.get(sessionId) ?? getSyntheticChatSession(sessionId),
   getSessionSystemUser: (session) => getSessionSystemUser(session, config.localSystemUser),
   getSshTarget: getSessionSshTarget,
   getSshOptions: sshOptionsForHost,
@@ -2549,6 +2788,22 @@ app.get('/api/server-info', (c) => {
     tailscaleIp: tsIp,
     protocol: tlsEnabled ? 'https' : 'http',
   })
+})
+
+app.get('/api/subscription-quotas', async (c) => {
+  const systemUser = resolveAllowedSystemUser(c.req.query('systemUser'))
+  if (!systemUser) {
+    return c.json({ error: 'forbidden', message: 'System user is not allowed' }, 403)
+  }
+  const forceRefresh = c.req.query('refresh') === '1' || c.req.query('refresh') === 'true'
+  const isDifferentUser = systemUser !== config.localSystemUser
+  const homeDir = isDifferentUser ? path.posix.join('/home', systemUser) : undefined
+  const payload = await getSubscriptionQuotas({
+    systemUser,
+    homeDir,
+    forceRefresh,
+  })
+  return c.json(payload)
 })
 
 // Tmux mouse mode setting
@@ -2898,14 +3153,25 @@ function securityError(message: string, status: 401 | 403 | 421): Response {
   })
 }
 
-function serverFetch(req: Request, server: Server<WSData>) {
+type AnyWSData = WSData | PortProxySocketData
+
+function serverFetch(req: Request, server: Server<AnyWSData>) {
+  const requestIp =
+    typeof server.requestIP === 'function' ? server.requestIP(req) : null
+
+  // Subdomain preview traffic is isolated before host/API routing so a proxied
+  // frontend can never reach Agentboard's own /api/* or /ws endpoints.
+  if (portForwardProxy.matchRequestHost(req)) {
+    return portForwardProxy
+      .handleRequest(req, server, requestIp?.address ?? null)
+      .then((res) => (res === null ? securityError('Misdirected request', 421) : res)) as Promise<Response>
+  }
+
   const url = new URL(req.url)
   if (!auth.isHostAllowed(req)) {
     return securityError('Misdirected request', 421)
   }
 
-  const requestIp =
-    typeof server.requestIP === 'function' ? server.requestIP(req) : null
   requestClientKeys.set(req, requestIp?.address ?? 'unknown')
 
   if (url.pathname === '/api/files/upload') {
@@ -2914,6 +3180,20 @@ function serverFetch(req: Request, server: Server<WSData>) {
     if (typeof server.timeout === 'function') server.timeout(req, 0)
   } else if (Number(req.headers.get('content-length')) > MAX_REQUEST_BODY_BYTES) {
     return new Response('Request body is too large', { status: 413 })
+  }
+
+  if (url.pathname === '/ws/speech') {
+    if (!auth.isOriginAllowed(req)) {
+      return securityError('WebSocket origin is not allowed', 403)
+    }
+    const identity = auth.authenticate(req)
+    if (!identity.authenticated) {
+      return securityError('Authentication required', 401)
+    }
+    if (server.upgrade(req, { data: speechStream.socketData(identity.sessionId) as unknown as WSData })) {
+      return
+    }
+    return new Response('WebSocket upgrade failed', { status: 400 })
   }
 
   if (url.pathname === '/ws') {
@@ -2962,15 +3242,24 @@ const websocketHandlers = {
   idleTimeout: 40,
   sendPings: true,
   perMessageDeflate: true,
-  open(ws: ServerWebSocket<WSData>) {
-    sockets.add(ws)
-    send(ws, {
+  open(ws: ServerWebSocket<AnyWSData>) {
+    if (isPortProxySocketData(ws.data)) {
+      portForwardProxy.websocket.open(ws as ServerWebSocket<PortProxySocketData>)
+      return
+    }
+    if (isSpeechSocketData(ws.data)) {
+      speechStream.open(ws as unknown as ServerWebSocket<SpeechSocketData>)
+      return
+    }
+    const agentWs = ws as ServerWebSocket<WSData>
+    sockets.add(agentWs)
+    send(agentWs, {
       type: 'sessions',
-      sessions: sessionsForSystemUser(ws.data.systemUser, ws.data.slot),
+      sessions: sessionsForSystemUser(agentWs.data.systemUser, agentWs.data.slot),
     })
-    send(ws, { type: 'host-status', hosts: hostStatusesForSystemUser(ws.data.systemUser) })
-    const routedSystemUser = ws.data.systemUser !== config.localSystemUser
-    send(ws, {
+    send(agentWs, { type: 'host-status', hosts: hostStatusesForSystemUser(agentWs.data.systemUser) })
+    const routedSystemUser = agentWs.data.systemUser !== config.localSystemUser
+    send(agentWs, {
       type: 'server-config',
       remoteAllowControl: routedSystemUser || config.remoteAllowControl,
       remoteAllowAttach: routedSystemUser || config.remoteAllowAttach,
@@ -2978,36 +3267,61 @@ const websocketHandlers = {
       preferWindowName: config.preferWindowName,
       clientLogLevel: logLevel,
       systemUsers: config.systemUsers,
-      systemUser: ws.data.systemUser,
-      slot: ws.data.slot,
+      systemUser: agentWs.data.systemUser,
+      slot: agentWs.data.slot,
     })
     const agentSessions = registry.getAgentSessions()
     const visible = (list: AgentSession[]) =>
-      list.filter((session) => socketSeesAgentSession(ws, session))
-    send(ws, {
+      list.filter((session) => socketSeesAgentSession(agentWs, session))
+    send(agentWs, {
       type: 'agent-sessions',
       active: visible(agentSessions.active),
       hibernating: visible(agentSessions.hibernating),
       history: visible(agentSessions.history),
     })
-    if (latestSystemMetrics) send(ws, { type: 'system-metrics', metrics: latestSystemMetrics })
-    send(ws, { type: 'monitor-hosts', hosts: hostMetricsHub.states() })
-    for (const [hostId, metrics] of hostMetricsHub.latest()) send(ws, { type: 'host-metrics', hostId, metrics })
+    if (latestSystemMetrics) send(agentWs, { type: 'system-metrics', metrics: latestSystemMetrics })
+    send(agentWs, { type: 'monitor-hosts', hosts: hostMetricsHub.states() })
+    for (const [hostId, metrics] of hostMetricsHub.latest()) send(agentWs, { type: 'host-metrics', hostId, metrics })
+    send(agentWs, { type: 'port-forwards', ports: portScannerHub.entries(), config: portForwardConfig })
     hostMetricsHub.setAudience(sockets.size)
-    if (!routedSystemUser) initializePersistentTerminal(ws)
+    portScannerHub.setAudience(sockets.size)
+    if (!routedSystemUser) initializePersistentTerminal(agentWs)
   },
-  message(ws: ServerWebSocket<WSData>, message: string | BufferSource) {
-    if (!auth.isSessionValid(ws.data.authSessionId)) {
-      ws.close(4401, 'Authentication expired')
+  message(ws: ServerWebSocket<AnyWSData>, message: string | BufferSource) {
+    if (isPortProxySocketData(ws.data)) {
+      portForwardProxy.websocket.message(ws as ServerWebSocket<PortProxySocketData>, message)
       return
     }
-    handleMessage(ws, message)
+    if (isSpeechSocketData(ws.data)) {
+      if (!auth.isSessionValid(ws.data.authSessionId)) {
+        ws.close(4401, 'Authentication expired')
+        return
+      }
+      speechStream.message(ws as unknown as ServerWebSocket<SpeechSocketData>, message)
+      return
+    }
+    const agentWs = ws as ServerWebSocket<WSData>
+    if (!auth.isSessionValid(agentWs.data.authSessionId)) {
+      agentWs.close(4401, 'Authentication expired')
+      return
+    }
+    handleMessage(agentWs, message)
   },
-  close(ws: ServerWebSocket<WSData>) {
-    cleanupTerminals(ws)
-    for (const channel of takeChannels(ws)) cleanupTerminals(channel)
-    sockets.delete(ws)
+  close(ws: ServerWebSocket<AnyWSData>, code?: number, reason?: string) {
+    if (isPortProxySocketData(ws.data)) {
+      portForwardProxy.websocket.close(ws as ServerWebSocket<PortProxySocketData>, code, reason)
+      return
+    }
+    if (isSpeechSocketData(ws.data)) {
+      speechStream.close(ws as unknown as ServerWebSocket<SpeechSocketData>)
+      return
+    }
+    const agentWs = ws as ServerWebSocket<WSData>
+    cleanupTerminals(agentWs)
+    for (const channel of takeChannels(agentWs)) cleanupTerminals(channel)
+    sockets.delete(agentWs)
     hostMetricsHub.setAudience(sockets.size)
+    portScannerHub.setAudience(sockets.size)
   },
 }
 
@@ -3021,7 +3335,7 @@ if (auth.required) {
   }, 60_000)
 }
 
-Bun.serve<WSData>({
+Bun.serve<AnyWSData>({
   port: config.port,
   hostname: config.hostname,
   ...tlsOptions,
@@ -3043,7 +3357,7 @@ if (config.hostname === '127.0.0.1') {
   } else if (detectedIp) {
     try {
       auth.addAllowedHost(detectedIp)
-      Bun.serve<WSData>({
+      Bun.serve<AnyWSData>({
         port: config.port,
         hostname: detectedIp,
         ...tlsOptions,
@@ -3097,6 +3411,9 @@ async function cleanupAllTerminals() {
   remotePoller?.stop()
   systemUserPoller?.stop()
   hostMetricsHub.stopAll()
+  portScannerHub.stop()
+  unsubscribeAcpDaemon?.()
+  await acpChatService?.shutdown()
   db.close()
 }
 
@@ -3209,6 +3526,7 @@ function broadcast(message: ServerMessage) {
         }
         break
       case 'agent-notification':
+      case 'chat-status':
         if (
           message.systemUser !== socket.data.systemUser ||
           resolveSlotId(message.slot) !== socket.data.slot
@@ -3422,7 +3740,18 @@ function handleMessage(
       }
       return
     case 'terminal-paste':
-      handleTerminalPastePersistent(ws, message.sessionId, message.data)
+      if (message.exitCopyMode) {
+        fireAndForget(
+          handleTerminalPasteAfterCopyMode(
+            ws,
+            message.sessionId,
+            message.data
+          ),
+          'handleTerminalPasteAfterCopyMode'
+        )
+      } else {
+        handleTerminalPastePersistent(ws, message.sessionId, message.data)
+      }
       return
     case 'terminal-resize':
       handleTerminalResizePersistent(
@@ -4528,6 +4857,9 @@ function getResumeCommandTemplate(agentType: AgentType): string {
   if (agentType === 'pi') {
     return config.piResumeCmd
   }
+  if (agentType === 'agy') {
+    return config.agyResumeCmd
+  }
   return config.codexResumeCmd
 }
 
@@ -4545,13 +4877,15 @@ function injectResumeFlags(baseResumeCmd: string, launchCommand: string): string
   // and any existing resume subcommand/flag + its session ID argument.
   // Normalize first to handle tmux quoting and bash -lc wrappers.
   const resumableArg = /(?:"[^"]*"|'[^']*'|\S+)/
-  const flags = normalizePaneStartCommand(launchCommand)
-    .replace(/^\S+\s*/, '')             // strip executable
-    .replace(new RegExp(`--resume(?:\\s+|=)${resumableArg.source}`, 'g'), '') // strip --resume <id> / --resume=<id> (Claude)
-    .replace(new RegExp(`\\bresume\\s+${resumableArg.source}`, 'g'), '') // strip resume <id> (Codex subcommand)
-    .replace(new RegExp(`--session(?:\\s+|=)${resumableArg.source}`, 'g'), '') // strip --session <path> / --session=<path> (Pi)
-    .replace(/\s+/g, ' ')
-    .trim()
+  const flags = stripAgyResumeFlags(
+    normalizePaneStartCommand(launchCommand)
+      .replace(/^\S+\s*/, '')             // strip executable
+      .replace(new RegExp(`--resume(?:\\s+|=)${resumableArg.source}`, 'g'), '') // strip --resume <id> / --resume=<id> (Claude)
+      .replace(new RegExp(`\\bresume\\s+${resumableArg.source}`, 'g'), '') // strip resume <id> (Codex subcommand)
+      .replace(new RegExp(`--session(?:\\s+|=)${resumableArg.source}`, 'g'), '') // strip --session <path> / --session=<path> (Pi)
+      .replace(/\s+/g, ' ')
+      .trim()
+  )
 
   if (!flags) {
     return baseResumeCmd
@@ -4664,7 +4998,7 @@ function tryRematchDormantSession(
     return { session: hydrated, record: updated }
   }
 
-  if (!record.logFilePath) {
+  if (!record.logFilePath || record.agentType === 'agy') {
     return null
   }
 
@@ -5108,6 +5442,14 @@ function createPersistentTerminal(ws: ServerWebSocket<WSData>) {
         return
       }
       noteServerEcho(ws, sessionId)
+      if (data.includes('://')) {
+        const current = registry.get(sessionId)
+        portScannerHub.recordTerminalOutput(
+          sessionId,
+          current?.agentSessionName || current?.name || sessionId,
+          data
+        )
+      }
       send(ws, { type: 'terminal-output', sessionId, data })
     },
     onExit: () => {
@@ -5697,6 +6039,16 @@ function handleTerminalPastePersistent(
   // Pasting stages text in the pane's input; it is NOT a submit, so unlike
   // terminal-input we deliberately skip the Enter/"working" status heuristics.
   ws.data.terminal?.paste(data)
+}
+
+async function handleTerminalPasteAfterCopyMode(
+  ws: ServerWebSocket<WSData>,
+  sessionId: string,
+  data: string
+) {
+  if (sessionId !== ws.data.currentSessionId) return
+  await handleCancelCopyMode(sessionId, ws)
+  handleTerminalPastePersistent(ws, sessionId, data)
 }
 
 function handleTerminalResizePersistent(

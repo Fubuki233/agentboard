@@ -16,6 +16,7 @@ import type { FileApiContext } from '../lib/fileManagerApi'
 import { getPathLeaf } from '../utils/sessionLabel'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import { useFileViewer } from '../hooks/useFileViewer'
+import { captureDataTransfer } from '../lib/uploadEntries'
 import { DeleteConfirmDialog } from './explorer/DeleteConfirmDialog'
 import { hasOsFiles, osFileDropEffect } from './explorer/ExplorerRow'
 import { ExplorerTreeView } from './explorer/ExplorerTreeView'
@@ -72,11 +73,10 @@ function Explorer({ session, systemUser, onClose }: FileExplorerPanelProps) {
       onDrop={(event: DragEvent) => {
         if (!droppedHere(event)) return
         event.preventDefault()
-        const files = Array.from(event.dataTransfer.files)
-        if (files.length) explorer.uploadInto(files, root)
+        explorer.uploadDrop(captureDataTransfer(event.dataTransfer), root)
       }}
     >
-      <header className="flex shrink-0 items-center gap-0.5 border-b border-border py-1.5 pl-3 pr-1.5">
+      <header className="flex h-10 shrink-0 items-center gap-0.5 border-b border-border py-1.5 pl-3 pr-1.5">
         <h2 className="min-w-0 flex-1 truncate text-xs font-medium text-primary" title={root}>
           {getPathLeaf(root) ?? root}
         </h2>

@@ -25,7 +25,7 @@ import TerminalTextSheet from './TerminalTextSheet'
 import { normalizeCapturedText, readTerminalText } from '../utils/terminalText'
 import SessionDrawer from './SessionDrawer'
 import HibernatingSessionView from './HibernatingSessionView'
-import { PlusIcon, XCloseIcon, DotsVerticalIcon, Menu01Icon } from '@untitledui-icons/react/line'
+import { PlusIcon, XCloseIcon, DotsVerticalIcon, Globe01Icon } from '@untitledui-icons/react/line'
 import ArchiveIcon from '@untitledui-icons/react/line/esm/ArchiveIcon'
 import Copy01Icon from '@untitledui-icons/react/line/esm/Copy01Icon'
 import Edit05Icon from '@untitledui-icons/react/line/esm/Edit05Icon'
@@ -36,6 +36,8 @@ import SunIcon from '@untitledui-icons/react/line/esm/SunIcon'
 import { FolderIcon } from './LocalIcons'
 import PathDropHint from './PathDropHint'
 import { useTerminalPathDrop } from '../hooks/useTerminalPathDrop'
+import { pathToTerminalInput } from '../lib/sessionDrag'
+import { uploadNodesFromFiles, uploadToUserUploads } from '../lib/uploadEntries'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import {
   consumeTouchScrollDelta,
@@ -44,6 +46,9 @@ import {
   TOUCH_SCROLL_MOMENTUM_DECAY,
 } from '../utils/touchScroll'
 import { useFileViewer } from '../hooks/useFileViewer'
+import { useSpeechEnabled } from '../hooks/useVoiceInput'
+import VoiceFloatingButton from './VoiceFloatingButton'
+import { isSubmitKey } from '../lib/dictation'
 
 const FileManagerModal = lazy(() => import('./FileManagerModal'))
 
@@ -68,6 +73,7 @@ interface TerminalProps {
   onHibernateSession?: (sessionId: string) => void
   onMoveToHistory?: (sessionId: string) => void
   onOpenSettings: () => void
+  onOpenPorts?: () => void
   authUsername?: string
   systemUser?: string
   onSignOut?: () => void
@@ -115,6 +121,7 @@ export default function Terminal({
   onHibernateSession,
   onMoveToHistory,
   onOpenSettings,
+  onOpenPorts,
   authUsername,
   systemUser,
   onSignOut,
@@ -169,6 +176,7 @@ export default function Terminal({
   const remoteAllowControl = useSessionStore((s) => s.remoteAllowControl)
   const remoteAllowAttach = useSessionStore((s) => s.remoteAllowAttach)
   const isReadOnly = isRemoteSession && !remoteAllowAttach
+  const speechEnabled = useSpeechEnabled()
   const canControl = !isRemoteSession || (remoteAllowControl && session?.source === 'managed')
   const hibernatingDisplayName = hibernatingSession
     ? hibernatingSession.displayName ||
@@ -225,11 +233,51 @@ export default function Terminal({
     filePathHint: t('files.pathDetected'),
   })
 
-  const { isPathOver, pathDropProps } = useTerminalPathDrop(
+  const resolvedSystemUser = session?.systemUser || systemUser || ''
+  const activeSessionIdRef = useRef<string | null>(session?.id ?? null)
+  activeSessionIdRef.current = session?.id ?? null
+  const terminalUploadTarget =
+    session && !isReadOnly && session.projectPath.trim() && resolvedSystemUser.trim()
+      ? { ctx: { sessionId: session.id, systemUser: resolvedSystemUser }, projectPath: session.projectPath }
+      : null
+  const { isPathOver, dropKind, pathDropProps } = useTerminalPathDrop(
     session && !isReadOnly
-      ? (data) => sendMessage({ type: 'terminal-input', sessionId: session.id, data })
+      ? (data) => {
+          if (activeSessionIdRef.current === session.id) {
+            setTmuxCopyMode(false)
+            terminalRef.current?.scrollToBottom()
+          }
+          sendMessage({ type: 'terminal-paste', sessionId: session.id, data, exitCopyMode: true })
+        }
       : null,
-    () => terminalRef.current?.focus()
+    session
+      ? () => {
+          if (activeSessionIdRef.current === session.id) terminalRef.current?.focus()
+        }
+      : undefined,
+    terminalUploadTarget
+  )
+
+  const handleMobileUploadFiles = useCallback(
+    async (files: File[]) => {
+      if (!terminalUploadTarget || !session || files.length === 0) return
+      const uploadedPaths = await uploadToUserUploads(
+        terminalUploadTarget.ctx,
+        terminalUploadTarget.projectPath,
+        uploadNodesFromFiles(files)
+      )
+      if (uploadedPaths.length === 0) return
+      const payload = uploadedPaths.map(pathToTerminalInput).join('')
+      if (activeSessionIdRef.current === session.id) {
+        setTmuxCopyMode(false)
+        terminalRef.current?.scrollToBottom()
+      }
+      sendMessage({ type: 'terminal-paste', sessionId: session.id, data: payload, exitCopyMode: true })
+      if (activeSessionIdRef.current === session.id) {
+        terminalRef.current?.focus()
+      }
+    },
+    [sendMessage, session, setTmuxCopyMode, terminalUploadTarget]
   )
 
   const scrollToBottom = useCallback(() => {
@@ -1164,6 +1212,16 @@ export default function Terminal({
     ]
   )
 
+  // The on-screen Enter key sends the message too, which ends voice input.
+  const [submitSignal, setSubmitSignal] = useState(0)
+  const handleControlKey = useCallback(
+    (key: string) => {
+      if (isSubmitKey(key)) setSubmitSignal((value) => value + 1)
+      handleSendKey(key)
+    },
+    [handleSendKey]
+  )
+
   // Deliver pasted text as a single bracketed paste (server routes it through
   // tmux paste-buffer -p) so multi-line content isn't auto-submitted line-by-line.
   const handlePasteText = useCallback(
@@ -1314,10 +1372,20 @@ export default function Terminal({
         <div className="flex min-w-0 items-center gap-[7px] md:gap-3">
           <button
             onClick={() => setIsDrawerOpen(true)}
-            className="flex size-[44px] shrink-0 items-center justify-center rounded border border-border bg-surface text-secondary transition-all hover:bg-hover hover:text-primary active:scale-95 md:hidden"
+            className="flex size-[44px] shrink-0 items-center justify-center rounded-full text-secondary transition-all hover:bg-hover hover:text-primary active:scale-95 md:hidden"
             aria-label={t('terminal.openMenu')}
           >
-            <Menu01Icon width={16} height={16} />
+            <svg
+              viewBox="0 0 24 24"
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="1.75"
+              strokeLinecap="round"
+              className="h-5 w-5"
+              aria-hidden="true"
+            >
+              <path d="M4 9h16M4 15h16" />
+            </svg>
           </button>
           {session ? (
             <div className="flex min-w-[72px] flex-col items-start gap-px leading-none md:min-w-0 md:flex-row md:items-baseline md:gap-3 md:leading-normal">
@@ -1382,6 +1450,19 @@ export default function Terminal({
               className="btn btn-primary h-[44px] px-3 text-xs md:hidden"
             >
               {t('common.wake')}
+            </button>
+          )}
+
+          {onOpenPorts && (
+            <button
+              type="button"
+              onClick={onOpenPorts}
+              className="flex size-[44px] items-center justify-center rounded border border-border bg-surface text-secondary transition-all hover:bg-hover hover:text-primary active:scale-95 md:size-7"
+              title={t('ports.title')}
+              aria-label={t('ports.title')}
+              data-testid="mobile-open-ports"
+            >
+              <Globe01Icon width={16} height={16} />
             </button>
           )}
 
@@ -1505,7 +1586,7 @@ export default function Terminal({
 
       {/* Terminal content - always rendered so ref is attached */}
       <div className="relative min-h-0 min-w-0 flex-1 overflow-hidden" {...pathDropProps}>
-        {isPathOver && <PathDropHint />}
+        {isPathOver && <PathDropHint mode={dropKind ?? 'path'} />}
         {/* Theme background on the container so the .xterm padding ring
             matches the terminal — xterm.js 6.0 no longer paints the viewport
             with the theme background (black-border regression on mobile). */}
@@ -1515,6 +1596,16 @@ export default function Terminal({
           className="agentboard-terminal absolute inset-0"
           style={{ backgroundColor: terminalTheme.background, right: session ? 14 : 0 }}
         />
+        {session && !isReadOnly && speechEnabled && (
+          <VoiceFloatingButton
+            key={session.id}
+            terminalRef={terminalRef}
+            containerRef={containerRef}
+            onInput={handleSendKey}
+            submitSignal={submitSignal}
+            disabled={connectionStatus !== 'connected' || !isInputReady}
+          />
+        )}
         {session && !isReadOnly && (
           <TerminalScrollbar
             key={`${session.id}:${connectionEpoch}`}
@@ -1608,7 +1699,7 @@ export default function Terminal({
       {/* Mobile terminal control strip. */}
       {session && (
         <TerminalControls
-          onSendKey={handleSendKey}
+          onSendKey={handleControlKey}
           onPasteText={handlePasteText}
           disabled={connectionStatus !== 'connected' || isReadOnly || !isInputReady}
           sessions={sessions.map(s => ({ id: s.id, name: s.name, status: s.status }))}
@@ -1620,6 +1711,7 @@ export default function Terminal({
           isKeyboardVisible={isKeyboardVisible}
           onEnterTextMode={handleEnterTextMode}
           onSelectText={handleOpenTextSheet}
+          onUploadFiles={terminalUploadTarget ? handleMobileUploadFiles : undefined}
         />
       )}
 
@@ -1649,6 +1741,8 @@ export default function Terminal({
           onHibernate={onHibernateSession}
           onMoveToHistory={onMoveToHistory}
           onNewSession={onNewSession}
+          onOpenSettings={onOpenSettings}
+          onOpenPorts={onOpenPorts}
           slotName={slotName}
           onSwitchSlot={onSwitchSlot}
           onMoveToSlot={onMoveToSlot}

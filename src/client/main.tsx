@@ -1,8 +1,11 @@
 import React from 'react'
 import { createRoot } from 'react-dom/client'
 import AuthGate from './components/AuthGate'
+import ErrorBoundary from './components/ErrorBoundary'
+import { clientLog } from './utils/clientLog'
 import './styles/index.css'
 import '@xterm/xterm/css/xterm.css'
+import 'katex/dist/katex.min.css'
 import { isIOSDevice, isIOSPWA } from './utils/device'
 import { registerSW } from 'virtual:pwa-register'
 import './i18n'
@@ -16,6 +19,26 @@ installBasePathFetch()
 adoptManualBackendSelection()
 installFrameJankMonitor()
 installFocusTrace()
+
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('error', (event) => {
+    clientLog('client_uncaught_error', {
+      message: event.message,
+      filename: event.filename,
+      lineno: event.lineno,
+      colno: event.colno,
+      stack: event.error instanceof Error ? event.error.stack?.slice(0, 1500) ?? null : null,
+    })
+  })
+
+  window.addEventListener('unhandledrejection', (event) => {
+    const reason = event.reason
+    clientLog('client_unhandled_rejection', {
+      message: reason instanceof Error ? reason.message : String(reason),
+      stack: reason instanceof Error ? reason.stack?.slice(0, 1500) ?? null : null,
+    })
+  })
+}
 
 // Add class for iOS safe area handling
 if (isIOSDevice()) {
@@ -51,6 +74,8 @@ if (!container) {
 
 createRoot(container).render(
   <React.StrictMode>
-    <AuthGate />
+    <ErrorBoundary>
+      <AuthGate />
+    </ErrorBoundary>
   </React.StrictMode>
 )

@@ -64,6 +64,67 @@ describe('terminal input status inference', () => {
   test('ignores ANSI styled draft edits', () => {
     expect(paneOutput('Reply\n\x1b[1m›\x1b[0m draft\n  continuation')).toBe('Reply')
   })
+
+  test('Agy active spinner and background work infer working, idle infers waiting', () => {
+    const activeAgy = [
+      '● Ran 4 commands',
+      '⣟  0/4 steps · Running command... 10s',
+      '─────────────────────────────────────────────────────',
+      '>',
+      '─────────────────────────────────────────────────────',
+      '  ● Agent(self: Worker) ...',
+      '─────────────────────────────────────────────────────',
+      '  Press up to edit queued messages',
+    ].join('\n')
+
+    const first = inferSessionStatus({
+      prev: undefined,
+      next: { content: activeAgy, width: 80, height: 24 },
+      now: 1000,
+      workingGracePeriodMs: 4000,
+    })
+    expect(first.status).toBe('working')
+
+    // Stays working on unchanged poll while spinner/background work remain visible
+    const second = inferSessionStatus({
+      prev: first.nextCache,
+      next: { content: activeAgy, width: 80, height: 24 },
+      now: 10_000,
+      workingGracePeriodMs: 4000,
+    })
+    expect(second.status).toBe('working')
+
+    // Transitions to waiting once spinner and background rows clear
+    const idleAgy = [
+      '● All done.',
+      '─────────────────────────────────────────────────────',
+      '>',
+      '─────────────────────────────────────────────────────',
+      '  Gemini 4 Neon',
+    ].join('\n')
+    const afterDone = inferSessionStatus({
+      prev: second.nextCache,
+      next: { content: idleAgy, width: 80, height: 24 },
+      now: 12_000,
+      workingGracePeriodMs: 4000,
+    })
+    const settled = inferSessionStatus({
+      prev: afterDone.nextCache,
+      next: { content: idleAgy, width: 80, height: 24 },
+      now: 20_000,
+      workingGracePeriodMs: 4000,
+    })
+    expect(settled.status).toBe('waiting')
+
+    // Typing a draft in Agy composer does not flip back to working
+    const drafting = inferSessionStatus({
+      prev: settled.nextCache,
+      next: { content: idleAgy.replace('\n>\n', '\n> next task\n'), width: 80, height: 24 },
+      now: 25_000,
+      workingGracePeriodMs: 4000,
+    })
+    expect(drafting.status).toBe('waiting')
+  })
 })
 
 describe('resize settle', () => {

@@ -9,7 +9,7 @@ const DEFAULT_SYSTEM_USER_PROJECT_DIR = '~'
 const DEFAULT_SYSTEM_USER_KEY = '__default__'
 const DEFAULT_COMMAND = 'claude'
 const MAX_PRESETS = 50
-const TERMINAL_PRESET_COMMAND = 'exec "${SHELL:-/bin/sh}" -i'
+export const TERMINAL_PRESET_COMMAND = 'exec "${SHELL:-/bin/sh}" -i'
 const LEGACY_TERMINAL_PRESET_COMMANDS = new Set([
   'bash -l',
   'exec "${SHELL:-/bin/sh}"',
@@ -141,14 +141,14 @@ export interface CommandPreset {
   label: string
   command: string
   isBuiltIn: boolean
-  agentType?: 'claude' | 'codex' | 'pi'
+  agentType?: 'claude' | 'codex' | 'pi' | 'agy'
 }
 
 export const DEFAULT_PRESETS: CommandPreset[] = [
   { id: 'terminal', label: 'Terminal', command: TERMINAL_PRESET_COMMAND, isBuiltIn: true },
   { id: 'claude', label: 'Claude', command: 'claude', isBuiltIn: true, agentType: 'claude' },
   { id: 'codex', label: 'Codex', command: 'codex', isBuiltIn: true, agentType: 'codex' },
-  { id: 'pi', label: 'Pi', command: 'pi', isBuiltIn: true, agentType: 'pi' },
+  { id: 'agy', label: 'Agy', command: 'agy', isBuiltIn: true, agentType: 'agy' },
 ]
 
 // Validation and helper functions
@@ -160,7 +160,7 @@ export function isValidPreset(p: unknown): p is CommandPreset {
     typeof obj.label === 'string' && obj.label.trim().length >= 1 && obj.label.length <= 64 &&
     typeof obj.command === 'string' && obj.command.trim().length >= 1 && obj.command.length <= 1024 &&
     typeof obj.isBuiltIn === 'boolean' &&
-    (obj.agentType === undefined || obj.agentType === 'claude' || obj.agentType === 'codex' || obj.agentType === 'pi')
+    (obj.agentType === undefined || obj.agentType === 'claude' || obj.agentType === 'codex' || obj.agentType === 'pi' || obj.agentType === 'agy')
   )
 }
 
@@ -174,19 +174,26 @@ export function normalizePreset(p: CommandPreset): CommandPreset {
 
 export function reconcileCommandPresets(presets: CommandPreset[]): CommandPreset[] {
   const defaultPresetById = new Map(DEFAULT_PRESETS.map((preset) => [preset.id, preset]))
-  const reconciled = presets.filter(isValidPreset).map((preset) => {
+  const agyDefault = defaultPresetById.get('agy')
+  const validPresets = presets.filter(isValidPreset)
+  const hasAgy = validPresets.some((preset) => preset.id === 'agy')
+  const reconciled = validPresets.flatMap((preset) => {
+    // Replace legacy built-in Pi preset in-place with Agy
+    if (preset.id === 'pi' && preset.isBuiltIn) {
+      return !hasAgy && agyDefault ? [normalizePreset(agyDefault)] : []
+    }
     const defaultPreset = defaultPresetById.get(preset.id)
-    if (!defaultPreset) return normalizePreset(preset)
+    if (!defaultPreset) return [normalizePreset(preset)]
 
     const command = preset.id === 'terminal' && LEGACY_TERMINAL_PRESET_COMMANDS.has(preset.command.trim())
       ? TERMINAL_PRESET_COMMAND
       : preset.command
-    return normalizePreset({
+    return [normalizePreset({
       ...preset,
       command,
       isBuiltIn: true,
       agentType: defaultPreset.agentType,
-    })
+    })]
   })
   const existingIds = new Set(reconciled.map((preset) => preset.id))
   const withMissingBuiltIns = [
@@ -505,7 +512,7 @@ export const useSettingsStore = create<SettingsState>()(
     {
       name: 'agentboard-settings',
       storage: createJSONStorage(() => safeStorage),
-      version: 13,
+      version: 15,
       migrate: (persistedState: unknown, version: number) => {
         const state = persistedState as Record<string, unknown>
         delete state.codexSessionMode
@@ -575,7 +582,7 @@ export const useSettingsStore = create<SettingsState>()(
             label: p.label as string,
             command: command || 'claude',
             isBuiltIn: p.isBuiltIn as boolean,
-            agentType: p.agentType as 'claude' | 'codex' | 'pi' | undefined,
+            agentType: p.agentType as 'claude' | 'codex' | 'pi' | 'agy' | undefined,
           }
         }
 
@@ -642,8 +649,8 @@ export const useSettingsStore = create<SettingsState>()(
           state.notifyOnCompletion = true
         }
 
-        if (version < 13) {
-          console.info(`[agentboard:settings] Migrated from v${version} to v13`)
+        if (version < 15) {
+          console.info(`[agentboard:settings] Migrated from v${version} to v15`)
         }
 
         return {

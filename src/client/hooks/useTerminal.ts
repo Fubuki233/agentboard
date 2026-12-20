@@ -16,6 +16,9 @@ import { getEffectiveModifier, matchesModifier } from '../utils/device'
 import { bracketedPaste, sanitizeImagePath } from '../utils/paste'
 import { detectFilePaths } from '../lib/filePathDetection'
 import { detectUrls } from '../lib/urlDetection'
+import { parseLocalhostPortUrl } from '@shared/portForward'
+import { openPortInNewTab, resolvePortDisplayUrl } from '../lib/portForwardApi'
+import { usePortForwardStore } from '../stores/portForwardStore'
 import { collectLinkRows, type LinkRow } from '../lib/terminalLinkRows'
 import { createInputLatencyProbe } from '../lib/inputLatencyProbe'
 
@@ -236,6 +239,8 @@ const BRACKET_PASTE_EMPTY = '\x1b[200~\x1b[201~'
 const CTRL_V = '\x16'
 const ENABLE_MOUSE_TRACKING = '\x1b[?1000h\x1b[?1002h\x1b[?1006h'
 const DISABLE_MOUSE_TRACKING = '\x1b[?1000l\x1b[?1002l\x1b[?1003l\x1b[?1006l'
+// eslint-disable-next-line no-control-regex
+const MOUSE_TRACKING_ENABLE_PATTERN = /\x1b\[\?(?:1000|1002|1003|1006)h/
 
 /**
  * Upload an image blob to the server and return the stored file path.
@@ -529,6 +534,7 @@ export function useTerminal({
   const [isTmuxCopyMode, setIsTmuxCopyMode] = useState(false)
   const [scrollback, setScrollback] = useState({ sessionId: '', historySize: 0, scrollPosition: 0, paneHeight: 24, appMouse: false, inCopyMode: false })
   const appMouseRef = useRef<boolean>(false)
+  const hasCopyModeStatusRef = useRef<boolean>(false)
   const altScreenRef = useRef<boolean>(false)
   const copyModeCheckTimer = useRef<number | null>(null)
   const copyModeCheckInFlight = useRef(false)
@@ -731,6 +737,7 @@ export function useTerminal({
   useEffect(() => {
     copyModeCheckInFlight.current = false
     copyModeCheckAgain.current = false
+    hasCopyModeStatusRef.current = false
     return () => {
       if (copyModeCheckTimer.current !== null) {
         window.clearTimeout(copyModeCheckTimer.current)
@@ -949,6 +956,37 @@ export function useTerminal({
     let linkOpenedOnMouseDown = false
     let linkOpenedResetTimer: ReturnType<typeof setTimeout> | null = null
 
+    const openTerminalUrl = (rawUrl: string) => {
+      const localTarget = parseLocalhostPortUrl(rawUrl)
+      if (localTarget) {
+        const { config } = usePortForwardStore.getState()
+        if (localTarget.port !== config.selfPort) {
+          const resolved = resolvePortDisplayUrl(
+            localTarget.port,
+            localTarget.protocol,
+            config,
+            window.location,
+            localTarget.nextPath
+          )
+          if (resolved.mode === 'subdomain') {
+            if (!config.authRequired) {
+              window.open(resolved.url, '_blank', 'noopener')
+              return
+            }
+            void openPortInNewTab(localTarget.port, {
+              nextPath: localTarget.nextPath,
+              protocol: localTarget.protocol,
+              autoForward: true,
+            }).catch(() => {
+              window.open(rawUrl, '_blank', 'noopener')
+            })
+            return
+          }
+        }
+      }
+      window.open(rawUrl, '_blank', 'noopener')
+    }
+
     // Link handler with hover/leave callbacks - used for both OSC 8 and detected URLs
     const linkHandler = {
       activate: (event: MouseEvent, text: string) => {
@@ -958,7 +996,7 @@ export function useTerminal({
         if (event.metaKey || event.ctrlKey) {
           const sanitized = sanitizeLink(text)
           if (!sanitized) return
-          window.open(sanitized, '_blank', 'noopener')
+          openTerminalUrl(sanitized)
         }
       },
       hover: (event: MouseEvent, text: string) => {
@@ -993,7 +1031,7 @@ export function useTerminal({
         e.preventDefault()
         e.stopPropagation()
         linkOpenedOnMouseDown = true
-        window.open(hoveredLinkUrl, '_blank', 'noopener')
+        openTerminalUrl(hoveredLinkUrl)
         // Reset flag after a short delay (in case click event still fires)
         if (linkOpenedResetTimer) clearTimeout(linkOpenedResetTimer)
         linkOpenedResetTimer = setTimeout(() => { linkOpenedOnMouseDown = false }, 100)
@@ -1766,7 +1804,18 @@ export function useTerminal({
       if (!terminal || chunks.length === 0) return
 
       outputBufferRef.current = []
-      const data = chunks.join('')
+      const rawData = chunks.join('')
+      // When the in-pane app doesn't own the mouse (e.g. inline Agy or a plain shell),
+      // tmux with `mouse on` still emits ?1000h/?1006h on attach and repaint, which
+      // hijacks drag-selection in xterm.js into no-op tmux events until scroll-up.
+      // Keep local xterm.js drag-selection active while wheel events continue to go
+      // through attachCustomWheelEventHandler.
+      const data =
+        hasCopyModeStatusRef.current &&
+        !appMouseRef.current &&
+        MOUSE_TRACKING_ENABLE_PATTERN.test(rawData)
+          ? rawData + DISABLE_MOUSE_TRACKING
+          : rawData
 
       // Atomically swap: reset + write in same JS task = one rAF frame, no blank
       if (needsResetRef.current) {
@@ -1984,11 +2033,17 @@ export function useTerminal({
         }
         const nextAppMouse = message.appMouse === true && !message.inCopyMode
         const wasAppMouse = appMouseRef.current
+        const hadStatus = hasCopyModeStatusRef.current
+        hasCopyModeStatusRef.current = true
         appMouseRef.current = nextAppMouse
         altScreenRef.current = message.altScreen === true
 
         if (!wasAppMouse && nextAppMouse) {
           terminalRef.current?.write(ENABLE_MOUSE_TRACKING)
+        } else if (!nextAppMouse && (wasAppMouse || !hadStatus) && !message.inCopyMode) {
+          // App doesn't request mouse tracking: disable tmux's client mouse reporting
+          // so drag-selection works immediately without scrolling into copy-mode first.
+          terminalRef.current?.write(DISABLE_MOUSE_TRACKING)
         }
 
         setTmuxCopyMode(message.inCopyMode)

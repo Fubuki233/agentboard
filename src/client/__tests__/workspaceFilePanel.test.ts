@@ -55,12 +55,16 @@ describe('persistence', () => {
       panes: ['a'],
       sidebarCollapsed: true,
       filePanelOpen: true,
+      portsPanelOpen: true,
       dockLayout: { panels: ['a'] },
     })
     expect(persisted).toEqual({
       view: 'board',
       sidebarCollapsed: true,
       filePanelOpen: true,
+      portsPanelOpen: true,
+      bottomTerminalOpen: false,
+      bottomTerminalHeight: 280,
     })
   })
 

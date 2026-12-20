@@ -79,6 +79,19 @@ const PI_COMMANDS: SlashCommandDefinition[] = [
   { command: '/quit', en: 'Exit Pi', zh: '退出 Pi' },
 ]
 
+const AGY_COMMANDS: SlashCommandDefinition[] = [
+  { command: '/model', en: 'Choose the active model', zh: '选择当前模型' },
+  { command: '/usage', en: 'Show subscription quota and usage', zh: '查看订阅额度与用量' },
+  { command: '/credits', en: 'Show AI credits balance', zh: '查看 AI 积分余额' },
+  { command: '/agents', en: 'Manage subagents', zh: '管理子 Agent' },
+  { command: '/skills', en: 'Browse available skills', zh: '浏览可用技能' },
+  { command: '/mcp', en: 'Manage MCP servers', zh: '管理 MCP 服务' },
+  { command: '/compact', en: 'Compact conversation context', zh: '压缩对话上下文' },
+  { command: '/clear', en: 'Clear conversation history', zh: '清除对话历史' },
+  { command: '/help', en: 'Show available commands', zh: '显示可用命令' },
+  { command: '/exit', en: 'Exit Antigravity CLI', zh: '退出 Antigravity CLI' },
+]
+
 const GENERIC_COMMANDS: SlashCommandDefinition[] = [
   { command: '/model', en: 'Choose the active model', zh: '选择当前模型' },
   { command: '/status', en: 'Show session status', zh: '显示会话状态' },
@@ -97,6 +110,8 @@ function definitionsForAgent(agentType: AgentType | undefined): SlashCommandDefi
       return CLAUDE_COMMANDS
     case 'pi':
       return PI_COMMANDS
+    case 'agy':
+      return AGY_COMMANDS
     default:
       return GENERIC_COMMANDS
   }

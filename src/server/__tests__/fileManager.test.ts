@@ -702,4 +702,211 @@ describe('session file manager routes', () => {
       expect(stat.size).toBe(totalSize)
     })
   })
+
+  describe('HTML render route (/api/files/render)', () => {
+    const renderUrl = (filePath: string) => {
+      const encodedPath = filePath
+        .split('/')
+        .filter(Boolean)
+        .map((segment) => encodeURIComponent(segment))
+        .join('/')
+      return `/api/files/render/session=${encodeURIComponent(session.id)}/user=${encodeURIComponent(systemUser)}/${encodedPath}`
+    }
+
+    test('serves HTML, relative assets, and directory index.html with proper MIME types', async () => {
+      const siteDir = path.join(tempRoot, '演示 site')
+      await fs.mkdir(siteDir, { recursive: true })
+      const htmlPath = path.join(siteDir, 'index.html')
+      const cssPath = path.join(siteDir, 'style.css')
+      const jsPath = path.join(siteDir, 'app.js')
+      const svgPath = path.join(siteDir, 'logo.svg')
+      await fs.writeFile(htmlPath, '<!doctype html><h1>Hello</h1>')
+      await fs.writeFile(cssPath, 'body { color: red; }')
+      await fs.writeFile(jsPath, 'console.log(1)')
+      await fs.writeFile(svgPath, '<svg></svg>')
+
+      const htmlRes = await app.request(renderUrl(htmlPath))
+      expect(htmlRes.status).toBe(200)
+      expect(htmlRes.headers.get('content-type')).toBe('text/html; charset=utf-8')
+      expect(htmlRes.headers.get('accept-ranges')).toBe('bytes')
+      expect(await htmlRes.text()).toContain('<h1>Hello</h1>')
+
+      const cssRes = await app.request(renderUrl(cssPath))
+      expect(cssRes.status).toBe(200)
+      expect(cssRes.headers.get('content-type')).toBe('text/css; charset=utf-8')
+
+      const jsRes = await app.request(renderUrl(jsPath))
+      expect(jsRes.status).toBe(200)
+      expect(jsRes.headers.get('content-type')).toBe('text/javascript; charset=utf-8')
+
+      const svgRes = await app.request(renderUrl(svgPath))
+      expect(svgRes.status).toBe(200)
+      expect(svgRes.headers.get('content-type')).toBe('image/svg+xml')
+
+      const dirRes = await app.request(renderUrl(siteDir))
+      expect(dirRes.status).toBe(200)
+      expect(dirRes.headers.get('content-type')).toBe('text/html; charset=utf-8')
+      expect(await dirRes.text()).toContain('<h1>Hello</h1>')
+    })
+
+    test('supports HTTP byte-range requests for video/audio playback and rejects invalid ranges', async () => {
+      const videoPath = path.join(tempRoot, 'clip.mp4')
+      const payload = '0123456789abcdef'
+      await fs.writeFile(videoPath, payload)
+
+      const partial = await app.request(renderUrl(videoPath), {
+        headers: { Range: 'bytes=2-7' },
+      })
+      expect(partial.status).toBe(206)
+      expect(partial.headers.get('content-type')).toBe('video/mp4')
+      expect(partial.headers.get('content-range')).toBe('bytes 2-7/16')
+      expect(partial.headers.get('content-length')).toBe('6')
+      expect(partial.headers.get('accept-ranges')).toBe('bytes')
+      expect(await partial.text()).toBe('234567')
+
+      const suffix = await app.request(renderUrl(videoPath), {
+        headers: { Range: 'bytes=-4' },
+      })
+      expect(suffix.status).toBe(206)
+      expect(suffix.headers.get('content-range')).toBe('bytes 12-15/16')
+      expect(await suffix.text()).toBe('cdef')
+
+      const invalid = await app.request(renderUrl(videoPath), {
+        headers: { Range: 'bytes=50-60' },
+      })
+      expect(invalid.status).toBe(416)
+      expect(invalid.headers.get('content-range')).toBe('bytes */16')
+    })
+  })
+
+  describe('folder and upload conflict policies', () => {
+    test('mkdir existOk creates a missing folder, reuses an existing folder, and rejects a file collision', async () => {
+      const first = await app.request('/api/files/folders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: session.id,
+          systemUser,
+          path: tempRoot,
+          name: 'user_uploads',
+          onConflict: 'existOk',
+        }),
+      })
+      expect(first.status).toBe(201)
+      expect(await first.json()).toEqual({
+        ok: true,
+        name: 'user_uploads',
+        path: path.join(tempRoot, 'user_uploads'),
+      })
+
+      const second = await app.request('/api/files/folders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: session.id,
+          systemUser,
+          path: tempRoot,
+          name: 'user_uploads',
+          onConflict: 'existOk',
+        }),
+      })
+      expect(second.status).toBe(200)
+      expect(await second.json()).toEqual({
+        ok: true,
+        name: 'user_uploads',
+        path: path.join(tempRoot, 'user_uploads'),
+      })
+
+      await fs.writeFile(path.join(tempRoot, 'blocking'), 'file')
+      const collision = await app.request('/api/files/folders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: session.id,
+          systemUser,
+          path: tempRoot,
+          name: 'blocking',
+          onConflict: 'existOk',
+        }),
+      })
+      expect(collision.status).toBe(409)
+    })
+
+    test('mkdir rename picks numbered suffixes on collision', async () => {
+      const make = () =>
+        app.request('/api/files/folders', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sessionId: session.id,
+            systemUser,
+            path: tempRoot,
+            name: 'assets',
+            onConflict: 'rename',
+          }),
+        })
+      expect(await (await make()).json()).toEqual({ ok: true, name: 'assets', path: path.join(tempRoot, 'assets') })
+      expect(await (await make()).json()).toEqual({ ok: true, name: 'assets-2', path: path.join(tempRoot, 'assets-2') })
+      expect(await (await make()).json()).toEqual({ ok: true, name: 'assets-3', path: path.join(tempRoot, 'assets-3') })
+    })
+
+    test('upload onConflict=rename suffixes colliding files without touching originals', async () => {
+      const send = (name: string, content: string) => {
+        const params = new URLSearchParams({
+          sessionId: session.id,
+          systemUser,
+          path: tempRoot,
+          name,
+          onConflict: 'rename',
+        })
+        return app.request(`/api/files/upload?${params}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: content,
+        })
+      }
+
+      const first = await send('photo.png', 'first')
+      expect(first.status).toBe(201)
+      expect(await first.json()).toEqual({ ok: true, name: 'photo.png' })
+
+      const second = await send('photo.png', 'second')
+      expect(second.status).toBe(201)
+      expect(await second.json()).toEqual({ ok: true, name: 'photo-2.png' })
+
+      const dot1 = await send('.env', 'A=1')
+      const dot2 = await send('.env', 'A=2')
+      expect(await dot1.json()).toEqual({ ok: true, name: '.env' })
+      expect(await dot2.json()).toEqual({ ok: true, name: '.env-2' })
+
+      expect(await fs.readFile(path.join(tempRoot, 'photo.png'), 'utf8')).toBe('first')
+      expect(await fs.readFile(path.join(tempRoot, 'photo-2.png'), 'utf8')).toBe('second')
+      expect(await fs.readFile(path.join(tempRoot, '.env-2'), 'utf8')).toBe('A=2')
+    })
+
+    test('rejects unknown conflict policies with 400', async () => {
+      const badFolder = await app.request('/api/files/folders', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          sessionId: session.id,
+          systemUser,
+          path: tempRoot,
+          name: 'x',
+          onConflict: 'overwrite',
+        }),
+      })
+      expect(badFolder.status).toBe(400)
+
+      const params = new URLSearchParams({
+        sessionId: session.id,
+        systemUser,
+        path: tempRoot,
+        name: 'x.txt',
+        onConflict: 'overwrite',
+      })
+      const badUpload = await app.request(`/api/files/upload?${params}`, { method: 'POST', body: 'hi' })
+      expect(badUpload.status).toBe(400)
+    })
+  })
 })

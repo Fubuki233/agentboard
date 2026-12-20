@@ -36,15 +36,38 @@ export const PERMISSION_PATTERNS: RegExp[] = [
 
 // Agent footers report work left running after a turn. Claude Code shows
 // "· 2 shells ·" and one row per live subagent ("◯ reviewer  Checking… 1m 2s");
-// Codex shows "1 background terminal running".
+// Codex shows "1 background terminal running"; Agy shows "● [HH:MM:SS] ... running"
+// and "● Agent(...)".
 const BACKGROUND_WORK_PATTERN =
   /(?:^|·)\s*\d+\s+(?:shells?|bash(?:es)?)\s*(?:·|$)|\b\d+\s+background\s+(?:terminals?|tasks?)\b/im
 const SUBAGENT_ROW_PATTERN = /^\s*[◯○◉●]\s+(?!main\s*$)\S+\s+\S.*\d+[smh]\b/m
+const AGY_BACKGROUND_WORK_PATTERN =
+  /^\s*[●○◉◯]\s+(?:\[\d{2}:\d{2}:\d{2}\]\s+.*\brunning\b|Agent\()/m
 const INPUT_BOX_RULE = /^\s*─{3,}\s*$/
+const AGY_PROMPT_LINE = /^\s*>(?:\s|$)/
+// Braille spinner characters (U+2801..U+28FF) used by Agy for active progress rows
+const ACTIVE_SPINNER_LINE_PATTERN = /^\s*[\u2801-\u28ff]\s+\S/m
 
 /** Footer lines: below the agent's input box, or the last few without one. */
 function footerText(content: string): string {
   const lines = stripAnsi(content).split('\n').filter((line) => line.trim() !== '')
+  // Agy renders an extra divider below its background-task rows (above the hint line),
+  // so anchor to the divider right below the active `>` prompt when present.
+  const searchStart = Math.max(0, lines.length - 12)
+  for (let i = lines.length - 1; i >= searchStart; i -= 1) {
+    if (
+      AGY_PROMPT_LINE.test(lines[i] ?? '') &&
+      i > 0 &&
+      INPUT_BOX_RULE.test(lines[i - 1] ?? '')
+    ) {
+      const closingRule = lines.findIndex(
+        (line, idx) => idx > i && idx <= i + 4 && INPUT_BOX_RULE.test(line)
+      )
+      if (closingRule !== -1) {
+        return lines.slice(closingRule + 1).join('\n')
+      }
+    }
+  }
   const rule = lines.findLastIndex((line) => INPUT_BOX_RULE.test(line))
   return (rule === -1 ? lines.slice(-4) : lines.slice(rule + 1)).join('\n')
 }
@@ -52,7 +75,21 @@ function footerText(content: string): string {
 /** True when the agent's footer reports background commands or subagents. */
 export function detectsBackgroundWork(content: string): boolean {
   const footer = footerText(content)
-  return BACKGROUND_WORK_PATTERN.test(footer) || SUBAGENT_ROW_PATTERN.test(footer)
+  return (
+    BACKGROUND_WORK_PATTERN.test(footer) ||
+    SUBAGENT_ROW_PATTERN.test(footer) ||
+    AGY_BACKGROUND_WORK_PATTERN.test(footer)
+  )
+}
+
+/** True when the pane shows an active in-progress agent spinner (e.g. Agy). */
+export function detectsActiveAgentWork(content: string): boolean {
+  const lines = stripAnsi(content)
+    .split('\n')
+    .filter((line) => line.trim() !== '' && !INPUT_BOX_RULE.test(line))
+    .slice(-10)
+    .join('\n')
+  return ACTIVE_SPINNER_LINE_PATTERN.test(lines)
 }
 
 // Claude Code's choice dialogs (permissions, AskUserQuestion) end with a key hint.
@@ -236,8 +273,10 @@ export function inferSessionStatus(args: InferSessionStatusArgs): InferSessionSt
   const { prev, next, now, workingGracePeriodMs, viewInputAt } = args
   const { content, width, height } = next
 
-  const hasPermissionPrompt = detectsPermissionPrompt(paneOutput(content))
-  const hasBlockingMenu = detectsBlockingMenu(paneOutput(content))
+  const output = paneOutput(content)
+  const hasPermissionPrompt = detectsPermissionPrompt(output)
+  const hasBlockingMenu = detectsBlockingMenu(output)
+  const hasActiveWork = detectsActiveAgentWork(output) || detectsBackgroundWork(content)
 
   // Determine if content has meaningfully changed
   let contentChanged = false
@@ -278,6 +317,7 @@ export function inferSessionStatus(args: InferSessionStatusArgs): InferSessionSt
     contentChanged,
     hasPermissionPrompt,
     hasBlockingMenu,
+    hasActiveWork,
     firstSight: prev === undefined,
     inGracePeriod: hasEverChanged && now - lastChanged < workingGracePeriodMs,
     holdWorking,
@@ -299,16 +339,18 @@ function pickStatus(signals: {
   contentChanged: boolean
   hasPermissionPrompt: boolean
   hasBlockingMenu: boolean
+  hasActiveWork: boolean
   firstSight: boolean
   inGracePeriod: boolean
   holdWorking: boolean
 }): SessionStatus {
-  // If no previous content, assume waiting (just started monitoring)
-  if (signals.firstSight && !signals.hasPermissionPrompt) return 'waiting'
   if (signals.hasBlockingMenu) return 'permission'
   // Working takes precedence over prompts quoted in streaming output
   if (signals.contentChanged) return 'working'
   if (signals.hasPermissionPrompt) return 'permission'
+  if (signals.hasActiveWork) return 'working'
+  // If no previous content, assume waiting (just started monitoring)
+  if (signals.firstSight) return 'waiting'
   // Grace period: stay "working" if content changed recently
   // This prevents status flicker during Claude's micro-pauses
   if (signals.inGracePeriod || signals.holdWorking) return 'working'

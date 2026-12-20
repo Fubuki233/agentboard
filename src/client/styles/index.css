@@ -63,83 +63,93 @@
   unicode-range: U+0102-0103,U+0110-0111,U+0128-0129,U+0168-0169,U+01A0-01A1,U+01AF-01B0,U+0300-0301,U+0303-0304,U+0308-0309,U+0323,U+0329,U+1EA0-1EF9,U+20AB;
 }
 
-/* Dark theme (default) */
+/* Dark theme (default) — neutral graphite palette after DeepSeek Harness */
 :root,
 [data-theme="dark"] {
   color-scheme: dark;
 
   /* Base surfaces */
-  --bg-base: #0b0b0f;
-  --bg-elevated: #121216;
-  --bg-surface: #1a1a1f;
-  --bg-hover: #2a2a1f;
+  --bg-base: #151517;
+  --bg-elevated: #1b1b1c;
+  --bg-surface: #262628;
+  --bg-hover: #2d2d2e;
 
   /* Text */
-  --text-primary: #e6e6e6;
-  --text-secondary: #868f97;
-  --text-muted: #868f97;
+  --text-primary: #f9fafb;
+  --text-secondary: #aeb2b7;
+  --text-muted: #82858b;
 
   /* Borders */
-  --border: #232323;
-  --border-subtle: #1a1a1f;
+  --border: #2c2c2e;
+  --border-subtle: #212123;
 
   /* Status colors */
-  --working: #479ffa;
-  --approval: #a855f7;
-  --waiting: #4ebe96;
-  --danger: #ff5c5c;
+  --working: #8ab4f8;
+  --approval: #fdd663;
+  --waiting: #81c995;
+  --danger: #f28b82;
 
-  /* Accent */
-  --accent: #d6d876;
-  --accent-foreground: #0b0b0f;
-  --sidebar: #0e0e12;
+  /* Accent (periwinkle blue) */
+  --accent: #8babf8;
+  --accent-foreground: #10172a;
+  --sidebar: #1b1b1c;
+
+  /* Empty chat home ambient glow */
+  --chat-home-glow-inner: rgb(25 46 130 / 0.56);
+  --chat-home-glow-mid: rgb(15 27 82 / 0.34);
+  --chat-home-glow-edge: rgb(8 14 44 / 0.14);
 
   /* Markdown syntax highlighting */
   --syntax-comment: #8b949e;
-  --syntax-keyword: #ff7b72;
-  --syntax-string: #a5d6ff;
-  --syntax-number: #79c0ff;
-  --syntax-title: #d2a8ff;
+  --syntax-keyword: #ae9bf5;
+  --syntax-string: #a7e5a2;
+  --syntax-number: #f2b880;
+  --syntax-title: #8babf8;
   --syntax-variable: #ffa657;
   --syntax-meta: #8b949e;
 }
 
-/* Light theme */
+/* Light theme — Google Gemini Material 3 light palette */
 [data-theme="light"] {
   color-scheme: light;
 
   /* Base surfaces */
-  --bg-base: #f2f2ed;
+  --bg-base: #ffffff;
   --bg-elevated: #ffffff;
-  --bg-surface: #edede8;
-  --bg-hover: #efefe0;
+  --bg-surface: #f0f4f9;
+  --bg-hover: #e1e7f0;
 
   /* Text */
-  --text-primary: #0b0b0f;
-  --text-secondary: #5c6974;
-  --text-muted: #5c6974;
+  --text-primary: #1f1f1f;
+  --text-secondary: #444746;
+  --text-muted: #747775;
 
   /* Borders */
-  --border: #deded9;
-  --border-subtle: #e8e8e3;
+  --border: #dde3ea;
+  --border-subtle: #eef2f7;
 
-  /* Status colors - slightly darker for light bg */
-  --working: #479ffa;
-  --approval: #a855f7;
-  --waiting: #4ebe96;
-  --danger: #d84f68;
+  /* Status colors - Google Material 3 light */
+  --working: #1a73e8;
+  --approval: #e37400;
+  --waiting: #1e8e3e;
+  --danger: #d93025;
 
-  /* Accent */
-  --accent: #a5a66a;
-  --accent-foreground: #0b0b0f;
-  --sidebar: #ffffff;
+  /* Accent (Google Blue) */
+  --accent: #1a73e8;
+  --accent-foreground: #ffffff;
+  --sidebar: #f0f4f9;
+
+  /* Empty chat home ambient glow */
+  --chat-home-glow-inner: rgb(66 133 244 / 0.16);
+  --chat-home-glow-mid: rgb(138 180 248 / 0.1);
+  --chat-home-glow-edge: rgb(210 227 252 / 0.05);
 
   /* Markdown syntax highlighting */
   --syntax-comment: #6e7781;
   --syntax-keyword: #cf222e;
   --syntax-string: #0a3069;
   --syntax-number: #0550ae;
-  --syntax-title: #8250df;
+  --syntax-title: #1a73e8;
   --syntax-variable: #953800;
   --syntax-meta: #57606a;
 }
@@ -156,7 +166,7 @@ body {
   height: 100dvh; /* Dynamic viewport height for mobile keyboard */
   margin: 0;
   overflow: hidden;
-  font-family: "JetBrains Mono Variable", "JetBrains Mono", "SF Mono", "Fira Code", ui-monospace, monospace;
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Hiragino Sans GB", "Microsoft YaHei", ui-sans-serif, system-ui, sans-serif;
   font-size: 13px;
   color: var(--text-primary);
   background: var(--bg-base);
@@ -195,13 +205,13 @@ body {
 }
 
 ::selection {
-  background: rgba(59, 130, 246, 0.3);
+  background: color-mix(in srgb, var(--accent) 28%, transparent);
 }
 
 /* Scrollbar styling */
 ::-webkit-scrollbar {
-  width: 8px;
-  height: 8px;
+  width: 6px;
+  height: 6px;
 }
 
 ::-webkit-scrollbar-track {
@@ -210,7 +220,7 @@ body {
 
 ::-webkit-scrollbar-thumb {
   background: var(--border);
-  border-radius: 4px;
+  border-radius: 9999px;
 }
 
 ::-webkit-scrollbar-thumb:hover {
@@ -219,10 +229,18 @@ body {
 
 @layer components {
   .btn {
-    @apply inline-flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium transition-colors;
+    @apply inline-flex items-center justify-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors;
     background: var(--bg-surface);
     border: 1px solid var(--border);
     color: var(--text-secondary);
+  }
+
+  @media (max-width: 767px) {
+    .btn {
+      min-height: 44px;
+      padding: 0.5rem 0.875rem;
+      font-size: 0.875rem;
+    }
   }
 
   .btn:hover {
@@ -258,7 +276,7 @@ body {
   }
 
   .input {
-    @apply w-full px-3 py-2;
+    @apply w-full rounded-md px-3 py-2 transition-colors;
     font-size: 16px; /* Prevents iOS zoom on focus */
     background: var(--bg-base);
     border: 1px solid var(--border);
@@ -268,6 +286,7 @@ body {
   .input:focus {
     outline: none;
     border-color: var(--accent);
+    box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 20%, transparent);
   }
 
   .input::placeholder {
@@ -520,16 +539,14 @@ body {
 }
 
 .session-row.selected {
-  background: var(--bg-hover);
+  background: color-mix(in srgb, var(--accent) 14%, var(--bg-hover));
   border-top: 0;
   border-bottom: 0;
-  box-shadow:
-    inset 0 1px var(--text-muted),
-    inset 0 -1px var(--text-muted);
+  box-shadow: inset 2px 0 var(--accent);
 }
 
 .session-row.selected:hover {
-  background: var(--bg-hover);
+  background: color-mix(in srgb, var(--accent) 18%, var(--bg-hover));
 }
 
 /* Finished a task the user has not opened yet */
@@ -710,29 +727,29 @@ body {
 
 /* Dockview, in the workspace palette */
 [data-theme="dark"] {
-  --warn: #f0a93c;
-  --terminal-bg: #181818;
+  --warn: #f59e0b;
+  --terminal-bg: #151517;
   --pane-dim: rgb(0 0 0 / 0.35);
-  --tab-bar: #141414;
-  --tab-bar-focus: #1e1e1e;
-  --tab: #141414;
-  --pane-border: #2b2b2b;
-  --compass-plate: #101015;
-  --compass-cell: #2c2c35;
-  --compass-line: #5a5a66;
+  --tab-bar: #1b1b1c;
+  --tab-bar-focus: #1f1f21;
+  --tab: #1b1b1c;
+  --pane-border: #2c2c2e;
+  --compass-plate: #111114;
+  --compass-cell: #1d1d23;
+  --compass-line: #52525b;
 }
 
 [data-theme="light"] {
-  --warn: #c98414;
+  --warn: #d97706;
   --terminal-bg: #fafafa;
   --pane-dim: rgb(255 255 255 / 0.4);
-  --tab-bar: #e4e4dc;
-  --tab-bar-focus: #dadad0;
-  --tab: #e4e4dc;
-  --pane-border: #cfcfc5;
-  --compass-plate: #f4f4ec;
+  --tab-bar: #f4f4f5;
+  --tab-bar-focus: #e4e4e7;
+  --tab: #f4f4f5;
+  --pane-border: #e4e4e7;
+  --compass-plate: #f8f8fa;
   --compass-cell: #ffffff;
-  --compass-line: #8b8c5a;
+  --compass-line: #a1a1aa;
 }
 
 .dockview-theme-agentboard {
@@ -949,5 +966,36 @@ body {
   padding: 6px 10px;
   position: fixed;
   top: -1000px;
+  white-space: nowrap;
+}
+
+.ab-chat-home-bg {
+  background-color: var(--bg-base);
+  background-image:
+    radial-gradient(
+      125% 62% at 50% 106%,
+      var(--chat-home-glow-inner) 0%,
+      var(--chat-home-glow-mid) 36%,
+      var(--chat-home-glow-edge) 64%,
+      transparent 84%
+    ),
+    linear-gradient(180deg, transparent 44%, var(--chat-home-glow-edge) 100%);
+}
+
+/* KaTeX math formulas inside Markdown chat replies & document previews */
+.markdown-content .katex {
+  font-size: 1.04em;
+  overflow-wrap: normal;
+  word-break: normal;
+}
+
+.markdown-content .katex-display {
+  max-width: 100%;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 0.25rem 0;
+}
+
+.markdown-content .katex-display > .katex {
   white-space: nowrap;
 }

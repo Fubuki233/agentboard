@@ -3,11 +3,20 @@
  * so closing the manager neither stops an upload nor hides its progress or failure.
  */
 import { create } from 'zustand'
-import { uploadFile, UploadTooLargeError, type FileApiContext, type UploadPhase } from '../lib/fileManagerApi'
+import {
+  uploadFile,
+  UploadTooLargeError,
+  type CreatedEntryResult,
+  type FileApiContext,
+  type UploadConflictPolicy,
+  type UploadPhase,
+} from '../lib/fileManagerApi'
 
 export interface UploadItem {
   id: number
   name: string
+  // Optional relative display path (e.g. "docs/sub/a.txt") shown in the upload tray.
+  displayName?: string
   sessionId: string
   parent: string
   loaded: number
@@ -19,6 +28,7 @@ export interface UploadItem {
 }
 
 type SettledListener = (item: UploadItem, error?: unknown) => void
+type FolderChangedListener = (sessionId: string, parent: string) => void
 
 interface UploadState {
   uploads: UploadItem[]
@@ -30,6 +40,7 @@ interface UploadState {
 
 let nextId = 0
 const settledListeners = new Set<SettledListener>()
+const folderChangedListeners = new Set<FolderChangedListener>()
 
 export const useUploadStore = create<UploadState>()((set) => ({
   uploads: [],
@@ -64,16 +75,67 @@ export function subscribeUploadSettled(listener: SettledListener): () => void {
   return () => { settledListeners.delete(listener) }
 }
 
-// Resolves when the file is in place; rejects with the upload's error, which also
-// stays on the item so it is visible after the view that started it has closed.
-export async function startUpload(ctx: FileApiContext, parent: string, file: File): Promise<void> {
+// Tells views to reload a folder after a subdirectory is created inside it (e.g. folder upload or user_uploads).
+export function subscribeFolderChanged(listener: FolderChangedListener): () => void {
+  folderChangedListeners.add(listener)
+  return () => { folderChangedListeners.delete(listener) }
+}
+
+export function notifyFolderChanged(sessionId: string, parent: string): void {
+  folderChangedListeners.forEach((listener) => listener(sessionId, parent))
+}
+
+export function reportUploadFailure(sessionId: string, parent: string, name: string, error: unknown): void {
+  const id = ++nextId
+  const failed: UploadItem = {
+    id,
+    name,
+    sessionId,
+    parent,
+    loaded: 0,
+    total: 0,
+    phase: 'sending',
+    error: error instanceof Error ? error.message : String(error),
+    tooLarge: error instanceof UploadTooLargeError,
+  }
+  useUploadStore.setState((state) => ({ uploads: [...state.uploads, failed] }))
+  settledListeners.forEach((listener) => listener(failed, error))
+}
+
+export interface StartUploadOptions {
+  onConflict?: UploadConflictPolicy
+  displayName?: string
+}
+
+// Resolves with the saved name/path when the file is in place; rejects with the upload's
+// error, which also stays on the item so it is visible after the view that started it has closed.
+export async function startUpload(
+  ctx: FileApiContext,
+  parent: string,
+  file: File,
+  options?: StartUploadOptions
+): Promise<CreatedEntryResult> {
   const id = ++nextId
   const item: UploadItem = {
-    id, name: file.name, sessionId: ctx.sessionId, parent, loaded: 0, total: file.size, phase: 'sending',
+    id,
+    name: file.name,
+    displayName: options?.displayName,
+    sessionId: ctx.sessionId,
+    parent,
+    loaded: 0,
+    total: file.size,
+    phase: 'sending',
   }
   useUploadStore.setState((state) => ({ uploads: [...state.uploads, item] }))
+  let saved: CreatedEntryResult
   try {
-    await uploadFile(ctx, parent, file, (loaded, total, phase) => { patch(id, { loaded, total, phase }) })
+    saved = await uploadFile(
+      ctx,
+      parent,
+      file,
+      (loaded, total, phase) => { patch(id, { loaded, total, phase }) },
+      options?.onConflict ? { onConflict: options.onConflict } : undefined
+    )
   } catch (error) {
     const failed = patch(id, {
       error: error instanceof Error ? error.message : String(error),
@@ -83,5 +145,7 @@ export async function startUpload(ctx: FileApiContext, parent: string, file: Fil
     throw error
   }
   useUploadStore.getState().dismissUpload(id)
-  settledListeners.forEach((listener) => listener(item))
+  const completed = saved.name === item.name ? item : { ...item, name: saved.name }
+  settledListeners.forEach((listener) => listener(completed))
+  return saved
 }

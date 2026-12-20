@@ -58,16 +58,16 @@ export default function BoardView({ sessions, onOpen, onQuickReply, sendMessage,
         <section
           key={column}
           data-testid={`board-column-${column}`}
-          className="flex min-w-[240px] flex-1 flex-col overflow-hidden rounded-[10px] border border-border bg-elevated"
+          className="flex min-w-[240px] flex-1 flex-col overflow-hidden rounded-xl border border-border bg-sidebar/80"
         >
           <div className={`h-0.5 shrink-0 ${COLUMN_RULE[column]}`} />
-          <header className="flex shrink-0 items-center gap-2 px-3.5 py-2.5">
-            <h2 className="text-sm font-medium text-primary">{t(`workspace.column.${column}`)}</h2>
-            <span className="rounded-full bg-surface px-1.5 text-[11px] tabular-nums text-secondary">
+          <header className="flex shrink-0 items-center justify-between gap-2 px-3.5 py-2.5">
+            <h2 className="text-xs font-semibold text-primary">{t(`workspace.column.${column}`)}</h2>
+            <span className="rounded-full bg-surface px-2 py-0.5 font-mono text-[11px] tabular-nums text-secondary">
               {groups[column].length}
             </span>
           </header>
-          <div className="mobile-scroll-y flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2.5 pb-2.5">
+          <div className="mobile-scroll-y flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto px-2.5 pb-3">
             {groups[column].map((session) => (
               <BoardCard key={session.id} session={session} column={column} onOpen={onOpen} onQuickReply={onQuickReply} onHoverChange={sendMessage ? handleCardHover : undefined} />
             ))}

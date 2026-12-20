@@ -18,6 +18,18 @@ export interface WorkspaceActions {
   onMoveToHistory: (sessionId: string) => void
   /** Opens the new-session dialog; the created session opens in the active group. */
   onNewSession: () => boolean | void
+  /** Focuses an existing session tab from a tool panel (e.g. Ports). */
+  onSelectSession?: (sessionId: string) => void
+  /** Opens or focuses an ACP chat tab. */
+  onOpenChat?: (chatId: string) => void
+  /** Removes a deleted chat tab from Dockview. */
+  onChatDeleted?: (chatId: string) => void
+  /** Switches a single ACP chat session into a tmux terminal session. */
+  onSwitchChatToTmux?: (chatId: string) => void
+  /** Switches a single tmux terminal session into an ACP chat session. */
+  onSwitchSessionToAcp?: (sessionId: string) => void
+  /** Moves a standalone tmux terminal tab into the VS Code-style bottom terminal panel. */
+  onMoveToBottom?: (sessionId: string) => void
 }
 
 export const WorkspaceContext = createContext<WorkspaceActions | null>(null)
@@ -53,6 +65,33 @@ export interface ExplorerTabParams {
   preview?: false
 }
 
-export type TabParams = TerminalTabParams | FileTabParams | ExplorerTabParams
+/** The ports panel lists forwarded and auto-detected local ports. */
+export interface PortsTabParams {
+  kind: 'ports'
+  preview?: false
+}
+
+/** An embedded frontend preview tab for a forwarded local port. */
+export interface PreviewTabParams {
+  kind: 'preview'
+  port: number
+  nextPath?: string
+  preview?: false
+}
+
+/** An ACP chat tab sharing the Dockview workspace with terminals and file tabs. */
+export interface ChatTabParams {
+  kind: 'chat'
+  chatId: string
+  preview: boolean
+}
+
+export type TabParams =
+  | TerminalTabParams
+  | FileTabParams
+  | ExplorerTabParams
+  | PortsTabParams
+  | PreviewTabParams
+  | ChatTabParams
 
 export const hibernatingPanelId = (sessionId: string) => `hibernating:${sessionId}`

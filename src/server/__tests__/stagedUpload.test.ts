@@ -195,4 +195,27 @@ describe('staged upload routes', () => {
     expect(status.status).toBe(404)
     expect((await status.json() as { error: string }).error).toBe('not_found')
   })
+
+  test('onConflict=rename allows a staged upload when the name is already taken and returns the renamed name', async () => {
+    await fs.writeFile(path.join(tempRoot, 'taken.bin'), 'original')
+    const response = await post(app, '/api/files/upload-ticket', {
+      sessionId: session.id,
+      systemUser,
+      path: tempRoot,
+      name: 'taken.bin',
+      size: SIZE,
+      onConflict: 'rename',
+    })
+    expect(response.status).toBe(201)
+    const payload = await response.json() as { mode: string; ticket: string }
+    expect(payload.mode).toBe('staged')
+    const key = staging.presigned[staging.presigned.length - 1]!
+    const data = new Uint8Array(SIZE).fill(9)
+    staging.objects.set(key, data)
+
+    const status = await completeAndWait(payload.ticket)
+    expect(status).toEqual({ state: 'done', name: 'taken-2.bin' })
+    expect(await fs.readFile(path.join(tempRoot, 'taken.bin'), 'utf8')).toBe('original')
+    expect((await fs.readFile(path.join(tempRoot, 'taken-2.bin'))).equals(Buffer.from(data))).toBe(true)
+  })
 })

@@ -33,16 +33,16 @@ export function sortSessions(
 ): Session[] {
   const { mode, direction, manualOrder } = options
 
-  // Manual mode: sort by the order array, new sessions go to the end
+  // Manual mode: sort by the order array, new sessions go to the top (newest first)
   if (mode === 'manual' && manualOrder && manualOrder.length > 0) {
     const orderMap = new Map(manualOrder.map((id, idx) => [id, idx]))
     return sessions.toSorted((a, b) => {
       const aKey = getSessionOrderKey(a)
       const bKey = getSessionOrderKey(b)
-      const aIdx = orderMap.get(aKey) ?? orderMap.get(a.id) ?? Infinity
-      const bIdx = orderMap.get(bKey) ?? orderMap.get(b.id) ?? Infinity
-      if (aIdx === Infinity && bIdx === Infinity) {
-        // Both are new sessions, sort by createdAt desc
+      const aIdx = orderMap.get(aKey) ?? orderMap.get(a.id) ?? -Infinity
+      const bIdx = orderMap.get(bKey) ?? orderMap.get(b.id) ?? -Infinity
+      if (aIdx === -Infinity && bIdx === -Infinity) {
+        // Both are new sessions, sort by createdAt desc (newest at top)
         return Date.parse(b.createdAt) - Date.parse(a.createdAt)
       }
       return aIdx - bIdx
