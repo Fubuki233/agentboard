@@ -10,7 +10,6 @@ import type {
 import { useSessionStore, type ConnectionStatus } from '../stores/sessionStore'
 import { useTerminal } from '../hooks/useTerminal'
 import { useIsMobileLayout } from '../hooks/useMobileLayout'
-import { useOnClickOutside } from '../hooks/useOnClickOutside'
 import { useEscapeToClose } from '../hooks/useEscapeToClose'
 import { useEdgeSwipeToOpenDrawer } from '../hooks/useEdgeSwipeToOpenDrawer'
 import { useThemeStore, terminalThemes } from '../stores/themeStore'
@@ -24,15 +23,13 @@ import TerminalScrollbar from './TerminalScrollbar'
 import TerminalTextSheet from './TerminalTextSheet'
 import { normalizeCapturedText, readTerminalText } from '../utils/terminalText'
 import SessionDrawer from './SessionDrawer'
+import SessionMenu from './SessionMenu'
+import { appMenuActions, terminalMenuActions } from '../lib/sessionMenu'
 import HibernatingSessionView from './HibernatingSessionView'
-import { PlusIcon, XCloseIcon, DotsVerticalIcon, Globe01Icon, MessageSquare01Icon,
+import { PlusIcon, XCloseIcon, DotsVerticalIcon, Globe01Icon,
 } from '@untitledui-icons/react/line'
-import ArchiveIcon from '@untitledui-icons/react/line/esm/ArchiveIcon'
 import Copy01Icon from '@untitledui-icons/react/line/esm/Copy01Icon'
-import Edit05Icon from '@untitledui-icons/react/line/esm/Edit05Icon'
 import Moon01Icon from '@untitledui-icons/react/line/esm/Moon01Icon'
-import Settings01Icon from '@untitledui-icons/react/line/esm/Settings01Icon'
-import SwitchHorizontal01Icon from '@untitledui-icons/react/line/esm/SwitchHorizontal01Icon'
 import SunIcon from '@untitledui-icons/react/line/esm/SunIcon'
 import { FolderIcon } from './LocalIcons'
 import PathDropHint from './PathDropHint'
@@ -71,6 +68,7 @@ interface TerminalProps {
   onKillSession: (sessionId: string, source?: SessionKillSource) => void
   onRenameSession: (sessionId: string, newName: string) => void
   onResumeSession: (sessionId: string) => void
+  onDuplicateSession?: (sessionId: string) => void
   onHibernateSession?: (sessionId: string) => void
   onMoveToHistory?: (sessionId: string) => void
   /** Continues this tmux session as an ACP chat. */
@@ -121,6 +119,7 @@ export default function Terminal({
   onKillSession,
   onRenameSession,
   onResumeSession,
+  onDuplicateSession,
   onHibernateSession,
   onMoveToHistory,
   onSwitchToAcp,
@@ -173,7 +172,6 @@ export default function Terminal({
   const [renameValue, setRenameValue] = useState('')
   const lastSelectionInsideRef = useRef(false)
   const clearIOSSelectionRef = useRef<(() => void) | null>(null)
-  const moreMenuRef = useRef<HTMLDivElement>(null)
   const renameInputRef = useRef<HTMLInputElement>(null)
   const endSessionButtonRef = useRef<HTMLButtonElement>(null)
   const isRemoteSession = session?.remote === true
@@ -187,12 +185,6 @@ export default function Terminal({
       getPathLeaf(hibernatingSession.projectPath) ||
       hibernatingSession.sessionId.slice(0, 8)
     : ''
-  const canHibernate =
-    !!session &&
-    !!onHibernateSession &&
-    session.source === 'managed' &&
-    !session.remote &&
-    !!session.agentSessionId?.trim()
 
   const fileViewer = useFileViewer(
     session,
@@ -310,9 +302,7 @@ export default function Terminal({
     }
   }, [isDrawerOpen, isMobileLayout, isiOS])
 
-  // Close more menu when clicking outside
   const handleCloseMoreMenu = useCallback(() => setShowMoreMenu(false), [])
-  useOnClickOutside(moreMenuRef, showMoreMenu, handleCloseMoreMenu)
 
   // Focus rename input when renaming
   useEffect(() => {
@@ -339,22 +329,10 @@ export default function Terminal({
     setShowEndConfirm(false)
   }
 
-  const handleRequestEndSession = () => {
-    setShowMoreMenu(false)
-    setShowEndConfirm(true)
-  }
-
-  const handleHibernateSession = () => {
-    if (!session || !canHibernate) return
-    onHibernateSession?.(session.agentSessionId!.trim())
-    setShowMoreMenu(false)
-  }
-
   const handleStartRename = () => {
     if (!session) return
     setRenameValue(session.agentSessionName || session.name)
     setIsRenaming(true)
-    setShowMoreMenu(false)
   }
 
   const handleRenameSubmit = () => {
@@ -1498,7 +1476,7 @@ export default function Terminal({
 
           {/* Session actions menu */}
           {(session || onSignOut || onSwitchSlot) && (
-            <div className="relative" ref={moreMenuRef}>
+            <div className="relative">
               <button
                 onClick={() => setShowMoreMenu(!showMoreMenu)}
                 className="flex size-[44px] items-center justify-center rounded border border-border bg-surface text-secondary transition-all hover:bg-hover hover:text-primary active:scale-95 md:size-7"
@@ -1507,94 +1485,24 @@ export default function Terminal({
               >
                 <DotsVerticalIcon width={16} height={16} />
               </button>
-
               {showMoreMenu && (
-                <div className="absolute right-0 top-full mt-1 z-20 min-w-[140px] rounded-md border border-border bg-elevated shadow-lg py-1">
-                  {session && canControl && (
-                    <button
-                      onClick={handleStartRename}
-                      className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary"
-                    >
-                      <Edit05Icon width={14} height={14} />
-                      {t('session.rename')}
-                    </button>
-                  )}
-                  {canHibernate && (
-                    <button
-                      onClick={handleHibernateSession}
-                      className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary"
-                    >
-                      <ArchiveIcon width={14} height={14} />
-                      {t('session.hibernate')}
-                    </button>
-                  )}
-                  {session?.agentType && canControl && onSwitchToAcp && (
-                    <button
-                      type="button"
-                      disabled={isSwitching}
-                      data-testid="terminal-switch-to-acp"
-                      onClick={() => {
-                        setShowMoreMenu(false)
-                        onSwitchToAcp(session.id)
-                      }}
-                      className="flex min-h-[44px] w-full items-center gap-2 whitespace-nowrap px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
-                    >
-                      <MessageSquare01Icon width={14} height={14} />
-                      切为 ACP 聊天
-                    </button>
-                  )}
-                  <button
-                    onClick={() => {
-                      onOpenSettings()
-                      setShowMoreMenu(false)
-                    }}
-                    className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary"
-                  >
-                    <Settings01Icon width={14} height={14} />
-                    {t('terminal.settings')}
-                  </button>
-                  {session && canControl && (
-                    <button
-                      type="button"
-                      disabled={isSwitching}
-                      onClick={handleRequestEndSession}
-                      className="flex min-h-[44px] w-full items-center gap-2 border-t border-border px-3 py-2 text-left text-sm text-danger hover:bg-danger/10 disabled:cursor-not-allowed disabled:opacity-40"
-                      title={`${t('terminal.kill')} (${modDisplay}X)`}
-                    >
-                      <XCloseIcon width={14} height={14} />
-                      {t('terminal.killConfirmTitle')}
-                    </button>
-                  )}
-                  {onSwitchSlot && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setShowMoreMenu(false)
-                        onSwitchSlot()
-                      }}
-                      className="flex min-h-[44px] w-full items-center justify-between gap-2 border-t border-border px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary"
-                    >
-                      <span className="flex items-center gap-2 whitespace-nowrap">
-                        <SwitchHorizontal01Icon width={14} height={14} />
-                        {t('settings.switchSlot')}
-                      </span>
-                      {slotName && <span className="max-w-[80px] truncate text-[10px] text-muted">{slotName}</span>}
-                    </button>
-                  )}
-                  {onSignOut && (
-                    <button
-                      onClick={() => {
-                        setShowMoreMenu(false)
-                        onSignOut()
-                      }}
-                      className="flex min-h-[44px] w-full items-center justify-between gap-2 border-t border-border px-3 py-2 text-left text-sm text-danger hover:bg-danger/10"
-                      title={authUsername ? t('terminal.signedInAs', { username: authUsername }) : t('terminal.signOut')}
-                    >
-                      <span>{t('terminal.signOut')}</span>
-                      {authUsername && <span className="max-w-[80px] truncate text-[10px] text-muted">{authUsername}</span>}
-                    </button>
-                  )}
-                </div>
+                <SessionMenu
+                  actions={{
+                    ...(session && terminalMenuActions(session, {
+                      canControl,
+                      onRename: handleStartRename,
+                      onEnd: () => setShowEndConfirm(true),
+                      onSwitchToAcp,
+                      onDuplicate: onDuplicateSession,
+                      onHibernate: onHibernateSession,
+                      onMoveToSlot,
+                    })),
+                    ...appMenuActions({ onOpenSettings, onSwitchSlot, onSignOut }),
+                  }}
+                  details={{ switchSlot: slotName, signOut: authUsername }}
+                  disabled={isSwitching ? ['toAcp', 'end'] : undefined}
+                  onClose={handleCloseMoreMenu}
+                />
               )}
             </div>
           )}

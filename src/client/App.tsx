@@ -1612,6 +1612,7 @@ export default function App({
                 onSwitchToTmux={(id) => void handleSwitchChatToTmux(id)}
                 onToggleBottomTerminal={handleToggleBottomTerminal}
                 mobileHeaderLeft={mobileMenuButton}
+                appMenu={{ onOpenSettings: handleOpenSettings, onSwitchSlot, onSignOut, slotName, authUsername: authUsername ?? undefined }}
               />
             </div>
           )}
@@ -1655,6 +1656,7 @@ export default function App({
             onSwitchSlot={onSwitchSlot}
             onMoveToSlot={systemUser ? handleMoveToSlot : undefined}
             onResumeSession={handleResumeSession}
+            onDuplicateSession={handleDuplicateSession}
             onHibernateSession={handleHibernateSession}
             onMoveToHistory={handleMoveToHistory}
             onSwitchToAcp={(id) => void handleSwitchTmuxToAcp(id)}
@@ -1673,6 +1675,8 @@ export default function App({
               systemUser={systemUser || ''}
               onRename={handleRenameSession}
               onHibernate={handleHibernateSession}
+              onDuplicate={handleDuplicateSession}
+              onMoveToSlot={systemUser ? handleMoveToSlot : undefined}
               onKill={handleKillSession}
               onResume={handleResumeSession}
               onMoveToHistory={handleMoveToHistory}

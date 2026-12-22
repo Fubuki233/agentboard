@@ -1,18 +1,20 @@
 /**
  * TerminalTab.tsx - A VS Code style tab: double-click keeps a preview, right-click for actions.
  */
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { IDockviewPanelHeaderProps } from 'dockview-react'
 import { LayoutBottomIcon, Maximize02Icon, Minimize02Icon, XCloseIcon } from '@untitledui-icons/react/line'
 import { useSessionStore } from '../stores/sessionStore'
-import { useRemoteControl } from './workspaceHooks'
+import { closeOtherTabs, useRemoteControl } from './workspaceHooks'
 import { getBoardColumn } from '../lib/sessionBoard'
+import { terminalMenuActions } from '../lib/sessionMenu'
 import { getPathLeaf, getSessionDisplayName } from '../utils/sessionLabel'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import { useEscapeToClose } from '../hooks/useEscapeToClose'
 import { useWorkspaceActions, type TerminalTabParams } from './workspaceContext'
 import ProjectBadge from './ProjectBadge'
+import SessionMenu from './SessionMenu'
 import StatusGlyph from './StatusGlyph'
 
 const TAB_PULSE_MS = 1800
@@ -28,7 +30,7 @@ export default function TerminalTab({ api, containerApi, params }: IDockviewPane
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
   const [renameValue, setRenameValue] = useState<string | null>(null)
   const [confirmingEnd, setConfirmingEnd] = useState(false)
-  const menuRef = useRef<HTMLDivElement>(null)
+  const closeMenu = useCallback(() => setMenu(null), [])
   const [isVisible, setIsVisible] = useState(() => api.isVisible)
   const [isPulsing, setIsPulsing] = useState(false)
   const finishedBehind = isUnread && !isVisible
@@ -59,22 +61,6 @@ export default function TerminalTab({ api, containerApi, params }: IDockviewPane
     return () => window.clearTimeout(timer)
   }, [finishedBehind])
 
-  useEffect(() => {
-    if (!menu) return
-    const close = (event: Event) => {
-      if (!menuRef.current?.contains(event.target as Node)) setMenu(null)
-    }
-    const escape = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') setMenu(null)
-    }
-    document.addEventListener('mousedown', close)
-    document.addEventListener('keydown', escape)
-    return () => {
-      document.removeEventListener('mousedown', close)
-      document.removeEventListener('keydown', escape)
-    }
-  }, [menu])
-
   const pin = () => api.updateParameters({ preview: false })
   const close = () => containerApi.getPanel(api.id) && api.close()
   const toggleMaximize = () => {
@@ -82,30 +68,10 @@ export default function TerminalTab({ api, containerApi, params }: IDockviewPane
     else api.maximize()
     setIsMaximized(api.isMaximized())
   }
-  const closeOthers = () => {
-    for (const panel of [...api.group.panels]) if (panel.id !== api.id) panel.api.close()
-  }
 
   const name = live ? getSessionDisplayName(live) : sleeping?.displayName || params.sessionId.slice(0, 8)
   const project = getPathLeaf((live ?? sleeping)?.projectPath ?? '')
   const maximizeLabel = t(isMaximized ? 'workspace.restorePane' : 'workspace.maximizePane')
-  const agentSessionId = live?.agentSessionId?.trim()
-  const canHibernate = Boolean(live && agentSessionId && !live.remote && live.source === 'managed')
-
-  const item = (label: string, onSelect: () => void, danger = false) => (
-    <button
-      type="button"
-      role="menuitem"
-      className={`block w-full px-3 py-1.5 text-left text-sm hover:bg-hover ${danger ? 'text-danger' : 'text-primary'}`}
-      onClick={() => {
-        setMenu(null)
-        onSelect()
-      }}
-    >
-      {label}
-    </button>
-  )
-
   return (
     <div
       className={`ab-tab flex h-full items-center gap-1.5 pl-2.5 pr-1 ${finishedBehind ? 'ab-tab-done' : ''} ${isPulsing ? 'ab-tab-pulse' : ''}`}
@@ -188,21 +154,28 @@ export default function TerminalTab({ api, containerApi, params }: IDockviewPane
       </button>
       {menu &&
         createPortal(
-          <div
-            ref={menuRef}
-            role="menu"
-            data-testid="terminal-tab-menu"
-            className="fixed z-[80] min-w-[160px] rounded-lg border border-border bg-elevated py-1 shadow-lg"
-            style={{ left: menu.x, top: menu.y }}
-          >
-            {item(t('workspace.closeTab'), close)}
-            {item(t('workspace.closeOthers'), closeOthers)}
-            {params.preview && item(t('workspace.pinTab'), pin)}
-            {live && actions.onMoveToBottom && item('移到底部终端栏', () => actions.onMoveToBottom?.(params.sessionId))}
-            {live && canControl && item(t('session.rename'), () => setRenameValue(name))}
-            {live && canControl && actions.onSwitchSessionToAcp && item('切为 ACP 聊天', () => actions.onSwitchSessionToAcp?.(params.sessionId))}
-            {canHibernate && item(t('session.hibernate'), () => actions.onHibernate(agentSessionId!))}
-            {live && canControl && item(t('terminal.killConfirmTitle'), () => setConfirmingEnd(true), true)}
+          <div className="relative z-[80]" onDoubleClick={(event) => event.stopPropagation()}>
+            <SessionMenu
+              anchor={menu}
+              actions={{
+                closeTab: close,
+                closeOthers: () => closeOtherTabs(api),
+                pinTab: params.preview ? pin : undefined,
+                ...(live && {
+                  moveToBottom: actions.onMoveToBottom && (() => actions.onMoveToBottom?.(params.sessionId)),
+                  ...terminalMenuActions(live, {
+                    canControl,
+                    onRename: () => setRenameValue(name),
+                    onEnd: () => setConfirmingEnd(true),
+                    onSwitchToAcp: actions.onSwitchSessionToAcp,
+                    onDuplicate: actions.onDuplicate,
+                    onHibernate: actions.onHibernate,
+                    onMoveToSlot: actions.onMoveToSlot,
+                  }),
+                }),
+              }}
+              onClose={closeMenu}
+            />
           </div>,
           document.body
         )}

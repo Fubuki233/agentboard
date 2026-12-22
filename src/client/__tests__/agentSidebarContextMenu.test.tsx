@@ -1,5 +1,5 @@
 // Right-clicking a sidebar row opens its action menu at the cursor.
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
+import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
 import type { AcpChatSummary } from '@shared/acp'
 import type { Session } from '@shared/types'
@@ -77,6 +77,13 @@ const session: Session = {
   source: 'managed',
 }
 
+// An open menu left mounted would re-render during later test files, without a window.
+let mounted: TestRenderer.ReactTestRenderer | null = null
+afterEach(() => {
+  act(() => mounted?.unmount())
+  mounted = null
+})
+
 function renderSidebar() {
   useChatStore.setState({ chats: [chat], chatsLoaded: true })
   let renderer!: TestRenderer.ReactTestRenderer
@@ -107,6 +114,7 @@ function renderSidebar() {
       />
     )
   })
+  mounted = renderer
   return renderer
 }
 
@@ -128,11 +136,12 @@ describe('AgentSidebar row context menu', () => {
   test('right-clicking a chat row opens its menu at the cursor', () => {
     const renderer = renderSidebar()
     const row = renderer.root.findByProps({ 'data-testid': 'sidebar-chat-row-chat-1' })
-    expect(instanceText(row)).not.toContain('结束会话')
+    const endItems = () => row.findAllByProps({ 'data-testid': 'session-menu-end' })
+    expect(endItems()).toHaveLength(0)
 
     expect(rightClick(row, 120, 300)).toBe(true)
 
-    expect(instanceText(row)).toContain('结束会话')
+    expect(endItems()).toHaveLength(1)
     const menu = row.findAll((node) => node.type === 'div' && node.props.style?.top === 300)[0]
     expect(menu?.props.style.left).toBe(120)
     expect(String(menu?.props.className)).toContain('fixed')
@@ -143,8 +152,10 @@ describe('AgentSidebar row context menu', () => {
     const row = renderer.root.findByProps({ 'data-testid': 'sidebar-chat-row-chat-1' })
     rightClick(row, 1020, 760)
     const menu = row.findAll((node) => node.type === 'div' && typeof node.props.style?.left === 'number')[0]
-    expect(menu?.props.style.left).toBeLessThanOrEqual(1024 - 160 - 8)
-    expect(menu?.props.style.top).toBeLessThanOrEqual(768 - 260 - 8)
+    expect(menu?.props.style.left).toBeLessThanOrEqual(1024 - 192 - 8)
+    const items = row.findAllByProps({ role: 'menuitem' }).length
+    expect(items).toBeGreaterThan(0)
+    expect(menu?.props.style.top).toBeLessThanOrEqual(768 - items * 30 - 8)
   })
 
   test('right-clicking a terminal row opens the terminal menu', () => {
@@ -154,7 +165,7 @@ describe('AgentSidebar row context menu', () => {
     )
     const row = rows[rows.length - 1]!
     rightClick(row, 80, 200)
-    expect(instanceText(row)).toContain('结束终端')
+    expect(row.findAllByProps({ 'data-testid': 'session-menu-duplicate' })).toHaveLength(1)
   })
 
   test('the ⋯ button still opens the menu under the row', () => {
@@ -164,7 +175,7 @@ describe('AgentSidebar row context menu', () => {
     act(() => {
       button.props.onClick({ stopPropagation: () => {} })
     })
-    expect(instanceText(row)).toContain('结束会话')
+    expect(row.findAllByProps({ 'data-testid': 'session-menu-end' })).toHaveLength(1)
     const menu = row.findAll((node) => node.type === 'div' && String(node.props.className).includes('top-full'))
     expect(menu).toHaveLength(1)
   })

@@ -3,32 +3,26 @@
  * Chats and tmux terminal sessions into one pinned + day-grouped list with
  * search, scope filtering, mode switching, and collapsible hibernating/history.
  */
-import { useMemo, useState, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react'
+import { useCallback, useMemo, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import {
   ArchiveIcon,
-  ArrowUpRightIcon,
   ChevronDownIcon,
   ChevronRightIcon,
-  Copy01Icon,
   DotsHorizontalIcon,
-  Edit02Icon,
   ChevronDownDoubleIcon,
   ClockIcon,
   FolderIcon,
-  LayoutBottomIcon,
   LayoutGrid01Icon,
-  GitBranch01Icon,
   MessageSquare01Icon,
   Pin01Icon,
   PlusIcon,
   SearchSmIcon,
-  SwitchHorizontal01Icon,
   TerminalIcon,
-  Trash01Icon,
   XCloseIcon,
 } from '@untitledui-icons/react/line'
 import type { AcpChatSummary } from '@shared/acp'
 import type { AgentSession, AgentType, Session, SessionKillSource } from '@shared/types'
+import { endChat } from '../../lib/endChat'
 import { chatPanelId } from '../../lib/filePanels'
 import {
   getBoardColumn,
@@ -40,7 +34,10 @@ import { useChatStore } from '../../stores/chatStore'
 import { useSessionStore } from '../../stores/sessionStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { getSessionDisplayName } from '../../utils/sessionLabel'
+import { chatMenuActions, terminalMenuActions } from '../../lib/sessionMenu'
 import AgentIcon from '../AgentIcon'
+import SessionMenu, { type MenuAnchor } from '../SessionMenu'
+import { useRemoteControl } from '../workspaceHooks'
 
 export type SidebarScope = 'all' | 'chat' | 'terminal'
 
@@ -128,22 +125,6 @@ function formatCompactAge(iso: string | undefined): string {
   return `${Math.floor(diffMo / 12)}y`
 }
 
-// Row menus open below the ⋯ button, or at the cursor on right-click.
-type RowMenuAnchor = { x: number; y: number } | null
-const ROW_MENU_WIDTH = 160
-const ROW_MENU_MAX_HEIGHT = 260
-
-function rowMenuPlacement(anchor: RowMenuAnchor): { className: string; style?: CSSProperties } {
-  if (!anchor) return { className: 'absolute right-1 top-full mt-1' }
-  return {
-    className: 'fixed',
-    style: {
-      left: Math.max(8, Math.min(anchor.x, window.innerWidth - ROW_MENU_WIDTH - 8)),
-      top: Math.max(8, Math.min(anchor.y, window.innerHeight - ROW_MENU_MAX_HEIGHT - 8)),
-    },
-  }
-}
-
 const DEFAULT_GROUP_VISIBLE = 5
 
 function ChatSidebarRow({
@@ -164,21 +145,20 @@ function ChatSidebarRow({
   onSwitchToTmux?: (chatId: string) => void
 }) {
   const updateChat = useChatStore((state) => state.updateChat)
-  const stopTurn = useChatStore((state) => state.stopTurn)
   const forkChat = useChatStore((state) => state.forkChat)
   const liveTurn = useChatStore((state) => state.liveTurns[chat.id])
   const isUnread = useChatStore((state) => state.unreadChatIds.includes(chat.id))
 
   const [menuOpen, setMenuOpen] = useState(false)
   const [renaming, setRenaming] = useState(false)
-  const [menuAnchor, setMenuAnchor] = useState<RowMenuAnchor>(null)
+  const [menuAnchor, setMenuAnchor] = useState<MenuAnchor>(null)
   const openMenuAtCursor = (event: ReactMouseEvent) => {
     if (renaming) return
     event.preventDefault()
     setMenuAnchor({ x: event.clientX, y: event.clientY })
     setMenuOpen(true)
   }
-  const placement = rowMenuPlacement(menuAnchor)
+  const closeMenu = useCallback(() => setMenuOpen(false), [])
   const [draft, setDraft] = useState(chat.title)
 
   const handleRename = async () => {
@@ -193,14 +173,7 @@ function ChatSidebarRow({
 
   const ageLabel = formatCompactAge(chat.updatedAt)
 
-  const handleQuickArchive = () => {
-    void (async () => {
-      if (chat.liveStatus !== 'idle') {
-        await stopTurn(chat.id, systemUser).catch(() => {})
-      }
-      await updateChat(chat.id, { systemUser, archived: true })
-    })()
-  }
+  const handleQuickArchive = () => void endChat(chat, systemUser)
 
   return (
     <div
@@ -313,91 +286,21 @@ function ChatSidebarRow({
       </div>
 
       {menuOpen && (
-        <>
-          <div
-            className="fixed inset-0 z-30"
-            onClick={(e) => {
-              e.stopPropagation()
-              setMenuOpen(false)
-            }}
-            onContextMenu={(e) => {
-              e.preventDefault()
-              e.stopPropagation()
-              setMenuOpen(false)
-            }}
-          />
-          <div
-            className={`${placement.className} z-40 w-40 rounded-lg border border-border bg-elevated py-1 text-[13px] shadow-lg`}
-            style={placement.style}
-            onClick={(e) => e.stopPropagation()}
-          >
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false)
-                setDraft(chat.title)
-                setRenaming(true)
-              }}
-              className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-primary hover:bg-hover"
-            >
-              <Edit02Icon className="h-3.5 w-3.5 text-muted" />
-              <span>重命名</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false)
-                void updateChat(chat.id, { systemUser, pinned: !chat.pinned })
-              }}
-              className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-primary hover:bg-hover"
-            >
-              <Pin01Icon className="h-3.5 w-3.5 text-muted" />
-              <span>{chat.pinned ? '取消置顶' : '置顶'}</span>
-            </button>
-            {onSwitchToTmux && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false)
-                  onSwitchToTmux(chat.id)
-                }}
-                data-testid={`sidebar-chat-to-tmux-${chat.id}`}
-                className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-primary hover:bg-hover"
-              >
-                <TerminalIcon className="h-3.5 w-3.5 text-muted" />
-                <span>切为 tmux</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false)
-                void forkChat(chat.id, systemUser).then((forked) => onForked(forked.id))
-              }}
-              className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-primary hover:bg-hover"
-            >
-              <GitBranch01Icon className="h-3.5 w-3.5 text-muted" />
-              <span>创建分支</span>
-            </button>
-            <div className="my-1 border-t border-border-subtle" />
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false)
-                void (async () => {
-                  if (chat.liveStatus !== 'idle') {
-                    await stopTurn(chat.id, systemUser).catch(() => {})
-                  }
-                  await updateChat(chat.id, { systemUser, archived: true })
-                })()
-              }}
-              className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-danger hover:bg-danger/10"
-            >
-              <ArchiveIcon className="h-3.5 w-3.5" />
-              <span>结束会话</span>
-            </button>
-          </div>
-        </>
+        <SessionMenu
+          anchor={menuAnchor}
+          isPinned={chat.pinned}
+          actions={chatMenuActions(chat, {
+            onRename: () => {
+              setDraft(chat.title)
+              setRenaming(true)
+            },
+            onTogglePin: () => void updateChat(chat.id, { systemUser, pinned: !chat.pinned }),
+            onFork: () => void forkChat(chat.id, systemUser).then((forked) => onForked(forked.id)),
+            onEnd: handleQuickArchive,
+            onSwitchToTmux,
+          })}
+          onClose={closeMenu}
+        />
       )}
     </div>
   )
@@ -434,19 +337,17 @@ function TerminalSidebarRow({
   const isUnread = useSessionStore((state) => state.unreadSessionIds.includes(session.id))
   const [menuOpen, setMenuOpen] = useState(false)
   const [renaming, setRenaming] = useState(false)
-  const [menuAnchor, setMenuAnchor] = useState<RowMenuAnchor>(null)
+  const [menuAnchor, setMenuAnchor] = useState<MenuAnchor>(null)
   const openMenuAtCursor = (event: ReactMouseEvent) => {
     if (renaming) return
     event.preventDefault()
     setMenuAnchor({ x: event.clientX, y: event.clientY })
     setMenuOpen(true)
   }
-  const placement = rowMenuPlacement(menuAnchor)
+  const closeMenu = useCallback(() => setMenuOpen(false), [])
   const [draft, setDraft] = useState(displayName)
 
-  const canHibernate = Boolean(
-    session.source === 'managed' && !session.remote && session.agentSessionId?.trim()
-  )
+  const canControl = useRemoteControl(session)
 
   const handleRenameSubmit = () => {
     const next = draft.trim()
@@ -559,129 +460,26 @@ function TerminalSidebarRow({
       </button>
 
       {menuOpen && (
-        <>
-          <div
-            className="fixed inset-0 z-30"
-            onClick={(e) => {
-              e.stopPropagation()
-              setMenuOpen(false)
-            }}
-            onContextMenu={(e) => {
-              e.preventDefault()
-              e.stopPropagation()
-              setMenuOpen(false)
-            }}
-          />
-          <div
-            className={`${placement.className} z-40 w-44 rounded-lg border border-border bg-elevated py-1 text-[13px] shadow-lg`}
-            style={placement.style}
-            onClick={(e) => e.stopPropagation()}
-          >
-            {onOpenInBottom && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false)
-                  onOpenInBottom(session.id)
-                }}
-                data-testid={`sidebar-tmux-open-bottom-${session.id}`}
-                className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-primary hover:bg-hover"
-              >
-                <LayoutBottomIcon className="h-3.5 w-3.5 text-muted" />
-                <span>在底部终端栏打开</span>
-              </button>
-            )}
-            {onOpenInTab && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false)
-                  onOpenInTab(session.id)
-                }}
-                data-testid={`sidebar-tmux-open-tab-${session.id}`}
-                className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-primary hover:bg-hover"
-              >
-                <ArrowUpRightIcon className="h-3.5 w-3.5 text-muted" />
-                <span>在独立标签页打开</span>
-              </button>
-            )}
-            {onSwitchToAcp && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false)
-                  onSwitchToAcp(session.id)
-                }}
-                data-testid={`sidebar-tmux-to-acp-${session.id}`}
-                className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-primary hover:bg-hover"
-              >
-                <MessageSquare01Icon className="h-3.5 w-3.5 text-muted" />
-                <span>切为 ACP</span>
-              </button>
-            )}
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false)
+        <SessionMenu
+          anchor={menuAnchor}
+          actions={{
+            openInTab: onOpenInTab && (() => onOpenInTab(session.id)),
+            moveToBottom: onOpenInBottom && (() => onOpenInBottom(session.id)),
+            ...terminalMenuActions(session, {
+              canControl,
+              onRename: () => {
                 setDraft(displayName)
                 setRenaming(true)
-              }}
-              className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-primary hover:bg-hover"
-            >
-              <Edit02Icon className="h-3.5 w-3.5 text-muted" />
-              <span>重命名</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false)
-                onDuplicate(session.id)
-              }}
-              className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-primary hover:bg-hover"
-            >
-              <Copy01Icon className="h-3.5 w-3.5 text-muted" />
-              <span>复制终端</span>
-            </button>
-            {canHibernate && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false)
-                  onHibernate(session.agentSessionId!.trim())
-                }}
-                className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-primary hover:bg-hover"
-              >
-                <ArchiveIcon className="h-3.5 w-3.5 text-muted" />
-                <span>休眠</span>
-              </button>
-            )}
-            {onMoveToSlot && (
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false)
-                  onMoveToSlot(session.id)
-                }}
-                className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-primary hover:bg-hover"
-              >
-                <SwitchHorizontal01Icon className="h-3.5 w-3.5 text-muted" />
-                <span>移至席位</span>
-              </button>
-            )}
-            <div className="my-1 border-t border-border-subtle" />
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false)
-                onKill(session.id, 'session_list_context_menu')
-              }}
-              className="flex w-full items-center gap-2 px-2.5 py-1.5 text-left text-danger hover:bg-danger/10"
-            >
-              <Trash01Icon className="h-3.5 w-3.5" />
-              <span>结束终端</span>
-            </button>
-          </div>
-        </>
+              },
+              onEnd: () => onKill(session.id, 'session_list_context_menu'),
+              onSwitchToAcp,
+              onDuplicate,
+              onHibernate,
+              onMoveToSlot,
+            }),
+          }}
+          onClose={closeMenu}
+        />
       )}
     </div>
   )

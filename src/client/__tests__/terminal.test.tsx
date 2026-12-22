@@ -482,9 +482,7 @@ describe('Terminal', () => {
     })
 
     const killButton = renderer.root.findAllByType('button').find(
-      (button) =>
-        typeof button.props.title === 'string' &&
-        button.props.title.includes('Kill session')
+      (button) => button.props['data-testid'] === 'session-menu-end'
     )
 
     if (!killButton) {
@@ -667,7 +665,7 @@ describe('Terminal', () => {
     const moreButton = renderer.root.findByProps({ title: 'More options' })
     act(() => moreButton.props.onClick())
     const menuKillButton = renderer.root.findAllByType('button').find(
-      (button) => typeof button.props.title === 'string' && button.props.title.includes('Kill session')
+      (button) => button.props['data-testid'] === 'session-menu-end'
     )
     expect(menuKillButton).toBeDefined()
     act(() => moreButton.props.onClick())

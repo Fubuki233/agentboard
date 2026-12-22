@@ -5,20 +5,15 @@
  */
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
-  ArchiveIcon,
   ArrowDownIcon,
   CheckIcon,
   ChevronDownIcon,
   ClockRewindIcon,
   Copy01Icon,
   DotsHorizontalIcon,
-  Download01Icon,
-  Edit02Icon,
   File02Icon,
   FolderIcon,
-  GitBranch01Icon,
   Image01Icon,
-  Pin01Icon,
   SearchSmIcon,
   TerminalIcon,
   XCloseIcon,
@@ -41,12 +36,15 @@ import { formatFullTimestamp, formatMessageTime, formatRelativeTime } from '../.
 import { uploadNodesFromFiles, uploadToUserUploads } from '../../lib/uploadEntries'
 import { LOCAL_CLI_COMMANDS } from '../../lib/localChatCommands'
 import { clearComposerSeed, getComposerSeed } from '../../lib/newSessionDraft'
+import { appMenuActions, chatMenuActions, type AppMenu } from '../../lib/sessionMenu'
 import AgentIcon from '../AgentIcon'
 import ImageLightbox from '../ImageLightbox'
+import SessionMenu from '../SessionMenu'
 import ChatBackgroundTasksBar from './ChatBackgroundTasksBar'
 import ChatComposer, { isImageAttachment, normalizeOptionGroups, resolveOptionKind } from './ChatComposer'
 import ChatPartsView from './ChatPartsView'
 import ChatWorkingIndicator from './ChatWorkingIndicator'
+import EndChatDialog from './EndChatDialog'
 import SubagentSessionView from './SubagentSessionView'
 import { CLAUDE_CLI_COMMANDS } from './chatCliFormat'
 import { useChatCliCommands } from './useChatCliCommands'
@@ -60,6 +58,8 @@ export interface ChatPaneProps {
   onMarkPermanent?: () => void
   onToggleBottomTerminal?: () => void
   mobileHeaderLeft?: React.ReactNode
+  /** App-wide menu entries, for when the chat fills the whole screen. */
+  appMenu?: AppMenu
 }
 
 const LOAD_OLDER_TOP_THRESHOLD_PX = 200
@@ -301,6 +301,7 @@ export default function ChatPane({
   onMarkPermanent,
   onToggleBottomTerminal,
   mobileHeaderLeft,
+  appMenu,
 }: ChatPaneProps) {
   const detail = useChatStore((state) => state.detailsById[chatId])
   const summary = useChatStore((state) => state.chats.find((c) => c.id === chatId))
@@ -329,6 +330,7 @@ export default function ChatPane({
   const bottomTerminalOpen = useWorkspaceStore((state) => state.bottomTerminalOpen)
 
   const [menuOpen, setMenuOpen] = useState(false)
+  const closeMenu = useCallback(() => setMenuOpen(false), [])
   const [mobileModelSheetOpen, setMobileModelSheetOpen] = useState(false)
   const [expandedAccordionId, setExpandedAccordionId] = useState<string | null>(null)
   const [renaming, setRenaming] = useState(false)
@@ -1223,95 +1225,26 @@ export default function ChatPane({
           </button>
 
           {menuOpen && (
-            <>
-              <div
-                className="fixed inset-0 z-30"
-                onClick={() => setMenuOpen(false)}
-              />
-              <div className="absolute right-0 top-full z-40 mt-1 w-48 rounded-lg border border-border bg-elevated py-1 text-sm shadow-lg md:w-44 md:text-xs">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false)
+            <SessionMenu
+              actions={{
+                ...chatMenuActions(chat, {
+                  onRename: () => {
                     setTitleDraft(chat.title)
                     setRenaming(true)
-                  }}
-                  className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-primary hover:bg-hover md:min-h-0 md:py-1.5"
-                >
-                  <Edit02Icon className="h-4 w-4 text-muted md:h-3.5 md:w-3.5" />
-                  <span>重命名</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false)
-                    void updateChat(chatId, { systemUser, pinned: !chat.pinned })
-                  }}
-                  className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-primary hover:bg-hover md:min-h-0 md:py-1.5"
-                >
-                  <Pin01Icon className="h-4 w-4 text-muted md:h-3.5 md:w-3.5" />
-                  <span>{chat.pinned ? '取消置顶' : '置顶'}</span>
-                </button>
-                {onSwitchToTmux && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setMenuOpen(false)
-                      onSwitchToTmux(chatId)
-                    }}
-                    className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-primary hover:bg-hover md:min-h-0 md:py-1.5"
-                  >
-                    <TerminalIcon className="h-4 w-4 text-muted md:h-3.5 md:w-3.5" />
-                    <span>切为 tmux 终端</span>
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false)
-                    openResumeModal('')
-                  }}
-                  className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-primary hover:bg-hover md:min-h-0 md:py-1.5"
-                >
-                  <ClockRewindIcon className="h-4 w-4 text-muted md:h-3.5 md:w-3.5" />
-                  <span>恢复历史会话</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false)
-                    void forkChat(chatId, systemUser).then((forked) => onForked?.(forked.id))
-                  }}
-                  className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-primary hover:bg-hover md:min-h-0 md:py-1.5"
-                >
-                  <GitBranch01Icon className="h-4 w-4 text-muted md:h-3.5 md:w-3.5" />
-                  <span>创建分支会话</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false)
-                    exportChatAsMarkdown(chat.title, messages)
-                  }}
-                  className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-primary hover:bg-hover md:min-h-0 md:py-1.5"
-                >
-                  <Download01Icon className="h-4 w-4 text-muted md:h-3.5 md:w-3.5" />
-                  <span>导出 Markdown</span>
-                </button>
-                <div className="my-1 border-t border-border-subtle" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false)
-                    setConfirmDelete(true)
-                  }}
-                  className="flex min-h-[44px] w-full items-center gap-2 px-3 py-2 text-left text-danger hover:bg-danger/10 md:min-h-0 md:py-1.5"
-                >
-                  <ArchiveIcon className="h-4 w-4 md:h-3.5 md:w-3.5" />
-                  <span>结束会话</span>
-                </button>
-              </div>
-            </>
+                  },
+                  onTogglePin: () => void updateChat(chatId, { systemUser, pinned: !chat.pinned }),
+                  onFork: () => void forkChat(chatId, systemUser).then((forked) => onForked?.(forked.id)),
+                  onEnd: () => setConfirmDelete(true),
+                  onSwitchToTmux,
+                }),
+                resume: () => openResumeModal(''),
+                exportMarkdown: () => exportChatAsMarkdown(chat.title, messages),
+                ...appMenuActions(appMenu),
+              }}
+              isPinned={chat.pinned}
+              details={{ switchSlot: appMenu?.slotName, signOut: appMenu?.authUsername }}
+              onClose={closeMenu}
+            />
           )}
         </div>
       </header>
@@ -2005,41 +1938,11 @@ export default function ChatPane({
 
       {/* Centered End Session (Move to History) Confirmation Modal */}
       {confirmDelete && (
-        <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4"
-          onClick={() => setConfirmDelete(false)}
-        >
-          <div
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="end-chat-title"
-            className="w-full max-w-sm rounded-xl border border-border bg-elevated p-5 shadow-2xl"
-            onClick={(e) => e.stopPropagation()}
-          >
-            <h3 id="end-chat-title" className="text-sm font-semibold text-primary">
-              结束会话
-            </h3>
-            <p className="mt-2 text-xs leading-5 text-secondary">
-              结束「{chat.title}」并移至历史记录？历史消息会完整保留，随时可从侧栏历史记录恢复。
-            </p>
-            <div className="mt-4 flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setConfirmDelete(false)}
-                className="min-h-[42px] rounded-md border border-border bg-surface px-4 py-1.5 text-sm text-secondary hover:bg-hover hover:text-primary md:min-h-0 md:px-3 md:text-xs"
-              >
-                取消
-              </button>
-              <button
-                type="button"
-                onClick={() => void handleConfirmEndSession()}
-                className="min-h-[42px] rounded-md bg-accent px-4 py-1.5 text-sm font-medium text-accent-foreground hover:bg-accent/90 md:min-h-0 md:px-3 md:text-xs"
-              >
-                结束并归档
-              </button>
-            </div>
-          </div>
-        </div>
+        <EndChatDialog
+          title={chat.title}
+          onConfirm={() => void handleConfirmEndSession()}
+          onCancel={() => setConfirmDelete(false)}
+        />
       )}
       {activeSubagentTask && (
         <div className="absolute inset-0 z-30 bg-base">

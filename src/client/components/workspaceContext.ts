@@ -26,6 +26,8 @@ export interface WorkspaceActions {
   hibernatingSessions: AgentSession[]
   onRename: (sessionId: string, name: string) => void
   onHibernate: (agentSessionId: string) => void
+  onDuplicate?: (sessionId: string) => void
+  onMoveToSlot?: (sessionId: string) => void
   onKill: (sessionId: string, source: SessionKillSource) => void
   onResume: (sessionId: string) => void
   onMoveToHistory: (sessionId: string) => void
