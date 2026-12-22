@@ -93,12 +93,19 @@ interface WorkspaceState {
   tabTerminalRequest: TerminalTabRequest | null
   /** Nonce incremented when the user clicks the top-bar Ports button to focus the Ports tab. */
   portsFocusNonce: number
+  /** The explorer tab should come to the front of its group. */
+  filePanelFocusRequest: boolean
+  /** The explorer is open but another tab of its group (Ports) is in front of it. */
+  filePanelCovered: boolean
   /** True while the desktop workspace is mounted and can show file/preview tabs. */
   fileTabsAvailable: boolean
   setView: (view: WorkspaceView) => void
   toggleSidebar: () => void
   toggleFilePanel: () => void
   setFilePanelOpen: (open: boolean) => void
+  showFilePanel: () => void
+  clearFilePanelFocusRequest: () => void
+  setFilePanelCovered: (covered: boolean) => void
   togglePortsPanel: () => void
   setPortsPanelOpen: (open: boolean) => void
   focusPortsPanel: () => void
@@ -157,10 +164,21 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       newSessionCloseNonce: 0,
       tabTerminalRequest: null,
       portsFocusNonce: 0,
+      filePanelFocusRequest: false,
+      filePanelCovered: false,
       fileTabsAvailable: false,
       setView: (view) => set({ view }),
       toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
-      toggleFilePanel: () => set((state) => ({ filePanelOpen: !state.filePanelOpen })),
+      // A covered explorer looks closed, so the toggle brings it forward instead of removing it.
+      toggleFilePanel: () =>
+        set((state) =>
+          state.filePanelOpen && !state.filePanelCovered
+            ? { filePanelOpen: false }
+            : { filePanelOpen: true, filePanelFocusRequest: true }
+        ),
+      showFilePanel: () => set({ filePanelOpen: true, filePanelFocusRequest: true }),
+      clearFilePanelFocusRequest: () => set({ filePanelFocusRequest: false }),
+      setFilePanelCovered: (filePanelCovered) => set({ filePanelCovered }),
       setFilePanelOpen: (filePanelOpen) => set((state) => state.filePanelOpen === filePanelOpen ? state : { filePanelOpen }),
       togglePortsPanel: () => set((state) => ({ portsPanelOpen: !state.portsPanelOpen })),
       setPortsPanelOpen: (portsPanelOpen) => set((state) => state.portsPanelOpen === portsPanelOpen ? state : { portsPanelOpen }),

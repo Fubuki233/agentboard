@@ -325,7 +325,7 @@ export default function ChatPane({
   const resumeSession = useChatStore((state) => state.resumeSession)
   const clearError = useChatStore((state) => state.clearError)
 
-  const setFilePanelOpen = useWorkspaceStore((state) => state.setFilePanelOpen)
+  const showFilePanel = useWorkspaceStore((state) => state.showFilePanel)
   const bottomTerminalOpen = useWorkspaceStore((state) => state.bottomTerminalOpen)
 
   const [menuOpen, setMenuOpen] = useState(false)
@@ -686,11 +686,11 @@ export default function ChatPane({
 
   const handleOpenWorkspaceFiles = useCallback(() => {
     if (useWorkspaceStore.getState().fileTabsAvailable) {
-      setFilePanelOpen(true)
+      showFilePanel()
     } else {
       openManager()
     }
-  }, [openManager, setFilePanelOpen])
+  }, [openManager, showFilePanel])
 
   const handleSend = async (text: string, attachments: ChatAttachment[]) => {
     onMarkPermanent?.()
@@ -1108,7 +1108,7 @@ export default function ChatPane({
           {/* Desktop workspace folder pill & chat title */}
           <button
             type="button"
-            onClick={() => setFilePanelOpen(true)}
+            onClick={handleOpenWorkspaceFiles}
             title={chat.cwd}
             className="hidden shrink-0 items-center gap-1.5 rounded-md border border-border bg-elevated px-2 py-1 text-xs text-secondary transition-colors hover:bg-hover hover:text-primary md:inline-flex"
           >
@@ -1199,6 +1199,15 @@ export default function ChatPane({
               <TerminalIcon className="h-5 w-5" />
             </button>
           )}
+          <button
+            type="button"
+            onClick={handleOpenWorkspaceFiles}
+            aria-label="文件管理"
+            data-testid="chat-open-file-manager"
+            className="flex size-[44px] items-center justify-center rounded-full text-secondary transition-colors hover:bg-hover hover:text-primary md:hidden"
+          >
+            <FolderIcon className="h-5 w-5" />
+          </button>
           <span className="hidden items-center gap-1.5 rounded-md border border-border-subtle bg-elevated px-2 py-1 text-xs text-secondary md:inline-flex">
             <AgentIcon agentType={chat.agentId as AgentType} className="h-3.5 w-3.5" />
             <span>{agentName}</span>

@@ -245,6 +245,7 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
   const tabTerminalRequest = useWorkspaceStore((state) => state.tabTerminalRequest)
   const filePanelOpen = useWorkspaceStore((state) => state.filePanelOpen)
   const portsPanelOpen = useWorkspaceStore((state) => state.portsPanelOpen)
+  const filePanelFocusRequest = useWorkspaceStore((state) => state.filePanelFocusRequest)
   const portsFocusNonce = useWorkspaceStore((state) => state.portsFocusNonce)
   const colorScheme = useThemeStore((state) => state.theme)
   const apiRef = useRef<DockviewApi | null>(null)
@@ -523,6 +524,16 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
     const panel = api.getPanel(PORTS_PANEL_ID)
     if (panel) panel.api.setActive()
   }, [portsFocusNonce, ready])
+
+  useEffect(() => {
+    const api = apiRef.current
+    if (!filePanelFocusRequest || !api || !ready) return
+    useWorkspaceStore.getState().clearFilePanelFocusRequest()
+    const previous = api.activePanel
+    const explorer = api.getPanel(EXPLORER_PANEL_ID)
+    explorer?.api.setActive()
+    if (explorer && previous && previous.group.id !== explorer.group.id) previous.api.setActive()
+  }, [filePanelFocusRequest, ready])
 
   useEffect(() => {
     const api = apiRef.current

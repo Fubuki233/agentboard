@@ -7,6 +7,8 @@ beforeEach(() => {
     panes: [],
     sidebarCollapsed: false,
     filePanelOpen: false,
+    filePanelFocusRequest: false,
+    filePanelCovered: false,
     dockLayout: null,
     mobileBoardOpen: false,
   })
@@ -22,6 +24,20 @@ describe('file panel state', () => {
     expect(useWorkspaceStore.getState().filePanelOpen).toBe(true)
     useWorkspaceStore.getState().toggleFilePanel()
     expect(useWorkspaceStore.getState().filePanelOpen).toBe(false)
+  })
+
+  test('toggleFilePanel brings a covered explorer forward instead of closing it', () => {
+    useWorkspaceStore.setState({ filePanelOpen: true, filePanelCovered: true })
+    useWorkspaceStore.getState().toggleFilePanel()
+    expect(useWorkspaceStore.getState()).toMatchObject({ filePanelOpen: true, filePanelFocusRequest: true })
+  })
+
+  test('showFilePanel asks for focus even when the explorer is already open', () => {
+    useWorkspaceStore.setState({ filePanelOpen: true })
+    useWorkspaceStore.getState().showFilePanel()
+    expect(useWorkspaceStore.getState()).toMatchObject({ filePanelOpen: true, filePanelFocusRequest: true })
+    useWorkspaceStore.getState().clearFilePanelFocusRequest()
+    expect(useWorkspaceStore.getState().filePanelFocusRequest).toBe(false)
   })
 })
 

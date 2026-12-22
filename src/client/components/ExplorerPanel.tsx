@@ -3,18 +3,28 @@
  * dragged to either edge, resized by its sash, or stacked as a tab. It shows
  * the selected session's project; its tab closes it like the top-bar toggle.
  */
-import { Suspense, lazy } from 'react'
+import { Suspense, lazy, useEffect } from 'react'
 import type { IDockviewPanelHeaderProps, IDockviewPanelProps } from 'dockview-react'
 import { XCloseIcon } from '@untitledui-icons/react/line'
 import { useAppTranslation } from '../i18n/useAppTranslation'
+import { useWorkspaceStore } from '../stores/workspaceStore'
 import { FolderIcon } from './LocalIcons'
 import { useWorkspaceActions } from './workspaceContext'
 
 // The tree library and file icons load the first time the explorer opens.
 const FileExplorerPanel = lazy(() => import('./FileExplorerPanel'))
 
-export function ExplorerPanel(_props: IDockviewPanelProps) {
+export function ExplorerPanel({ api }: IDockviewPanelProps) {
   const { explorerSession, systemUser } = useWorkspaceActions()
+  useEffect(() => {
+    const { setFilePanelCovered } = useWorkspaceStore.getState()
+    setFilePanelCovered(!api.isVisible)
+    const subscription = api.onDidVisibilityChange(({ isVisible }) => setFilePanelCovered(!isVisible))
+    return () => {
+      subscription.dispose()
+      setFilePanelCovered(false)
+    }
+  }, [api])
   return (
     <div className="h-full bg-sidebar">
       {explorerSession && (
