@@ -1347,6 +1347,52 @@ describe('chatStore message & session race protections', () => {
     }
   })
 
+  test('a forced reload gets the finished reply while an older request hangs or fails', async () => {
+    const originalFetch = globalThis.fetch
+    const id = 'chat-hung-1'
+    const msg = (mid: string, role: 'user' | 'assistant', at: string) => ({
+      id: mid, chatId: id, role, content: mid, createdAt: at,
+      parts: [{ type: 'text' as const, id: `p-${mid}`, text: mid }],
+    })
+    const question = msg('u-1', 'user', '2026-01-01T00:00:10.000Z')
+    const reply = msg('a-1', 'assistant', '2026-01-01T00:00:40.000Z')
+    const respond = (messages: unknown[]) =>
+      new Response(JSON.stringify({ chat: { ...baseChat, id, messages, activeTurn: null } }), {
+        headers: { 'content-type': 'application/json' },
+      })
+    let answerHung!: (res: Response) => void
+    let calls = 0
+    globalThis.fetch = (async () => {
+      calls += 1
+      // 1: stuck on the connection the phone lost; 2: fails while the network returns.
+      if (calls === 1) return new Promise<Response>((resolve) => (answerHung = resolve))
+      if (calls === 2) throw new TypeError('Failed to fetch')
+      return respond([question, reply])
+    }) as unknown as typeof fetch
+    const ids = () => useChatStore.getState().detailsById[id]?.messages.map((m) => m.id)
+    try {
+      useChatStore.setState({
+        chats: [{ ...baseChat, id }],
+        detailsById: { [id]: { ...baseChat, id, messages: [question], activeTurn: null } },
+        liveTurns: {},
+      })
+      const load = () =>
+        useChatStore.getState().loadChatDetail(id, 'alice', { force: true, silent: true })
+      const hung = load()
+      await load()
+      expect(ids()).toEqual(['u-1'])
+      // The failed reload retries by itself.
+      await new Promise((resolve) => setTimeout(resolve, 1_100))
+      expect(ids()).toEqual(['u-1', 'a-1'])
+      // The old response arriving last must not remove the reply again.
+      answerHung(respond([question]))
+      await hung
+      expect(ids()).toEqual(['u-1', 'a-1'])
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
   test('SSE bare reconcile end fetches completed assistant reply instead of swallowing it, and loadChats preserves newly created chats', async () => {
     const originalFetch = globalThis.fetch
     const OriginalEventSource = globalThis.EventSource

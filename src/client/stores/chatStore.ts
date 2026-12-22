@@ -80,7 +80,7 @@ interface ChatStoreState {
   loadChatDetail: (
     chatId: string,
     systemUser?: string,
-    options?: { force?: boolean; silent?: boolean }
+    options?: { force?: boolean; silent?: boolean; retryAttempt?: number }
   ) => Promise<AcpChatDetail | null>
   loadOlderMessages: (chatId: string, systemUser?: string) => Promise<number>
   createChat: (input: {
@@ -149,11 +149,18 @@ const streamReconnectTimers = new Map<string, ReturnType<typeof setTimeout>>()
 const streamGenerations = new Map<string, number>()
 const inFlightDetailLoads = new Map<string, Promise<AcpChatDetail | null>>()
 const lastDetailSyncAt = new Map<string, number>()
+/** Newest detail request started / applied per chat, so a late old response never wins. */
+const startedDetailSeq = new Map<string, number>()
+const appliedDetailSeq = new Map<string, number>()
 const chatMutationVersions = new Map<string, number>()
 const deletedChatIds = new Set<string>()
 let chatsListVersion = 0
 
 const DETAIL_FRESH_TTL_MS = 1500
+const DETAIL_LOAD_TIMEOUT_MS = 30_000
+/** A phone returning from the background may reuse a dead connection: give up early and retry. */
+const SILENT_LOAD_TIMEOUT_MS = 8_000
+const SILENT_LOAD_RETRY_DELAYS_MS = [1_000, 3_000, 8_000]
 
 function getChatMutationVersion(chatId: string): number {
   return chatMutationVersions.get(chatId) ?? 0
@@ -619,12 +626,18 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       return cached
     }
 
+    // A forced load means something changed: joining a request that began earlier could
+    // return the state before that change, or wait forever on a dead connection.
     const existingPromise = inFlightDetailLoads.get(chatId)
-    if (existingPromise) {
+    if (existingPromise && !options?.force) {
       return existingPromise
     }
 
     const startVersion = getChatMutationVersion(chatId)
+    const seq = (startedDetailSeq.get(chatId) ?? 0) + 1
+    startedDetailSeq.set(chatId, seq)
+    const isSuperseded = () => (appliedDetailSeq.get(chatId) ?? 0) > seq
+    const retryAttempt = options?.retryAttempt ?? 0
     const showLoading = !cached && !options?.silent
 
     const request = (async (): Promise<AcpChatDetail | null> => {
@@ -636,7 +649,13 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       }
       let shouldFollowUpSync = false
       try {
-        const detail = await fetchChatDetail(chatId, systemUser)
+        const detail = await fetchChatDetail(chatId, systemUser, {
+          timeoutMs: options?.silent
+            ? SILENT_LOAD_TIMEOUT_MS * 2 ** retryAttempt
+            : DETAIL_LOAD_TIMEOUT_MS,
+        })
+        if (isSuperseded()) return get().detailsById[chatId] ?? detail
+        appliedDetailSeq.set(chatId, seq)
         const mutatedDuringFlight = getChatMutationVersion(chatId) !== startVersion
         if (mutatedDuringFlight) {
           shouldFollowUpSync = true
@@ -733,7 +752,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
             detailsById: { ...s.detailsById, [chatId]: mergedDetail },
             liveTurns: nextLive,
             chats: sortChats(nextChats),
-            loadingChatIds: showLoading
+            loadingChatIds: s.loadingChatIds[chatId]
               ? { ...s.loadingChatIds, [chatId]: false }
               : s.loadingChatIds,
           }
@@ -744,6 +763,18 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
         }
         return get().detailsById[chatId] ?? detail
       } catch (err) {
+        if (isSuperseded()) return get().detailsById[chatId] ?? null
+        const retryDelay = SILENT_LOAD_RETRY_DELAYS_MS[retryAttempt]
+        if (options?.silent && retryDelay !== undefined) {
+          setTimeout(() => {
+            if (startedDetailSeq.get(chatId) !== seq || !get().detailsById[chatId]) return
+            void get().loadChatDetail(chatId, systemUser, {
+              force: true,
+              silent: true,
+              retryAttempt: retryAttempt + 1,
+            })
+          }, retryDelay)
+        }
         const message = err instanceof Error ? err.message : String(err)
         set((s) => ({
           loadingChatIds: showLoading
@@ -755,7 +786,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
         }))
         return null
       } finally {
-        inFlightDetailLoads.delete(chatId)
+        if (startedDetailSeq.get(chatId) === seq) inFlightDetailLoads.delete(chatId)
         if (shouldFollowUpSync && !options?.silent) {
           queueMicrotask(() => {
             void get().loadChatDetail(chatId, systemUser, { force: true, silent: true })

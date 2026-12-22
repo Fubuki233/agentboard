@@ -74,7 +74,7 @@ export async function fetchChats(options: {
 export async function fetchChatDetail(
   chatId: string,
   systemUser?: string,
-  options?: { limit?: number }
+  options?: { limit?: number; timeoutMs?: number }
 ): Promise<AcpChatDetail> {
   const res = await fetch(
     appPath(
@@ -82,7 +82,8 @@ export async function fetchChatDetail(
         systemUser,
         limit: options?.limit ? String(options.limit) : undefined,
       })}`
-    )
+    ),
+    options?.timeoutMs ? { signal: AbortSignal.timeout(options.timeoutMs) } : undefined
   )
   const data = await parseJsonResponse<{ chat: AcpChatDetail }>(res, '无法加载聊天详情')
   return data.chat
