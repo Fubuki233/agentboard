@@ -45,6 +45,10 @@ import {
 const tmuxAvailable = isTmuxAvailable()
 const localhostBindable = canBindLocalhost()
 const testHost = '127.0.0.1'
+// The connection's opening messages (the port list grows with every port open on
+// this machine) must leave the slow pipe before an attach is timed, or their drain
+// time is added to both sides and hides the difference being measured.
+const QUIET_MS = 150
 
 if (!tmuxAvailable || !localhostBindable) {
   const reasons: string[] = []
@@ -214,7 +218,7 @@ if (!tmuxAvailable || !localhostBindable) {
      * high-RTT connections like 5G + Tailscale).  All connections through
      * this proxy share the bandwidth pool (simulating a single congested link).
      *
-     * Returns { port, close, getTotalServerToClientBytes }.
+     * Returns { port, close, getTotalServerToClientBytes, waitForQuiet }.
      */
     function createThrottleProxy(
       targetPort: number,
@@ -224,6 +228,7 @@ if (!tmuxAvailable || !localhostBindable) {
       port: number
       close: () => void
       getTotalServerToClientBytes: () => number
+      waitForQuiet: () => Promise<void>
     }> {
       return new Promise((resolve, reject) => {
         const CHUNK_INTERVAL_MS = 10
@@ -233,6 +238,7 @@ if (!tmuxAvailable || !localhostBindable) {
         )
 
         let totalServerToClientBytes = 0
+        let lastTrafficAt = performance.now()
 
         const connections: Array<{
           clientSocket: net.Socket
@@ -248,6 +254,7 @@ if (!tmuxAvailable || !localhostBindable) {
 
         const drainTimer = setInterval(() => {
           if (globalBufferedBytes === 0) return
+          lastTrafficAt = performance.now()
 
           let toSend = chunkSize
           while (toSend > 0 && globalBuffer.length > 0) {
@@ -291,6 +298,7 @@ if (!tmuxAvailable || !localhostBindable) {
           // Add latency to simulate high-RTT connections (5G + Tailscale)
           serverSocket.on('data', (data) => {
             totalServerToClientBytes += data.length
+            lastTrafficAt = performance.now()
             const bufferData = () => {
               globalBuffer.push({
                 data: Buffer.from(data),
@@ -335,6 +343,14 @@ if (!tmuxAvailable || !localhostBindable) {
               server.close()
             },
             getTotalServerToClientBytes: () => totalServerToClientBytes,
+            waitForQuiet: () =>
+              waitUntil(
+                () =>
+                  globalBufferedBytes === 0 &&
+                  performance.now() - lastTrafficAt > latencyMs + QUIET_MS,
+                15000,
+                'throttled pipe to drain'
+              ),
           })
         })
 
@@ -345,6 +361,8 @@ if (!tmuxAvailable || !localhostBindable) {
     // ----------------------------------------------------------------
     // Measurement helpers
     // ----------------------------------------------------------------
+
+    type ThrottleProxy = Awaited<ReturnType<typeof createThrottleProxy>>
 
     /** Helper: connect a WS, wait for sessions/config, return it ready. */
     async function connectAndHandshake(
@@ -392,12 +410,13 @@ if (!tmuxAvailable || !localhostBindable) {
      * terminal-output (the worst-case client experience).
      */
     async function measureDoubleAttach(
-      proxyPort: number,
+      proxy: ThrottleProxy,
       label: string
     ): Promise<{ timeMs: number; totalOutputBytes: number }> {
       // Connect two WebSocket clients through the same proxy
-      const conn1 = await connectAndHandshake(proxyPort, `${label}-ws1`)
-      const conn2 = await connectAndHandshake(proxyPort, `${label}-ws2`)
+      const conn1 = await connectAndHandshake(proxy.port, `${label}-ws1`)
+      const conn2 = await connectAndHandshake(proxy.port, `${label}-ws2`)
+      await proxy.waitForQuiet()
 
       // Clear handshake messages
       conn1.messages.length = 0
@@ -461,10 +480,11 @@ if (!tmuxAvailable || !localhostBindable) {
      * payload drains through the throttled pipe.
      */
     async function measureSingleAttach(
-      proxyPort: number,
+      proxy: ThrottleProxy,
       label: string
     ): Promise<{ timeMs: number; totalOutputBytes: number }> {
-      const conn = await connectAndHandshake(proxyPort, label)
+      const conn = await connectAndHandshake(proxy.port, label)
+      await proxy.waitForQuiet()
       conn.messages.length = 0
 
       const attachMsg = JSON.stringify({
@@ -528,7 +548,7 @@ if (!tmuxAvailable || !localhostBindable) {
             // Wait for dedup window to expire
             await delay(600)
             const result = await measureDoubleAttach(
-              proxyA.port,
+              proxyA,
               `double-trial-${trial + 1}`
             )
             doubleResults.push(result)
@@ -546,7 +566,7 @@ if (!tmuxAvailable || !localhostBindable) {
           try {
             await delay(600)
             const result = await measureSingleAttach(
-              proxyB.port,
+              proxyB,
               `single-trial-${trial + 1}`
             )
             singleResults.push(result)

@@ -118,14 +118,15 @@ describe('hydrateSessionsWithAgentSessions — empty windowSet guard', () => {
     // Prepare isolated dirs under tmpdir.
     tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ab-hydrate-empty-guard-'))
     tempDbPath = path.join(tempDir, 'agentboard.db')
-    const tempLogFile = path.join(tempDir, 'agentboard.log')
     const tempClaudeDir = path.join(tempDir, 'claude')
     const tempCodexDir = path.join(tempDir, 'codex')
     fs.mkdirSync(path.join(tempClaudeDir, 'projects'), { recursive: true })
     fs.mkdirSync(path.join(tempCodexDir, 'sessions'), { recursive: true })
 
     process.env.AGENTBOARD_DB_PATH = tempDbPath
-    process.env.LOG_FILE = tempLogFile
+    // No log file: pino opens it from a worker thread, which can lose the race
+    // against afterAll removing tempDir and fail the run with ENOENT.
+    process.env.LOG_FILE = ''
     process.env.CLAUDE_CONFIG_DIR = tempClaudeDir
     process.env.CODEX_HOME = tempCodexDir
     process.env.AGENTBOARD_LOG_MATCH_WORKER = 'false'
