@@ -120,6 +120,21 @@ describe('filePanels chat helpers', () => {
 })
 
 describe('ChatPartsView', () => {
+  test('shows Claude progress notes as text and keeps other thoughts folded', () => {
+    const parts: ChatPart[] = [{ type: 'thought', id: 'note-1', text: '七项里已合并三项' }]
+    let renderer!: TestRenderer.ReactTestRenderer
+    act(() => {
+      renderer = TestRenderer.create(<ChatPartsView parts={parts} thoughtsAsText />)
+    })
+    expect(instanceText(renderer.root)).toContain('七项里已合并三项')
+    expect(instanceText(renderer.root)).not.toContain('思考过程')
+
+    act(() => renderer.update(<ChatPartsView parts={parts} />))
+    expect(instanceText(renderer.root)).toContain('思考过程')
+    expect(instanceText(renderer.root)).not.toContain('七项里已合并三项')
+    act(() => renderer.unmount())
+  })
+
   test('renders text with mermaid, collapsible thought, plan, tool diff/paths, permission, outputs, and error', async () => {
     const openedFiles: Array<{ path: string; line?: number }> = []
     const answeredPermissions: Array<{ requestId: string; optionId: string | null }> = []

@@ -272,6 +272,7 @@ const AssistantMessageRow = memo(function AssistantMessageRow({
       <ChatPartsView
         parts={parts}
         collapseToolsByDefault
+        thoughtsAsText={agentId === 'claude'}
         onOpenFile={onOpenFile}
         resolveImageUrl={resolveImageUrl}
         onImageOpen={onImageOpen}
@@ -1409,6 +1410,7 @@ export default function ChatPane({
                 <ChatPartsView
                   parts={liveTurn.parts}
                   streaming
+                  thoughtsAsText={isClaudeChat}
                   onOpenFile={handleOpenFile}
                   resolveImageUrl={resolveMarkdownImageUrl}
                   onImageOpen={handleOpenMarkdownImage}
@@ -1951,6 +1953,7 @@ export default function ChatPane({
             systemUser={chatSystemUser}
             parentTitle={chat.title}
             task={activeSubagentTask}
+            thoughtsAsText={isClaudeChat}
             onBack={() => setActiveSubagentId(null)}
             onStopTask={(taskId) => stopBackgroundTask(chatId, taskId, chatSystemUser)}
             onOpenFile={handleOpenFile}

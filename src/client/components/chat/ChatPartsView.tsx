@@ -20,6 +20,12 @@ export interface ChatPartsViewProps {
   parts: ChatPart[]
   streaming?: boolean
   collapseToolsByDefault?: boolean
+  /**
+   * Claude Code asks for `thinking.display: "updates"`: reasoning comes back empty
+   * and thinking text is a progress note for the user, which the CLI prints like a
+   * reply. Show it as text instead of folding it away.
+   */
+  thoughtsAsText?: boolean
   onAnswerPermission?: (requestId: string, optionId: string | null) => void
   onOpenFile?: (path: string, line?: number) => void
   resolveImageUrl?: (source: string) => string | null
@@ -308,6 +314,7 @@ function ChatPartsView({
   parts,
   streaming,
   collapseToolsByDefault,
+  thoughtsAsText,
   onAnswerPermission,
   onOpenFile,
   resolveImageUrl,
@@ -317,6 +324,11 @@ function ChatPartsView({
     <div className="space-y-1.5">
       {parts.map((part) => {
         switch (part.type) {
+          case 'thought':
+            if (!thoughtsAsText) {
+              return <ThoughtBlock key={part.id} part={part} streaming={streaming} />
+            }
+          // falls through
           case 'text':
             return (
               <MarkdownContent
@@ -329,8 +341,6 @@ function ChatPartsView({
                 onImageOpen={onImageOpen}
               />
             )
-          case 'thought':
-            return <ThoughtBlock key={part.id} part={part} streaming={streaming} />
           case 'plan':
             return <PlanBlock key={part.id} part={part} />
           case 'tool':

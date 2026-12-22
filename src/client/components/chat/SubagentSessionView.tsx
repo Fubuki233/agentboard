@@ -25,6 +25,8 @@ export interface SubagentSessionViewProps {
   systemUser: string
   parentTitle: string
   task: ChatBackgroundTask
+  /** See ChatPartsView: Claude's thinking text is progress written for the user. */
+  thoughtsAsText?: boolean
   onBack: () => void
   onStopTask?: (taskId: string) => Promise<void> | void
   onOpenFile?: (path: string, line?: number) => void
@@ -73,6 +75,7 @@ export default function SubagentSessionView({
   systemUser,
   parentTitle,
   task,
+  thoughtsAsText,
   onBack,
   onStopTask,
   onOpenFile,
@@ -327,6 +330,7 @@ export default function SubagentSessionView({
                             : []
                       }
                       collapseToolsByDefault
+                      thoughtsAsText={thoughtsAsText}
                       onOpenFile={onOpenFile}
                     />
                     {msg.createdAt && (
@@ -357,6 +361,7 @@ export default function SubagentSessionView({
                   <ChatPartsView
                     parts={activeParts}
                     streaming={running}
+                    thoughtsAsText={thoughtsAsText}
                     onOpenFile={onOpenFile}
                   />
                 </div>
