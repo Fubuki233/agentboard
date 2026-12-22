@@ -17,6 +17,7 @@ import katex from 'katex'
 import ReactMarkdown, { defaultUrlTransform, type Components, type Options as ReactMarkdownOptions } from 'react-markdown'
 import rehypeKatex from 'rehype-katex'
 import remarkBreaks from 'remark-breaks'
+import remarkCjkFriendly from 'remark-cjk-friendly/parseOnly'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
 import { detectFilePaths, parseFileReference } from '../lib/filePathDetection'
@@ -540,11 +541,14 @@ function MarkdownContextPre({ children }: { children?: ReactNode }) {
 
 const compactRemarkPlugins: NonNullable<ReactMarkdownOptions['remarkPlugins']> = [
   remarkGfm,
+  // CommonMark alone leaves **标题：**正文 unparsed: no space follows the closing marker.
+  remarkCjkFriendly,
   remarkMath,
   remarkBreaks,
 ]
 const documentRemarkPlugins: NonNullable<ReactMarkdownOptions['remarkPlugins']> = [
   remarkGfm,
+  remarkCjkFriendly,
   remarkMath,
 ]
 const katexRehypePlugin: NonNullable<ReactMarkdownOptions['rehypePlugins']>[number] = [
