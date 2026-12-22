@@ -1,16 +1,13 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test'
 import TestRenderer, { act, type ReactTestInstance } from 'react-test-renderer'
-import type { AcpChatSummary } from '@shared/acp'
 import type { Session } from '@shared/types'
 import { useChatStore } from '../stores/chatStore'
-import { TERMINAL_PRESET_COMMAND } from '../stores/settingsStore'
 import {
   DEFAULT_BOTTOM_TERMINAL_HEIGHT,
   MAX_BOTTOM_TERMINAL_HEIGHT,
   MIN_BOTTOM_TERMINAL_HEIGHT,
   useWorkspaceStore,
 } from '../stores/workspaceStore'
-import NewChatModal from '../components/chat/NewChatModal'
 import WorkspaceTopBar from '../components/WorkspaceTopBar'
 
 const globalAny = globalThis as typeof globalThis & {
@@ -156,139 +153,6 @@ describe('workspaceStore VS Code-style bottom terminal state', () => {
 
     useWorkspaceStore.getState().setBottomTerminalHeight(2000)
     expect(useWorkspaceStore.getState().bottomTerminalHeight).toBe(MAX_BOTTOM_TERMINAL_HEIGHT)
-  })
-})
-
-describe('NewChatModal unified agent/terminal creation', () => {
-  test('omits ACP/tmux mode toggle, defaults AI harnesses to ACP, and uses tmux for Terminal', async () => {
-    const createChatMock = mock(
-      async (_input: {
-        systemUser?: string
-        slot?: string
-        agentId: string
-        cwd: string
-        title?: string
-        acpSessionId?: string
-      }): Promise<AcpChatSummary> => ({
-        id: 'chat-new',
-        agentId: 'claude',
-        cwd: '/shared/agentboard',
-        title: '新对话',
-        pinned: false,
-        archived: false,
-        systemUser: 'zyh',
-        slot: 'default',
-        liveStatus: 'idle',
-        acpSessionId: null,
-        modeId: null,
-        configOptions: [],
-        modes: null,
-        commands: [],
-        lastMessagePreview: null,
-        createdAt: '2026-12-18T10:00:00.000Z',
-        updatedAt: '2026-12-18T10:00:00.000Z',
-      })
-    )
-    const loadAgentsMock = mock(async () => {})
-    const originalCreateChat = useChatStore.getState().createChat
-    const originalLoadAgents = useChatStore.getState().loadAgents
-    useChatStore.setState({ createChat: createChatMock, loadAgents: loadAgentsMock })
-
-    const onCreated = mock((_id: string) => {})
-    const onCreateTerminal = mock((_cwd: string, _name?: string, _cmd?: string) => {})
-    const onClose = mock(() => {})
-
-    try {
-      let renderer!: TestRenderer.ReactTestRenderer
-      await act(async () => {
-        renderer = TestRenderer.create(
-          <NewChatModal
-            isOpen={true}
-            systemUser="zyh"
-            initialCwd="/shared/agentboard"
-            hasOpenAcpChat={true}
-            onClose={onClose}
-            onCreated={onCreated}
-            onCreateTerminal={onCreateTerminal}
-          />
-        )
-      })
-      mounted.push(renderer)
-
-      // No ACP / tmux toggle buttons
-      expect(renderer.root.findAllByProps({ 'data-testid': 'new-chat-mode-acp' })).toHaveLength(0)
-      expect(renderer.root.findAllByProps({ 'data-testid': 'new-chat-mode-tmux' })).toHaveLength(0)
-
-      // Selecting Claude Code creates an ACP chat
-      const claudeBtn = renderer.root.findByProps({ 'data-testid': 'new-chat-agent-claude' })
-      act(() => {
-        claudeBtn.props.onClick()
-      })
-      const form = renderer.root.findByType('form')
-      await act(async () => {
-        await form.props.onSubmit({ preventDefault: () => {} })
-      })
-      expect(createChatMock).toHaveBeenCalledTimes(1)
-      expect(createChatMock.mock.calls[0]?.[0]).toMatchObject({
-        agentId: 'claude',
-        cwd: '/shared/agentboard',
-      })
-      expect(onCreated).toHaveBeenCalledWith('chat-new')
-      expect(onCreateTerminal).toHaveBeenCalledTimes(0)
-
-      // Selecting Terminal shows bottom-drawer placement hint when ACP chat is open & creates tmux shell
-      const shellBtn = renderer.root.findByProps({ 'data-testid': 'new-chat-agent-shell' })
-      act(() => {
-        shellBtn.props.onClick()
-      })
-      const hint = renderer.root.findByProps({ 'data-testid': 'new-chat-terminal-placement-hint' })
-      expect(instanceText(hint)).toContain('下方终端栏')
-
-      await act(async () => {
-        await form.props.onSubmit({ preventDefault: () => {} })
-      })
-      expect(onCreateTerminal).toHaveBeenCalledTimes(1)
-      expect(onCreateTerminal.mock.calls[0]).toEqual([
-        '/shared/agentboard',
-        undefined,
-        TERMINAL_PRESET_COMMAND,
-      ])
-      expect(createChatMock).toHaveBeenCalledTimes(1)
-    } finally {
-      useChatStore.setState({ createChat: originalCreateChat, loadAgents: originalLoadAgents })
-    }
-  })
-
-  test('shows standalone tab hint for Terminal when no ACP chat is open', async () => {
-    const loadAgentsMock = mock(async () => {})
-    const originalLoadAgents = useChatStore.getState().loadAgents
-    useChatStore.setState({ loadAgents: loadAgentsMock })
-
-    try {
-      let renderer!: TestRenderer.ReactTestRenderer
-      await act(async () => {
-        renderer = TestRenderer.create(
-          <NewChatModal
-            isOpen={true}
-            systemUser="zyh"
-            hasOpenAcpChat={false}
-            onClose={() => {}}
-            onCreated={() => {}}
-            onCreateTerminal={() => {}}
-          />
-        )
-      })
-      mounted.push(renderer)
-
-      const shellBtn = renderer.root.findByProps({ 'data-testid': 'new-chat-agent-shell' })
-      act(() => {
-        shellBtn.props.onClick()
-      })
-      const hint = renderer.root.findByProps({ 'data-testid': 'new-chat-terminal-placement-hint' })
-      expect(instanceText(hint)).toContain('新标签页')
-    } finally {
-      useChatStore.setState({ loadAgents: originalLoadAgents })
-    }
   })
 })
 

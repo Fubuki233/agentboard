@@ -170,6 +170,27 @@ describe('view and sidebar state', () => {
   })
 })
 
+describe('new session requests', () => {
+  test('A9: openNewSession switches to the terminal view and repeats with a new nonce', () => {
+    useWorkspaceStore.setState({ view: 'board' })
+    useWorkspaceStore.getState().openNewSession('/work/a')
+    const first = useWorkspaceStore.getState().newSessionRequest
+    expect(useWorkspaceStore.getState().view).toBe('terminal')
+    expect(first?.cwd).toBe('/work/a')
+
+    useWorkspaceStore.getState().openNewSession('/work/a')
+    expect(useWorkspaceStore.getState().newSessionRequest?.nonce).not.toBe(first?.nonce)
+  })
+
+  test('A9: openChat can ask to replace the new session tab', () => {
+    useWorkspaceStore.getState().openChat('c1', { replaceNewSession: true })
+    expect(useWorkspaceStore.getState().chatRequest).toMatchObject({
+      chatId: 'c1',
+      replaceNewSession: true,
+    })
+  })
+})
+
 describe('persisted state migration', () => {
   // The persist options are typed loosely; this is the documented migrate hook.
   const persistOptions = useWorkspaceStore.persist.getOptions()

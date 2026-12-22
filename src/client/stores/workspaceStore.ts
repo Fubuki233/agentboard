@@ -32,6 +32,14 @@ export interface PortPreviewRequest {
 /** An ACP chat tab to open or focus inside the desktop workspace. */
 export interface ChatOpenRequest {
   chatId: string
+  /** Takes the place of the new-session tab it was opened from. */
+  replaceNewSession?: boolean
+  nonce: number
+}
+
+/** The new-session tab to open or focus; `cwd` is the folder it starts in. */
+export interface NewSessionRequest {
+  cwd?: string
   nonce: number
 }
 
@@ -79,6 +87,9 @@ interface WorkspaceState {
   fileRequest: FileOpenRequest | null
   previewRequest: PortPreviewRequest | null
   chatRequest: ChatOpenRequest | null
+  newSessionRequest: NewSessionRequest | null
+  /** Nonce incremented when the new-session tab has done its job and should close. */
+  newSessionCloseNonce: number
   tabTerminalRequest: TerminalTabRequest | null
   /** Nonce incremented when the user clicks the top-bar Ports button to focus the Ports tab. */
   portsFocusNonce: number
@@ -111,8 +122,11 @@ interface WorkspaceState {
   clearFileRequest: () => void
   openPortPreview: (port: number, nextPath?: string) => void
   clearPreviewRequest: () => void
-  openChat: (chatId: string) => void
+  openChat: (chatId: string, options?: { replaceNewSession?: boolean }) => void
   clearChatRequest: () => void
+  openNewSession: (cwd?: string) => void
+  clearNewSessionRequest: () => void
+  closeNewSession: () => void
   setFileTabsAvailable: (available: boolean) => void
   removeSession: (sessionId: string) => void
   pruneSessions: (validIds: ReadonlySet<string>) => void
@@ -139,6 +153,8 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       fileRequest: null,
       previewRequest: null,
       chatRequest: null,
+      newSessionRequest: null,
+      newSessionCloseNonce: 0,
       tabTerminalRequest: null,
       portsFocusNonce: 0,
       fileTabsAvailable: false,
@@ -250,12 +266,23 @@ export const useWorkspaceStore = create<WorkspaceState>()(
           previewRequest: { port, nextPath, nonce: (state.previewRequest?.nonce ?? 0) + 1 },
         })),
       clearPreviewRequest: () => set({ previewRequest: null }),
-      openChat: (chatId) =>
+      openChat: (chatId, options) =>
         set((state) => ({
           view: 'terminal',
-          chatRequest: { chatId, nonce: (state.chatRequest?.nonce ?? 0) + 1 },
+          chatRequest: {
+            chatId,
+            ...(options?.replaceNewSession ? { replaceNewSession: true } : {}),
+            nonce: (state.chatRequest?.nonce ?? 0) + 1,
+          },
         })),
       clearChatRequest: () => set({ chatRequest: null }),
+      openNewSession: (cwd) =>
+        set((state) => ({
+          view: 'terminal',
+          newSessionRequest: { cwd, nonce: (state.newSessionRequest?.nonce ?? 0) + 1 },
+        })),
+      clearNewSessionRequest: () => set({ newSessionRequest: null }),
+      closeNewSession: () => set((state) => ({ newSessionCloseNonce: state.newSessionCloseNonce + 1 })),
       setFileTabsAvailable: (fileTabsAvailable) => set({ fileTabsAvailable }),
       requestFlash: (id) => set((state) => ({ flashRequest: { id, nonce: (state.flashRequest?.nonce ?? 0) + 1 } })),
       removeSession: (sessionId) =>

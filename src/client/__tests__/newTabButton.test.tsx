@@ -11,6 +11,7 @@ const actions = {
   selectedSessionId: null,
   systemUser: '',
   explorerSession: null,
+  newSessionPage: { onOpenChat: () => {}, onCreateTerminal: () => {}, onOpenAdvancedTerminal: () => {} },
   hibernatingSessions: [],
   onRename: () => {},
   onHibernate: () => {},

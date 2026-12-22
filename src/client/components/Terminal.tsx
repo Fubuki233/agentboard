@@ -25,7 +25,8 @@ import TerminalTextSheet from './TerminalTextSheet'
 import { normalizeCapturedText, readTerminalText } from '../utils/terminalText'
 import SessionDrawer from './SessionDrawer'
 import HibernatingSessionView from './HibernatingSessionView'
-import { PlusIcon, XCloseIcon, DotsVerticalIcon, Globe01Icon } from '@untitledui-icons/react/line'
+import { PlusIcon, XCloseIcon, DotsVerticalIcon, Globe01Icon, MessageSquare01Icon,
+} from '@untitledui-icons/react/line'
 import ArchiveIcon from '@untitledui-icons/react/line/esm/ArchiveIcon'
 import Copy01Icon from '@untitledui-icons/react/line/esm/Copy01Icon'
 import Edit05Icon from '@untitledui-icons/react/line/esm/Edit05Icon'
@@ -72,6 +73,8 @@ interface TerminalProps {
   onResumeSession: (sessionId: string) => void
   onHibernateSession?: (sessionId: string) => void
   onMoveToHistory?: (sessionId: string) => void
+  /** Continues this tmux session as an ACP chat. */
+  onSwitchToAcp?: (sessionId: string) => void
   onOpenSettings: () => void
   onOpenPorts?: () => void
   authUsername?: string
@@ -120,6 +123,7 @@ export default function Terminal({
   onResumeSession,
   onHibernateSession,
   onMoveToHistory,
+  onSwitchToAcp,
   onOpenSettings,
   onOpenPorts,
   authUsername,
@@ -1522,6 +1526,21 @@ export default function Terminal({
                     >
                       <ArchiveIcon width={14} height={14} />
                       {t('session.hibernate')}
+                    </button>
+                  )}
+                  {session?.agentType && canControl && onSwitchToAcp && (
+                    <button
+                      type="button"
+                      disabled={isSwitching}
+                      data-testid="terminal-switch-to-acp"
+                      onClick={() => {
+                        setShowMoreMenu(false)
+                        onSwitchToAcp(session.id)
+                      }}
+                      className="flex min-h-[44px] w-full items-center gap-2 whitespace-nowrap px-3 py-2 text-left text-sm text-secondary hover:bg-hover hover:text-primary disabled:cursor-not-allowed disabled:opacity-40"
+                    >
+                      <MessageSquare01Icon width={14} height={14} />
+                      切为 ACP 聊天
                     </button>
                   )}
                   <button

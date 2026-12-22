@@ -1,9 +1,11 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
 import {
   MAX_PANES,
+  NEW_SESSION_PANEL_ID,
   capTerminalPanes,
   filePanelId,
   isFilePanelId,
+  isToolPanelId,
   keepPanes,
   parseFilePanelId,
   planFileOpen,
@@ -71,6 +73,17 @@ describe('terminal cap and pruning', () => {
     const restored = capTerminalPanes(saved)
     expect(restored).toContain(file)
     expect(terminalPaneCount(restored)).toBe(9)
+  })
+})
+
+describe('new session panel', () => {
+  test('A9: it is a tool panel that pruning and capping keep and the terminal count ignores', () => {
+    expect(NEW_SESSION_PANEL_ID).toBe('new-session')
+    expect(isToolPanelId(NEW_SESSION_PANEL_ID)).toBe(true)
+    expect(keepPanes([NEW_SESSION_PANEL_ID, 'gone'], new Set<string>())).toEqual([NEW_SESSION_PANEL_ID])
+    const capped = capTerminalPanes([...terminals(11), NEW_SESSION_PANEL_ID])
+    expect(capped).toContain(NEW_SESSION_PANEL_ID)
+    expect(terminalPaneCount(capped)).toBe(9)
   })
 })
 

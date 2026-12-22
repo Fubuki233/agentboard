@@ -5,6 +5,19 @@
 import { createContext, useContext } from 'react'
 import type { AgentSession, Session, SessionKillSource } from '@shared/types'
 
+/** What the new-session page needs from the app shell, wherever it is shown. */
+export interface NewSessionPageActions {
+  slot?: string
+  userName?: string
+  /** Opens a chat in place of the page. */
+  onOpenChat: (chatId: string) => void
+  onCreateTerminal: (cwd: string) => void
+  /** Opens the dialog for custom commands and remote hosts. */
+  onOpenAdvancedTerminal: (cwd: string) => void
+  /** Shows the full session list; absent while the list is already on screen. */
+  onShowAllChats?: () => void
+}
+
 export interface WorkspaceActions {
   selectedSessionId: string | null
   systemUser: string
@@ -16,12 +29,14 @@ export interface WorkspaceActions {
   onKill: (sessionId: string, source: SessionKillSource) => void
   onResume: (sessionId: string) => void
   onMoveToHistory: (sessionId: string) => void
-  /** Opens the new-session dialog; the created session opens in the active group. */
+  /** Opens the new-session tab in the active group. */
   onNewSession: () => boolean | void
   /** Focuses an existing session tab from a tool panel (e.g. Ports). */
   onSelectSession?: (sessionId: string) => void
   /** Opens or focuses an ACP chat tab. */
   onOpenChat?: (chatId: string) => void
+  /** Connects the new-session page to the app shell. */
+  newSessionPage: NewSessionPageActions
   /** Removes a deleted chat tab from Dockview. */
   onChatDeleted?: (chatId: string) => void
   /** Switches a single ACP chat session into a tmux terminal session. */
@@ -86,6 +101,13 @@ export interface ChatTabParams {
   preview: boolean
 }
 
+/** The new-session page. As a preview it only fills an empty workspace and gives way to any other tab. */
+export interface NewSessionTabParams {
+  kind: 'new-session'
+  cwd?: string
+  preview: boolean
+}
+
 export type TabParams =
   | TerminalTabParams
   | FileTabParams
@@ -93,5 +115,6 @@ export type TabParams =
   | PortsTabParams
   | PreviewTabParams
   | ChatTabParams
+  | NewSessionTabParams
 
 export const hibernatingPanelId = (sessionId: string) => `hibernating:${sessionId}`

@@ -4,7 +4,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import type { IDockviewPanelHeaderProps } from 'dockview-react'
-import { LayoutBottomIcon, Maximize02Icon, MessageSquare01Icon, Minimize02Icon, XCloseIcon } from '@untitledui-icons/react/line'
+import { LayoutBottomIcon, Maximize02Icon, Minimize02Icon, XCloseIcon } from '@untitledui-icons/react/line'
 import { useSessionStore } from '../stores/sessionStore'
 import { useRemoteControl } from './workspaceHooks'
 import { getBoardColumn } from '../lib/sessionBoard'
@@ -159,22 +159,6 @@ export default function TerminalTab({ api, containerApi, params }: IDockviewPane
           className="ab-tab-close flex h-[22px] w-[22px] items-center justify-center rounded"
         >
           <LayoutBottomIcon width={13} height={13} />
-        </button>
-      )}
-      {live && canControl && actions.onSwitchSessionToAcp && (
-        <button
-          type="button"
-          data-testid="terminal-tab-switch-acp"
-          aria-label="切为 ACP 聊天"
-          title="切为 ACP 聊天"
-          onClick={(event) => {
-            event.stopPropagation()
-            actions.onSwitchSessionToAcp?.(params.sessionId)
-          }}
-          onDoubleClick={(event) => event.stopPropagation()}
-          className="ab-tab-close flex h-[22px] w-[22px] items-center justify-center rounded"
-        >
-          <MessageSquare01Icon width={13} height={13} />
         </button>
       )}
       <button

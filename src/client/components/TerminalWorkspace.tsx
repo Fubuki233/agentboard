@@ -19,7 +19,6 @@ import {
   type IDockviewPanelProps,
   type SerializedDockview,
 } from 'dockview-react'
-import { PlusIcon } from '@untitledui-icons/react/line'
 import type { Session } from '@shared/types'
 import { MAX_PANES, useWorkspaceStore } from '../stores/workspaceStore'
 import { useSessionStore } from '../stores/sessionStore'
@@ -27,7 +26,6 @@ import { useThemeStore } from '../stores/themeStore'
 import { createDockCompass } from '../lib/dockCompass'
 import { SESSION_DRAG_TYPE, readSessionDragFromEvent, setSessionDragImage } from '../lib/sessionDrag'
 import { getSessionDisplayName } from '../utils/sessionLabel'
-import { useAppTranslation } from '../i18n/useAppTranslation'
 import { useCompletionHighlight } from '../hooks/useCompletionHighlight'
 import { playPaneAnimation } from '../lib/completionHighlight'
 import TerminalPane from './TerminalPane'
@@ -41,9 +39,11 @@ import { PortsPanel, PortsTab } from './PortsPanel'
 import { PreviewPanel, PreviewTab } from './PreviewPanel'
 import ChatPane from './chat/ChatPane'
 import ChatTab from './chat/ChatTab'
+import { EmptyWorkspacePage, NewSessionPanel, NewSessionTab } from './chat/NewSessionTab'
 import { useChatStore } from '../stores/chatStore'
 import {
   EXPLORER_PANEL_ID,
+  NEW_SESSION_PANEL_ID,
   PORTS_PANEL_ID,
   chatPanelId,
   filePanelId,
@@ -64,6 +64,7 @@ import {
   useWorkspaceActions,
   type ChatTabParams,
   type FileTabParams,
+  type NewSessionTabParams,
   type PreviewTabParams,
   type TabParams,
   type TerminalTabParams,
@@ -136,29 +137,11 @@ function ChatDockPanel({ params, api }: IDockviewPanelProps<ChatTabParams>) {
   )
 }
 
-function EmptyWorkspace() {
-  const { t } = useAppTranslation()
-  const { onNewSession } = useWorkspaceActions()
-  return (
-    <div className="flex h-full flex-col items-center justify-center gap-3 text-sm text-muted" data-testid="terminal-grid-empty">
-      <span>{t('workspace.dragIn')}</span>
-      <button
-        type="button"
-        className="flex items-center gap-1.5 rounded-lg bg-accent px-3 py-1.5 text-sm font-medium text-accent-foreground hover:bg-accent/90"
-        data-testid="workspace-empty-new-session"
-        onClick={() => onNewSession()}
-      >
-        <PlusIcon width={15} height={15} />
-        {t('header.newSession')}
-      </button>
-    </div>
-  )
-}
-
 const COMPONENTS = {
   terminal: LivePanel,
   hibernating: HibernatingPanel,
   chat: ChatDockPanel,
+  'new-session': NewSessionPanel,
   file: FilePanel,
   explorer: ExplorerPanel,
   ports: PortsPanel,
@@ -167,6 +150,7 @@ const COMPONENTS = {
 const TAB_COMPONENTS = {
   terminal: TerminalTab,
   chat: ChatTab,
+  'new-session': NewSessionTab,
   file: FileTab,
   explorer: ExplorerTab,
   ports: PortsTab,
@@ -194,6 +178,18 @@ function contentPosition(api: DockviewApi): PanelPosition {
   if (api.getPanel(EXPLORER_PANEL_ID)) return { referencePanel: EXPLORER_PANEL_ID, direction: 'left' }
   if (api.getPanel(PORTS_PANEL_ID)) return { referencePanel: PORTS_PANEL_ID, direction: 'left' }
   return undefined
+}
+
+function addNewSessionPanel(api: DockviewApi, params: Omit<NewSessionTabParams, 'kind'>) {
+  return api.addPanel<NewSessionTabParams>({
+    id: NEW_SESSION_PANEL_ID,
+    title: '新会话',
+    component: 'new-session',
+    tabComponent: 'new-session',
+    params: { kind: 'new-session', ...params },
+    renderer: 'always',
+    position: contentPosition(api),
+  })
 }
 
 function acceptSessionDrag(event: DockviewDndOverlayEvent) {
@@ -244,6 +240,8 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
   const fileRequest = useWorkspaceStore((state) => state.fileRequest)
   const previewRequest = useWorkspaceStore((state) => state.previewRequest)
   const chatRequest = useWorkspaceStore((state) => state.chatRequest)
+  const newSessionRequest = useWorkspaceStore((state) => state.newSessionRequest)
+  const newSessionCloseNonce = useWorkspaceStore((state) => state.newSessionCloseNonce)
   const tabTerminalRequest = useWorkspaceStore((state) => state.tabTerminalRequest)
   const filePanelOpen = useWorkspaceStore((state) => state.filePanelOpen)
   const portsPanelOpen = useWorkspaceStore((state) => state.portsPanelOpen)
@@ -292,6 +290,12 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
     api.onDidAddPanel((panel) => {
       syncPanes()
       if (panel?.group?.element) scrollActiveTabIntoView(panel.group.element)
+      if (panel.id === NEW_SESSION_PANEL_ID || isSidebarToolPanelId(panel.id)) return
+      // The page only filled an empty workspace; it leaves once Dockview has placed the new tab.
+      queueMicrotask(() => {
+        const page = api.getPanel(NEW_SESSION_PANEL_ID)
+        if (page && panelParams(page)?.preview) api.removePanel(page)
+      })
     })
     api.onDidRemovePanel((panel) => {
       syncPanes()
@@ -330,6 +334,10 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
         return
       }
       useChatStore.getState().setSelectedChatId(null)
+      if (params.kind === 'new-session') {
+        sessionStore.setSelectedSessionId(null)
+        return
+      }
       const { sessionId, kind } = params
       if (kind === 'hibernating') sessionStore.setSelectedHibernatingSessionId(sessionId)
       else if (sessionStore.selectedSessionId !== sessionId) sessionStore.setSelectedSessionId(sessionId)
@@ -582,11 +590,13 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
     const api = apiRef.current
     if (!chatRequest || !api || !ready) return
     useWorkspaceStore.getState().clearChatRequest()
-    const { chatId } = chatRequest
+    const { chatId, replaceNewSession } = chatRequest
     const id = chatPanelId(chatId)
+    const page = replaceNewSession ? api.getPanel(NEW_SESSION_PANEL_ID) : undefined
     const existing = api.getPanel(id)
     if (existing) {
       existing.api.setActive()
+      if (page) api.removePanel(page)
       return
     }
     const chat = useChatStore.getState().chats.find((c) => c.id === chatId)
@@ -601,10 +611,48 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
       tabComponent: 'chat',
       params: { kind: 'chat', chatId, preview: false },
       renderer: 'always',
-      position: contentPosition(api),
+      position: page
+        ? { referenceGroup: page.group, direction: 'within', index: page.group.panels.indexOf(page) }
+        : contentPosition(api),
     })
     if (preview) api.removePanel(preview)
+    if (page) api.removePanel(page)
   }, [chatRequest, ready])
+
+  useEffect(() => {
+    const api = apiRef.current
+    if (!newSessionRequest || !api || !ready) return
+    useWorkspaceStore.getState().clearNewSessionRequest()
+    const { cwd } = newSessionRequest
+    const existing = api.getPanel(NEW_SESSION_PANEL_ID)
+    if (!existing) {
+      addNewSessionPanel(api, { cwd, preview: false })
+      return
+    }
+    existing.api.updateParameters(cwd ? { cwd, preview: false } : { preview: false })
+    const group = contentGroup(api)
+    if (group && group.id !== existing.group.id) existing.api.moveTo({ group, position: 'center' })
+    existing.api.setActive()
+  }, [newSessionRequest, ready])
+
+  // Runs after the selection effect above, so the terminal's tab is already in the group.
+  const handledCloseNonce = useRef(newSessionCloseNonce)
+  useEffect(() => {
+    if (handledCloseNonce.current === newSessionCloseNonce) return
+    handledCloseNonce.current = newSessionCloseNonce
+    const page = apiRef.current?.getPanel(NEW_SESSION_PANEL_ID)
+    if (page) apiRef.current?.removePanel(page)
+  }, [newSessionCloseNonce])
+
+  // The watermark only covers a workspace without any panel; with just the explorer
+  // or ports open, the page takes the content area as a tab instead.
+  useEffect(() => {
+    const api = apiRef.current
+    if (!api || !ready || api.panels.length === 0 || contentGroup(api)) return
+    const sidebar = api.groups[0]
+    addNewSessionPanel(api, { preview: true })
+    sidebar?.api.setSize({ width: EXPLORER_WIDTH })
+  }, [panes, ready])
 
   useEffect(() => {
     const api = apiRef.current
@@ -674,7 +722,7 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
           components={COMPONENTS}
           tabComponents={TAB_COMPONENTS}
           leftHeaderActionsComponent={NewTabButton}
-          watermarkComponent={EmptyWorkspace}
+          watermarkComponent={EmptyWorkspacePage}
           defaultRenderer="always"
           dropPositionResolver={compass.resolver}
           onReady={handleReady}

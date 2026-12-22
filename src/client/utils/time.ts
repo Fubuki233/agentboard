@@ -14,6 +14,18 @@ export function formatRelativeTime(iso: string): string {
   return `${days}d`
 }
 
+/** Chinese age for running text, e.g. "5 分钟前". */
+export function formatAgeLabel(iso: string): string {
+  const timestamp = Date.parse(iso)
+  if (Number.isNaN(timestamp)) return ''
+  const minutes = Math.floor((Date.now() - timestamp) / 60000)
+  if (minutes < 1) return '刚刚'
+  if (minutes < 60) return `${minutes} 分钟前`
+  const hours = Math.floor(minutes / 60)
+  if (hours < 24) return `${hours} 小时前`
+  return `${Math.floor(hours / 24)} 天前`
+}
+
 export function formatElapsedDuration(ms: number): string {
   if (!Number.isFinite(ms)) return ''
   const totalSeconds = Math.max(0, Math.floor(ms / 1000))

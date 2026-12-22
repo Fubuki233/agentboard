@@ -14,6 +14,8 @@ const CHAT_PANEL_PREFIX = 'chat:'
 export const EXPLORER_PANEL_ID = 'explorer'
 /** The docked ports panel: lists forwarded and auto-detected local ports. */
 export const PORTS_PANEL_ID = 'ports'
+/** The new-session page: one tab that turns into the chat or terminal started from it. */
+export const NEW_SESSION_PANEL_ID = 'new-session'
 
 export function previewPanelId(port: number): string {
   return `${PREVIEW_PANEL_PREFIX}${port}`
@@ -65,11 +67,12 @@ export function isFilePanelId(id: string): boolean {
   return parseFilePanelId(id) !== null
 }
 
-/** Panels that are not terminal sessions: file tabs, preview tabs, chat tabs, explorer and ports. */
+/** Panels that are not terminal sessions: file, preview, chat and new-session tabs, explorer and ports. */
 export function isToolPanelId(id: string): boolean {
   return (
     id === EXPLORER_PANEL_ID ||
     id === PORTS_PANEL_ID ||
+    id === NEW_SESSION_PANEL_ID ||
     isFilePanelId(id) ||
     isPreviewPanelId(id) ||
     isChatPanelId(id)
@@ -96,6 +99,7 @@ export function keepPanes(ids: readonly string[], validIds: ReadonlySet<string>)
     if (
       id === EXPLORER_PANEL_ID ||
       id === PORTS_PANEL_ID ||
+      id === NEW_SESSION_PANEL_ID ||
       isPreviewPanelId(id) ||
       isChatPanelId(id)
     ) {
