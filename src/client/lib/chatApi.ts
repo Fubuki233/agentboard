@@ -233,12 +233,14 @@ export async function sendChatMessageApi(
     text: string
     attachments?: ChatAttachment[]
     mode?: 'steer' | 'queue' | 'interrupt'
-  }
+  },
+  options?: { timeoutMs?: number }
 ): Promise<SendChatMessageResponse> {
   const res = await fetch(appPath(`/api/chats/${encodeURIComponent(chatId)}/messages`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(input),
+    signal: options?.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined,
   })
   return await parseJsonResponse<SendChatMessageResponse>(res, '发送消息失败')
 }

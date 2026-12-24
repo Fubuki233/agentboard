@@ -127,7 +127,8 @@ interface ChatStoreState {
       text: string
       attachments?: ChatAttachment[]
       mode?: 'steer' | 'queue' | 'interrupt'
-    }
+    },
+    options?: { timeoutMs?: number }
   ) => Promise<void>
   removeQueuedMessage: (chatId: string, queuedId: string, systemUser?: string) => Promise<void>
   promoteQueuedMessage: (chatId: string, queuedId: string, systemUser?: string) => Promise<void>
@@ -1009,13 +1010,13 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
     return result
   },
 
-  sendMessage: async (chatId, input) => {
+  sendMessage: async (chatId, input, options) => {
     bumpChatMutationVersion(chatId)
     set((state) => ({
       errorByChatId: { ...state.errorByChatId, [chatId]: null },
     }))
     try {
-      const result = await sendChatMessageApi(chatId, input)
+      const result = await sendChatMessageApi(chatId, input, options)
       const { userMessage, previousMessage, chat, queued, queuedMessages } = result
       bumpChatMutationVersion(chatId)
       const hadDetail = Boolean(get().detailsById[chatId])

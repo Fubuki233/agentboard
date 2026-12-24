@@ -5,6 +5,7 @@
  */
 import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import {
+  AlertCircleIcon,
   ArrowDownIcon,
   CheckIcon,
   ChevronDownIcon,
@@ -14,6 +15,7 @@ import {
   File02Icon,
   FolderIcon,
   Image01Icon,
+  Loading02Icon,
   SearchSmIcon,
   TerminalIcon,
   XCloseIcon,
@@ -27,6 +29,7 @@ import type {
 } from '@shared/acp'
 import type { AgentType, Session } from '@shared/types'
 import { useChatStore } from '../../stores/chatStore'
+import { matchDelivered, useOutgoingStore, type OutgoingMessage } from '../../stores/outgoingStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { useFileViewer } from '../../hooks/useFileViewer'
 import { chatPanelId } from '../../lib/filePanels'
@@ -111,13 +114,20 @@ interface LightboxImage {
   path?: string
 }
 
+const NO_OUTGOING: OutgoingMessage[] = []
+
 const UserMessageBubble = memo(function UserMessageBubble({
   message,
+  delivery,
+  onResend,
   onOpenFile,
   getAttachmentPreviewUrl,
   onPreviewImage,
 }: {
   message: ChatMessage
+  /** Set while the server has not confirmed the message. */
+  delivery?: OutgoingMessage['status']
+  onResend?: (id: string) => void
   onOpenFile?: (path: string) => void
   getAttachmentPreviewUrl?: (att: ChatAttachment) => string | undefined
   onPreviewImage?: (image: LightboxImage) => void
@@ -148,6 +158,23 @@ const UserMessageBubble = memo(function UserMessageBubble({
   }
   const singleImage = imageItems.length === 1
 
+  const deliveryMark =
+    delivery === 'sending' ? (
+      <span role="status" aria-label="发送中" className="shrink-0 self-center text-muted">
+        <Loading02Icon aria-hidden="true" className="h-4 w-4 animate-spin" />
+      </span>
+    ) : delivery === 'failed' ? (
+      <button
+        type="button"
+        onClick={() => onResend?.(message.id)}
+        aria-label="发送失败，重新发送"
+        className="-m-2 shrink-0 self-center p-2 text-danger"
+      >
+        <AlertCircleIcon aria-hidden="true" className="h-5 w-5" />
+      </button>
+    ) : null
+  const markPlace = message.content ? 'text' : fileItems.length > 0 ? 'files' : 'images'
+
   return (
     <div className="group flex flex-col items-end gap-1.5">
       {imageItems.length > 0 && (
@@ -155,6 +182,7 @@ const UserMessageBubble = memo(function UserMessageBubble({
           className="flex max-w-[88%] flex-wrap justify-end gap-2 md:max-w-[85%]"
           data-testid="user-message-images"
         >
+          {markPlace === 'images' && deliveryMark}
           {imageItems.map(({ att, url }) => (
             <button
               key={att.id}
@@ -186,6 +214,7 @@ const UserMessageBubble = memo(function UserMessageBubble({
       )}
       {fileItems.length > 0 && (
         <div className="flex flex-wrap justify-end gap-1.5">
+          {markPlace === 'files' && deliveryMark}
           {fileItems.map((att) => (
             <button
               key={att.id}
@@ -205,8 +234,11 @@ const UserMessageBubble = memo(function UserMessageBubble({
         </div>
       )}
       {message.content && (
-        <div className="max-w-[88%] rounded-[24px] rounded-br-md border border-transparent bg-surface px-4 py-3 text-[16px] leading-[1.65] text-primary whitespace-pre-wrap break-words md:max-w-[80%] md:rounded-2xl md:rounded-br-md md:border-border-subtle md:py-2.5 md:text-[15px] md:leading-7">
-          {message.content}
+        <div className="flex w-full justify-end gap-2">
+          {deliveryMark}
+          <div className="max-w-[88%] rounded-[24px] rounded-br-md border border-transparent bg-surface px-4 py-3 text-[16px] leading-[1.65] text-primary whitespace-pre-wrap break-words md:max-w-[80%] md:rounded-2xl md:rounded-br-md md:border-border-subtle md:py-2.5 md:text-[15px] md:leading-7">
+            {message.content}
+          </div>
         </div>
       )}
       <div className="flex items-center gap-1.5">
@@ -315,7 +347,9 @@ export default function ChatPane({
   const loadChatDetail = useChatStore((state) => state.loadChatDetail)
   const loadOlderMessages = useChatStore((state) => state.loadOlderMessages)
   const createChat = useChatStore((state) => state.createChat)
-  const sendMessage = useChatStore((state) => state.sendMessage)
+  const sendOutgoing = useOutgoingStore((state) => state.send)
+  const retryOutgoing = useOutgoingStore((state) => state.retry)
+  const allOutgoing = useOutgoingStore((state) => state.byChatId[chatId] ?? NO_OUTGOING)
   const removeQueuedMessage = useChatStore((state) => state.removeQueuedMessage)
   const promoteQueuedMessage = useChatStore((state) => state.promoteQueuedMessage)
   const answerPermission = useChatStore((state) => state.answerPermission)
@@ -494,6 +528,20 @@ export default function ChatPane({
       scrollToBottom('auto')
     }
   }, [activeSubagentId, messages.length, liveTurn?.parts])
+
+  // A message can reach the chat through the stream before its own request returns.
+  const outgoing = useMemo(() => {
+    const delivered = matchDelivered(allOutgoing, detail ?? undefined)
+    return allOutgoing.filter((item) => !delivered.has(item.id))
+  }, [allOutgoing, detail])
+  const lastOutgoingId = allOutgoing[allOutgoing.length - 1]?.id
+  useLayoutEffect(() => {
+    if (lastOutgoingId && pinnedToBottomRef.current) scrollToBottom('auto')
+  }, [lastOutgoingId])
+  const handleResend = useCallback(
+    (id: string) => void retryOutgoing(chatId, id),
+    [chatId, retryOutgoing]
+  )
 
   const chatCwd = chat?.cwd
   const chatIdResolved = chat?.id
@@ -726,7 +774,7 @@ export default function ChatPane({
           })
           onForked?.(created.id)
           if (args) {
-            await sendMessage(created.id, { systemUser, text: args, attachments: [] })
+            void sendOutgoing(created.id, { systemUser, text: args })
           }
           return
         }
@@ -945,7 +993,7 @@ export default function ChatPane({
       }
     }
 
-    await sendMessage(chatId, { systemUser, text, attachments })
+    void sendOutgoing(chatId, { systemUser, text, attachments })
   }
 
   const handleRenameSubmit = async () => {
@@ -1037,7 +1085,7 @@ export default function ChatPane({
     selectOptions.length > 0 || Boolean(chat?.modes && chat.modes.available.length > 0)
 
   const isLoadingInitialMessages = !detail && loading && Boolean(summary?.lastMessagePreview)
-  const isEmpty = !isLoadingInitialMessages && messages.length === 0 && !liveTurn
+  const isEmpty = !isLoadingInitialMessages && messages.length === 0 && !liveTurn && outgoing.length === 0
   const remainingOlderCount =
     detail?.totalMessages !== undefined
       ? Math.max(0, detail.totalMessages - messages.length)
@@ -1421,6 +1469,26 @@ export default function ChatPane({
               )}
             </div>
           )}
+
+          {outgoing.map((item) => (
+            <UserMessageBubble
+              key={item.id}
+              message={{
+                id: item.id,
+                chatId,
+                role: 'user',
+                content: item.text,
+                parts: [],
+                attachments: item.attachments,
+                createdAt: item.createdAt,
+              }}
+              delivery={item.status}
+              onResend={handleResend}
+              onOpenFile={handleOpenFile}
+              getAttachmentPreviewUrl={getAttachmentPreviewUrl}
+              onPreviewImage={setLightboxImage}
+            />
+          ))}
 
           {/* Stays at the bottom for the whole turn, so long tool runs never look stalled. */}
           {running && !waitingPermission && (
