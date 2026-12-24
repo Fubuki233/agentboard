@@ -303,6 +303,24 @@ describe('ACP options parsers', () => {
 })
 
 describe('ActiveTurn', () => {
+  test('keeps the tail of an interrupted message apart from the answer after it', () => {
+    const turn = new ActiveTurn('chat-1')
+    const chunk = (messageId: string, text: string) =>
+      turn.applyUpdate({
+        sessionUpdate: 'agent_message_chunk',
+        messageId,
+        content: { type: 'text', text },
+      })
+    chunk('m-old', '等它提交。')
+    chunk('m-new', '“取值”就是')
+    chunk('m-new', '固定选项。')
+    expect(turn.parts.map((p) => (p.type === 'text' ? p.text : p.type))).toEqual([
+      '等它提交。',
+      '“取值”就是固定选项。',
+    ])
+    expect(turn.plainText).toBe('等它提交。\n\n“取值”就是固定选项。')
+  })
+
   test('closes thought with seconds on agent_message_chunk and updates plan in-place', () => {
     const turn = new ActiveTurn('chat-1')
 

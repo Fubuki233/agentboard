@@ -124,6 +124,7 @@ export class ActiveTurn {
   onAskPermission: ((title: string) => void) | null = null
 
   private partSeq = 0
+  private lastTextMessageId: string | null = null
   private readonly partStartTimes = new Map<string, number>()
   private readonly questions = new Map<string, PendingQuestion>()
   private readonly listeners = new Set<StreamListener>()
@@ -248,7 +249,13 @@ export class ActiveTurn {
         if (!text) return
         this.closeActiveThought()
         const last = this.parts[this.parts.length - 1]
-        if (last && last.type === 'text') {
+        // Text of another message, such as the tail of an interrupted one, is its own paragraph.
+        const messageId = typeof update.messageId === 'string' ? update.messageId : null
+        const isNewMessage = Boolean(
+          messageId && this.lastTextMessageId && messageId !== this.lastTextMessageId
+        )
+        this.lastTextMessageId = messageId
+        if (last && last.type === 'text' && !isNewMessage) {
           last.text += text
           this.emit({ type: 'text_delta', partId: last.id, delta: text })
         } else {
