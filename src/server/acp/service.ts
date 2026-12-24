@@ -1795,7 +1795,9 @@ export class AcpChatService {
 
   private finishAutonomousTurn(chat: StoredAcpChat): void {
     const turn = this.activeTurns.get(chat.id)
-    if (!turn || turn.done) return
+    // A message sent during background work has replaced that turn with the user's own,
+    // which ends with its prompt. Closing it here would hide the rest of the reply.
+    if (!turn || turn.done || !turn.autonomous) return
     this.activeTurns.delete(chat.id)
     const hasAssistantText = turn.plainText.trim().length > 0
     const hasMeaningfulParts =
