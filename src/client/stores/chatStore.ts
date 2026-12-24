@@ -156,6 +156,8 @@ const startedDetailSeq = new Map<string, number>()
 const appliedDetailSeq = new Map<string, number>()
 const chatMutationVersions = new Map<string, number>()
 const deletedChatIds = new Set<string>()
+/** Start time of the turn each stream is showing, until its `end` arrives. */
+const openTurnStarts = new Map<string, number>()
 let chatsListVersion = 0
 
 const DETAIL_FRESH_TTL_MS = 1500
@@ -163,6 +165,8 @@ const DETAIL_LOAD_TIMEOUT_MS = 30_000
 /** A phone returning from the background may reuse a dead connection: give up early and retry. */
 const SILENT_LOAD_TIMEOUT_MS = 8_000
 const SILENT_LOAD_RETRY_DELAYS_MS = [1_000, 3_000, 8_000]
+/** How long an idle chat may wait for its stream's `end` before the reply is fetched instead. */
+const MISSED_END_GRACE_MS = 1_500
 
 function getChatMutationVersion(chatId: string): number {
   return chatMutationVersions.get(chatId) ?? 0
@@ -432,7 +436,26 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
         },
       }
     }),
-  applyChatStatusUpdate: ({ chatId, liveStatus, activeBackgroundTaskCount, updatedAt }) =>
+  applyChatStatusUpdate: ({ chatId, liveStatus, activeBackgroundTaskCount, updatedAt }) => {
+    const live = get().liveTurns[chatId]
+    if (liveStatus === 'idle' && live) {
+      const fetchReply = () => {
+        const systemUser = get().chats.find((c) => c.id === chatId)?.systemUser
+        void get().loadChatDetail(chatId, systemUser, { force: true, silent: true })
+      }
+      if (!activeStreams.has(chatId)) {
+        queueMicrotask(fetchReply)
+      } else {
+        // The stream normally delivers the reply itself; one that died silently never will.
+        setTimeout(() => {
+          const isSameTurn = get().liveTurns[chatId]?.startedAt === live.startedAt
+          const isIdle = get().chats.find((c) => c.id === chatId)?.liveStatus === 'idle'
+          if (!isSameTurn || !isIdle) return
+          closeActiveStream(chatId)
+          fetchReply()
+        }, MISSED_END_GRACE_MS)
+      }
+    }
     set((state) => {
       const hasActiveStream = activeStreams.has(chatId)
       const existingChat = state.chats.find((c) => c.id === chatId)
@@ -490,7 +513,8 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
         detailsById: nextDetailsById,
         liveTurns: nextLiveTurns,
       }
-    }),
+    })
+  },
   setDefaultSessionMode: (defaultSessionMode) => {
     try {
       safeStorage.setItem(SESSION_MODE_STORAGE_KEY, defaultSessionMode)
@@ -520,6 +544,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
     try {
       const fetched = await fetchChats(options)
       let selectedRunningToSync: string | null = null
+      const endedUnseen: string[] = []
       set((state) => {
         const fetchedIds = new Set(fetched.map((c) => c.id))
         let nextLiveTurns = state.liveTurns
@@ -544,6 +569,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
                 nextLiveTurns = { ...state.liveTurns }
               }
               delete nextLiveTurns[c.id]
+              if (nextDetailsById[c.id]) endedUnseen.push(c.id)
               const cachedDetail = nextDetailsById[c.id]
               if (cachedDetail && (cachedDetail.liveStatus !== 'idle' || cachedDetail.activeTurn)) {
                 if (nextDetailsById === state.detailsById) {
@@ -603,6 +629,10 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
           force: true,
           silent: true,
         })
+      }
+      // These turns ended without their `end` event, so their replies are still missing here.
+      for (const chatId of endedUnseen) {
+        void get().loadChatDetail(chatId, options.systemUser, { force: true, silent: true })
       }
     } catch {
       set({ chatsLoaded: true })
@@ -1303,6 +1333,17 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
         const batch = pendingEvents.splice(0, pendingEvents.length)
         let shouldReconcileDetail = false
         let shouldReattachNextTurn = false
+
+        for (const event of batch) {
+          if (event.type === 'turn_start') {
+            // Another turn than the one last shown: that one ended while disconnected.
+            const open = openTurnStarts.get(chatId)
+            if (open !== undefined && open !== event.startedAt) shouldReconcileDetail = true
+            openTurnStarts.set(chatId, event.startedAt)
+          } else if (event.type === 'end') {
+            openTurnStarts.delete(chatId)
+          }
+        }
 
         set((state) => {
           const currentLive = state.liveTurns[chatId] ?? {
