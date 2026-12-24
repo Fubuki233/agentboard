@@ -143,6 +143,26 @@ function normalizeAgentTitle(raw: string): string | null {
   return cleaned.length > 80 ? `${cleaned.slice(0, 80)}…` : cleaned
 }
 
+const MAX_RECENT_SENDS = 500
+
+interface SendMessageInput {
+  text: string
+  attachments?: ChatAttachment[]
+  mode?: 'steer' | 'queue' | 'interrupt'
+  /** Names one tap of the send button, however many requests it became. */
+  clientMessageId?: string
+}
+
+interface SendMessageResult {
+  userMessage?: ChatMessage
+  previousMessage?: ChatMessage
+  steered?: boolean
+  queued?: boolean
+  queuedMessage?: QueuedChatMessage
+  queuedMessages: QueuedChatMessage[]
+  chat: AcpChatSummary
+}
+
 export class AcpChatService {
   readonly store: AcpChatStore
   /** Local CLI commands answered by the agent (/status, /cost, /login, /logout, /rewind). */
@@ -153,6 +173,7 @@ export class AcpChatService {
   private readonly activeTurnRefs = new Map<string, ActiveTurnRef>()
   private readonly autonomousTurnTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly queuedMessages = new Map<string, QueuedChatMessage[]>()
+  private readonly recentSends = new Map<string, Promise<SendMessageResult>>()
   private readonly pendingConfigPatches = new Map<
     string,
     { modeId?: string; configOptions: Map<string, string | boolean> }
@@ -641,23 +662,33 @@ export class AcpChatService {
     }
   }
 
-  async sendMessage(
+  /**
+   * Sends once per `clientMessageId`. A browser resends a POST by itself when the
+   * connection drops before the answer, so a repeat gets the first one's result.
+   */
+  sendMessage(chatId: string, systemUser: string, input: SendMessageInput): Promise<SendMessageResult> {
+    if (!input.clientMessageId) return this.acceptMessage(chatId, systemUser, input)
+    const key = `${systemUser}\n${chatId}\n${input.clientMessageId}`
+    const earlier = this.recentSends.get(key)
+    if (earlier) {
+      logger.info('acp_duplicate_send_ignored', { chatId, clientMessageId: input.clientMessageId })
+      return earlier
+    }
+    const result = this.acceptMessage(chatId, systemUser, input)
+    this.recentSends.set(key, result)
+    // A refused message may be sent again.
+    result.catch(() => this.recentSends.delete(key))
+    if (this.recentSends.size > MAX_RECENT_SENDS) {
+      this.recentSends.delete(this.recentSends.keys().next().value!)
+    }
+    return result
+  }
+
+  private async acceptMessage(
     chatId: string,
     systemUser: string,
-    input: {
-      text: string
-      attachments?: ChatAttachment[]
-      mode?: 'steer' | 'queue' | 'interrupt'
-    }
-  ): Promise<{
-    userMessage?: ChatMessage
-    previousMessage?: ChatMessage
-    steered?: boolean
-    queued?: boolean
-    queuedMessage?: QueuedChatMessage
-    queuedMessages: QueuedChatMessage[]
-    chat: AcpChatSummary
-  }> {
+    input: SendMessageInput
+  ): Promise<SendMessageResult> {
     const chat = this.store.getChat(chatId)
     if (!chat || chat.systemUser !== systemUser) {
       throw new AcpAgentError('Chat not found')

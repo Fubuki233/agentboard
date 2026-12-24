@@ -269,6 +269,7 @@ export function createAcpRoutes(deps: AcpRoutesDeps): Hono {
       text?: unknown
       attachments?: unknown
       mode?: unknown
+      clientMessageId?: unknown
     }
     try {
       body = await c.req.json()
@@ -303,6 +304,10 @@ export function createAcpRoutes(deps: AcpRoutesDeps): Hono {
         text,
         attachments,
         mode,
+        clientMessageId:
+          typeof body.clientMessageId === 'string' && body.clientMessageId.length <= 100
+            ? body.clientMessageId
+            : undefined,
       })
       return c.json(result, 202)
     } catch (err) {

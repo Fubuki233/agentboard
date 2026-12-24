@@ -127,6 +127,7 @@ interface ChatStoreState {
       text: string
       attachments?: ChatAttachment[]
       mode?: 'steer' | 'queue' | 'interrupt'
+      clientMessageId?: string
     },
     options?: { timeoutMs?: number }
   ) => Promise<void>

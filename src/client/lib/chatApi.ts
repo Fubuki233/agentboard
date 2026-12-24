@@ -226,6 +226,11 @@ export interface SendChatMessageResponse {
   chat: AcpChatSummary
 }
 
+/** `crypto.randomUUID` is missing on plain-http LAN addresses. */
+export function newClientMessageId(): string {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+}
+
 export async function sendChatMessageApi(
   chatId: string,
   input: {
@@ -233,13 +238,15 @@ export async function sendChatMessageApi(
     text: string
     attachments?: ChatAttachment[]
     mode?: 'steer' | 'queue' | 'interrupt'
+    clientMessageId?: string
   },
   options?: { timeoutMs?: number }
 ): Promise<SendChatMessageResponse> {
   const res = await fetch(appPath(`/api/chats/${encodeURIComponent(chatId)}/messages`), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(input),
+    // The browser may resend this request by itself; the id lets the server keep one.
+    body: JSON.stringify({ clientMessageId: newClientMessageId(), ...input }),
     signal: options?.timeoutMs ? AbortSignal.timeout(options.timeoutMs) : undefined,
   })
   return await parseJsonResponse<SendChatMessageResponse>(res, '发送消息失败')

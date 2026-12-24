@@ -5,6 +5,7 @@
  */
 import { create } from 'zustand'
 import type { AcpChatDetail, ChatAttachment } from '@shared/acp'
+import { newClientMessageId } from '../lib/chatApi'
 import { useChatStore } from './chatStore'
 
 export interface OutgoingMessage {
@@ -37,7 +38,6 @@ export const outgoingTiming = {
   giveUpAfterMs: 60_000,
 }
 
-let nextId = 0
 const chains = new Map<string, Promise<void>>()
 
 function serverUserMessages(detail: DetailMessages) {
@@ -129,7 +129,12 @@ export const useOutgoingStore = create<OutgoingState>((set, get) => {
         try {
           await useChatStore.getState().sendMessage(
             chatId,
-            { systemUser: item.systemUser, text: item.text, attachments: item.attachments },
+            {
+              systemUser: item.systemUser,
+              text: item.text,
+              attachments: item.attachments,
+              clientMessageId: item.id,
+            },
             { timeoutMs: outgoingTiming.requestTimeoutMs }
           )
           settle(chatId, id)
@@ -165,8 +170,7 @@ export const useOutgoingStore = create<OutgoingState>((set, get) => {
   return {
     byChatId: {},
     send: (chatId, input) => {
-      nextId += 1
-      const id = `outgoing-${Date.now()}-${nextId}`
+      const id = newClientMessageId()
       const item: OutgoingMessage = {
         id,
         text: input.text.trim(),
