@@ -127,6 +127,18 @@ test('an idle status replaces a stream that went silent', async () => {
   expect(streams[0]!.closed).toBe(true)
 })
 
+test('the chat list replaces a stream that went silent', async () => {
+  useChatStore.getState().attachStream(id, 'alice')
+  streams[0]!.emit({ type: 'turn_start', chatId: id, startedAt: 100 })
+  await settle()
+  finishOnServer()
+  await useChatStore.getState().loadChats({ systemUser: 'alice', slot: 'default' })
+  await settle(1_700)
+  expect(shown()).toEqual(['question', 'reply'])
+  expect(live()).toBeUndefined()
+  expect(streams[0]!.closed).toBe(true)
+})
+
 test('an idle status followed by the normal end does not reload the chat', async () => {
   useChatStore.getState().attachStream(id, 'alice')
   streams[0]!.emit({ type: 'turn_start', chatId: id, startedAt: 100 })

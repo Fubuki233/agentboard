@@ -356,6 +356,34 @@ export function claimChatAlertSound(chatId: string, kind: 'completion' | 'permis
   return true
 }
 
+/**
+ * The server says the turn is over while this page still shows it. A live stream normally
+ * delivers the reply itself; one that is gone or died silently never will, so fetch it.
+ */
+function recoverMissedEnd(get: () => ChatStoreState, chatId: string): void {
+  const generation = streamGenerations.get(chatId)
+  const startedAt = get().liveTurns[chatId]?.startedAt
+  const fetchReply = async () => {
+    const { chats, detailsById, loadChatDetail } = get()
+    if (!detailsById[chatId]) return
+    const systemUser = chats.find((c) => c.id === chatId)?.systemUser
+    await loadChatDetail(chatId, systemUser, { force: true, silent: true })
+    if (streamGenerations.get(chatId) === generation && !get().liveTurns[chatId]) {
+      closeActiveStream(chatId)
+    }
+  }
+  if (!activeStreams.has(chatId)) {
+    queueMicrotask(() => void fetchReply())
+    return
+  }
+  setTimeout(() => {
+    if (streamGenerations.get(chatId) !== generation) return
+    if (startedAt !== undefined && get().liveTurns[chatId]?.startedAt === startedAt) {
+      void fetchReply()
+    }
+  }, MISSED_END_GRACE_MS)
+}
+
 function readInitialSessionMode(): SessionBackendMode {
   try {
     const raw = safeStorage.getItem(SESSION_MODE_STORAGE_KEY)
@@ -437,25 +465,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
       }
     }),
   applyChatStatusUpdate: ({ chatId, liveStatus, activeBackgroundTaskCount, updatedAt }) => {
-    const live = get().liveTurns[chatId]
-    if (liveStatus === 'idle' && live) {
-      const fetchReply = () => {
-        const systemUser = get().chats.find((c) => c.id === chatId)?.systemUser
-        void get().loadChatDetail(chatId, systemUser, { force: true, silent: true })
-      }
-      if (!activeStreams.has(chatId)) {
-        queueMicrotask(fetchReply)
-      } else {
-        // The stream normally delivers the reply itself; one that died silently never will.
-        setTimeout(() => {
-          const isSameTurn = get().liveTurns[chatId]?.startedAt === live.startedAt
-          const isIdle = get().chats.find((c) => c.id === chatId)?.liveStatus === 'idle'
-          if (!isSameTurn || !isIdle) return
-          closeActiveStream(chatId)
-          fetchReply()
-        }, MISSED_END_GRACE_MS)
-      }
-    }
+    if (liveStatus === 'idle' && get().liveTurns[chatId]) recoverMissedEnd(get, chatId)
     set((state) => {
       const hasActiveStream = activeStreams.has(chatId)
       const existingChat = state.chats.find((c) => c.id === chatId)
@@ -560,6 +570,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
               // Only keep local live state over server `idle` when an SSE stream or
               // send/promote mutation is actively in flight; otherwise clear stale liveTurn.
               if (hasStream || mutatedDuringFetch) {
+                if (!mutatedDuringFetch) endedUnseen.push(c.id)
                 return {
                   ...c,
                   liveStatus: live.waitingPermission ? ('waiting' as const) : ('running' as const),
@@ -569,7 +580,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
                 nextLiveTurns = { ...state.liveTurns }
               }
               delete nextLiveTurns[c.id]
-              if (nextDetailsById[c.id]) endedUnseen.push(c.id)
+              endedUnseen.push(c.id)
               const cachedDetail = nextDetailsById[c.id]
               if (cachedDetail && (cachedDetail.liveStatus !== 'idle' || cachedDetail.activeTurn)) {
                 if (nextDetailsById === state.detailsById) {
@@ -630,10 +641,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
           silent: true,
         })
       }
-      // These turns ended without their `end` event, so their replies are still missing here.
-      for (const chatId of endedUnseen) {
-        void get().loadChatDetail(chatId, options.systemUser, { force: true, silent: true })
-      }
+      for (const chatId of endedUnseen) recoverMissedEnd(get, chatId)
     } catch {
       set({ chatsLoaded: true })
     }
