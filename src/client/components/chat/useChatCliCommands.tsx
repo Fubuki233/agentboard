@@ -2,8 +2,9 @@
  * useChatCliCommands.tsx - The chat's agent-answered CLI commands for Claude
  * Code chats: /status (adds login, quota and session state), /cost, /login
  * (runs the agent's terminal login in a new terminal window), /logout (with a
- * confirmation) and /rewind (picker of earlier user messages). Returns the
- * command runner and the two dialogs for ChatPane to render.
+ * confirmation), /rewind (picker of earlier user messages) and /progress (what
+ * ChatProgress shows). Returns the command runner, the logout and rewind
+ * dialogs for ChatPane to render, and the /progress state.
  */
 import { useCallback, useEffect, useState, type Dispatch, type SetStateAction } from 'react'
 import { ClockRewindIcon, XCloseIcon } from '@untitledui-icons/react/line'
@@ -20,6 +21,7 @@ import { useEscapeToClose } from '../../hooks/useEscapeToClose'
 import { useChatStore } from '../../stores/chatStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { formatRelativeTime } from '../../utils/time'
+import type { ChatProgressScope } from './ChatProgress'
 import {
   formatCliStatusLines,
   formatCliUsage,
@@ -54,10 +56,12 @@ export function useChatCliCommands({ chatId, systemUser, chat, running, setNotic
   const [rewindLoading, setRewindLoading] = useState(false)
   const [rewindError, setRewindError] = useState<string | null>(null)
   const [rewindingId, setRewindingId] = useState<string | null>(null)
+  const [progressScope, setProgressScope] = useState<ChatProgressScope | null>(null)
 
   useEffect(() => {
     setLogoutOpen(false)
     setRewindOpen(false)
+    setProgressScope(null)
   }, [chatId])
 
   const closeLogout = useCallback(() => {
@@ -99,10 +103,14 @@ export function useChatCliCommands({ chatId, systemUser, chat, running, setNotic
     }
   }, [chatId, systemUser])
 
-  /** Runs /cost, /login, /logout or /rewind. */
+  /** Runs /cost, /login, /logout, /rewind or /progress. */
   const run = useCallback(
     async (cmd: string, args: string) => {
       if (!chat) return
+      if (cmd === 'progress') {
+        setProgressScope(args.toLowerCase() === 'all' ? 'all' : 'session')
+        return
+      }
       if (cmd === 'cost') {
         try {
           setNotice(formatCliUsage(await fetchChatCliUsageApi(chatId, systemUser)))
@@ -318,5 +326,5 @@ export function useChatCliCommands({ chatId, systemUser, chat, running, setNotic
     </>
   )
 
-  return { run, showStatus, dialogs }
+  return { run, showStatus, dialogs, progressScope, setProgressScope }
 }

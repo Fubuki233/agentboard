@@ -12,7 +12,7 @@ import type {
 } from '@shared/acp'
 
 /** Local commands that only a Claude Code chat answers. */
-export const CLAUDE_CLI_COMMANDS = new Set(['cost', 'login', 'logout', 'rewind'])
+export const CLAUDE_CLI_COMMANDS = new Set(['cost', 'login', 'logout', 'rewind', 'progress'])
 
 const SESSION_STATUS_TEXT: Record<string, string> = {
   open: '已打开',

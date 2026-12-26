@@ -21,6 +21,7 @@ export const LOCAL_CLI_COMMANDS: AcpSlashCommand[] = [
   { name: 'login', description: '在终端窗口登录 Claude Code', hint: '[登录方式]' },
   { name: 'logout', description: '退出本机 Claude Code 的登录' },
   { name: 'rewind', description: '回退到之前的某条消息' },
+  { name: 'progress', description: '查看长任务进度', hint: '[all]' },
   { name: 'end', description: '结束当前会话并移入历史记录' },
   { name: 'exit', description: '结束当前会话（同 /end）' },
   { name: 'help', description: '查看可用 CLI 与 Agent 斜杠命令' },

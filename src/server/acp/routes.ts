@@ -5,6 +5,7 @@
 import { Hono, type Context } from 'hono'
 import type { ChatAttachment } from '../../shared/acp'
 import { AcpAgentError } from './process'
+import { progressRoot, readProgressJobs } from './progressJobs'
 import type { AcpChatService } from './service'
 
 const DEFAULT_DETAIL_MESSAGE_LIMIT = 30
@@ -469,6 +470,20 @@ export function createAcpRoutes(deps: AcpRoutesDeps): Hono {
     )
     if (!result) return c.json({ error: 'Chat not found.' }, 404)
     return c.json(result)
+  })
+
+  // Progress that scripts of this chat report through the barkeep plugin.
+  app.get('/chats/:id/progress', async (c) => {
+    const systemUser = getUser(c.req.query('systemUser'))
+    if (!systemUser) return c.json({ error: 'System user is not allowed.' }, 403)
+    const chat = deps.chatService.getOwnedChat(c.req.param('id'), systemUser)
+    if (!chat) return c.json({ error: 'Chat not found.' }, 404)
+    const snapshot = await readProgressJobs({
+      root: progressRoot(),
+      sessionId: chat.acpSessionId,
+      all: c.req.query('scope') === 'all',
+    })
+    return jsonMaybeGzip(c, snapshot)
   })
 
   registerCliRoutes(app, deps, getUser, getBodyOrQueryUser)

@@ -20,6 +20,7 @@ import type {
   ChatStreamEvent,
   QueuedChatMessage,
 } from '@shared/acp'
+import type { ChatProgressSnapshot } from '@shared/chatProgress'
 import { appPath } from './basePath'
 
 async function parseJsonResponse<T>(response: Response, fallbackError: string): Promise<T> {
@@ -326,6 +327,20 @@ export async function fetchChatTasksApi(
   )
   const data = await parseJsonResponse<{ tasks: ChatBackgroundTask[] }>(res, '无法加载后台任务')
   return data.tasks
+}
+
+/** Progress of the chat's long-running scripts, or of every session's with scope `all`. */
+export async function fetchChatProgressApi(
+  chatId: string,
+  systemUser: string,
+  scope: 'session' | 'all'
+): Promise<ChatProgressSnapshot> {
+  const query = buildQuery({ systemUser, scope: scope === 'all' ? 'all' : undefined })
+  const res = await fetch(appPath(`/api/chats/${encodeURIComponent(chatId)}/progress${query}`))
+  const data = await parseJsonResponse<Partial<ChatProgressSnapshot>>(res, '无法读取任务进度')
+  // An unexpected answer must not reach the renderer: it would take the whole chat down.
+  if (!Array.isArray(data.jobs) || typeof data.now !== 'number') throw new Error('无法读取任务进度')
+  return { jobs: data.jobs, now: data.now }
 }
 
 export interface BackgroundTaskOutputResponse {

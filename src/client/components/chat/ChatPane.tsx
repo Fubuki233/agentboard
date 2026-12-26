@@ -44,6 +44,7 @@ import AgentIcon from '../AgentIcon'
 import ImageLightbox from '../ImageLightbox'
 import SessionMenu from '../SessionMenu'
 import ChatBackgroundTasksBar from './ChatBackgroundTasksBar'
+import ChatProgress from './ChatProgress'
 import ChatComposer, { isImageAttachment, normalizeOptionGroups, resolveOptionKind } from './ChatComposer'
 import ChatPartsView from './ChatPartsView'
 import ChatWorkingIndicator from './ChatWorkingIndicator'
@@ -749,7 +750,7 @@ export default function ChatPane({
     setCliNotice(null)
 
     const trimmed = text.trim()
-    // /cost, /login, /logout, /rewind of a Claude Code chat: answered by the agent, also mid-turn.
+    // /cost, /login, /logout, /rewind, /progress of a Claude Code chat: answered here, also mid-turn.
     const claudeCli =
       chat?.agentId === 'claude' && attachments.length === 0
         ? trimmed.match(/^\/([a-zA-Z]+)(?:\s+([\s\S]*))?$/)
@@ -1506,6 +1507,18 @@ export default function ChatPane({
         >
           <ArrowDownIcon className="h-5 w-5 md:h-4 md:w-4" />
         </button>
+      )}
+
+      {/* Progress that the chat's scripts report through the barkeep plugin */}
+      {isClaudeChat && (
+        <ChatProgress
+          key={chatId}
+          chatId={chatId}
+          systemUser={chatSystemUser}
+          busy={running || hasActiveBackgroundTasks}
+          scope={cliCommands.progressScope}
+          onScopeChange={cliCommands.setProgressScope}
+        />
       )}
 
       {/* Live background shells, monitors, and subagents */}
