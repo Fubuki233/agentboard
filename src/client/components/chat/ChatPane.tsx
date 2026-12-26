@@ -1512,7 +1512,7 @@ export default function ChatPane({
       {/* Progress that the chat's scripts report through the barkeep plugin */}
       {isClaudeChat && (
         <ChatProgress
-          key={chatId}
+          key={`progress-${chatId}`}
           chatId={chatId}
           systemUser={chatSystemUser}
           busy={running || hasActiveBackgroundTasks}

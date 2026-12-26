@@ -219,4 +219,18 @@ describe('ChatPane barkeep progress', () => {
     expect(fetchCalls.some((c) => c.url.includes('/progress') && c.url.includes('scope=all'))).toBe(true)
     expect(sent).toHaveLength(0)
   })
+
+  // A key shared with the composer left a copy of the bar behind on every re-render.
+  test('the bar has a key of its own among its siblings', async () => {
+    const realError = console.error
+    const logged: string[] = []
+    console.error = (...args: unknown[]) => void logged.push(args.map(String).join(' '))
+    try {
+      const r = await mountWith([makeJob('品目回填')])
+      await type(r, '/progress')
+    } finally {
+      console.error = realError
+    }
+    expect(logged.filter((line) => line.includes('same key'))).toEqual([])
+  })
 })

@@ -46,7 +46,7 @@ function useProgressSnapshot(
   const intervalMs = busy || live ? ACTIVE_POLL_MS : IDLE_POLL_MS
 
   useEffect(() => {
-    if (!enabled) return
+    if (!enabled || typeof document === 'undefined') return
     let disposed = false
     let inFlight = false
     const load = async () => {
