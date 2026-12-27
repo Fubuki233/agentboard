@@ -19,6 +19,7 @@ import type {
   ChatLiveStatus,
   ChatMessage,
   ChatPart,
+  ChatQuestionAnswers,
   QueuedChatMessage,
 } from '../../shared/acp'
 import type { AgentNotificationKind } from '../../shared/types'
@@ -947,6 +948,7 @@ export class AcpChatService {
     // Autonomous background wake-up has no open session/prompt RPC: hand off
     // its output cleanly and start a fresh user turn without cancelling anything.
     if (activeTurn.autonomous) {
+      await this.skipOpenQuestions(activeTurn)
       const existingTimer = this.autonomousTurnTimers.get(chat.id)
       if (existingTimer) {
         clearTimeout(existingTimer)
@@ -1007,6 +1009,7 @@ export class AcpChatService {
     }
 
     if (steeringMode === 'protocol') {
+      await this.skipOpenQuestions(activeTurn)
       const outcome = await proc.steer(acpSessionId, blocks)
       const postTurn = this.activeTurns.get(chat.id)
       if (outcome === 'prompt_required') {
@@ -1063,6 +1066,33 @@ export class AcpChatService {
     }
   }
 
+  /**
+   * A message written while a question is open takes the place of a choice: the question
+   * is skipped, or the agent would hold the message back until it is answered.
+   */
+  private async skipOpenQuestions(turn: ActiveTurn): Promise<void> {
+    if (!turn.waitingQuestion) return
+    turn.skipQuestions()
+    // The skip leaves for the agent before the message does.
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+
+  /** Status and alert when the agent asks for a permission or puts a question. */
+  private alertWhenAsked(turn: ActiveTurn, chat: StoredAcpChat): void {
+    turn.onAskPermission = (title) => {
+      const latestChat = this.store.getChat(chat.id) ?? chat
+      this.emitChatStatus(chat.id, latestChat)
+      this.onNotify?.({
+        kind: 'permission',
+        chatId: chat.id,
+        systemUser: latestChat.systemUser,
+        slot: latestChat.slot,
+        title: latestChat.title,
+        body: title,
+      })
+    }
+  }
+
   private handOffTurn(
     chat: StoredAcpChat,
     fromTurn: ActiveTurn,
@@ -1077,18 +1107,7 @@ export class AcpChatService {
     }
   ): { turn: ActiveTurn; previousMessage?: ChatMessage; userMessage: ChatMessage } {
     const nextTurn = new ActiveTurn(chat.id)
-    nextTurn.onAskPermission = (permTitle) => {
-      const currentChat = this.store.getChat(chat.id) ?? chat
-      this.emitChatStatus(chat.id, currentChat)
-      this.onNotify?.({
-        kind: 'permission',
-        chatId: chat.id,
-        systemUser: currentChat.systemUser,
-        slot: currentChat.slot,
-        title: currentChat.title,
-        body: permTitle,
-      })
-    }
+    this.alertWhenAsked(nextTurn, chat)
 
     const { settledParts, plainText, seconds } = fromTurn.handOffTo(nextTurn)
     let previousMessage: ChatMessage | undefined
@@ -1163,18 +1182,7 @@ export class AcpChatService {
 
     const currentChat = this.store.getChat(chat.id)!
     this.emitChatStatus(chat.id, currentChat)
-    turn.onAskPermission = (permTitle) => {
-      const latestChat = this.store.getChat(chat.id) ?? currentChat
-      this.emitChatStatus(chat.id, latestChat)
-      this.onNotify?.({
-        kind: 'permission',
-        chatId: chat.id,
-        systemUser: latestChat.systemUser,
-        slot: latestChat.slot,
-        title: latestChat.title,
-        body: permTitle,
-      })
-    }
+    this.alertWhenAsked(turn, currentChat)
 
     void this.runTurn(currentChat, turn, text, attachments)
     return {
@@ -1218,6 +1226,19 @@ export class AcpChatService {
       this.emitChatStatus(chatId, chat)
     }
     return answered
+  }
+
+  answerQuestion(
+    chatId: string,
+    systemUser: string,
+    requestId: string,
+    answers: ChatQuestionAnswers | null
+  ): 'ok' | 'not_found' | 'invalid' {
+    const chat = this.store.getChat(chatId)
+    if (!chat || chat.systemUser !== systemUser) return 'not_found'
+    const outcome = this.activeTurns.get(chatId)?.answerQuestion(requestId, answers) ?? 'not_found'
+    if (outcome === 'ok') this.emitChatStatus(chatId, chat)
+    return outcome
   }
 
   stopTurn(chatId: string, systemUser: string): boolean {
@@ -1739,6 +1760,17 @@ export class AcpChatService {
     proc.onAutonomousTurnEvent = (sessionId, event) => {
       this.handleAutonomousTurnEvent(systemUser, sessionId, event)
     }
+    proc.onAutonomousQuestion = (sessionId) => {
+      const match = this.store
+        .listChats({ systemUser, includeArchived: true })
+        .find((c) => c.acpSessionId === sessionId)
+      if (!match) return null
+      const current = this.activeTurns.get(match.id)
+      if (current && !current.done) return current
+      const turn = this.openAutonomousTurn(match)
+      this.armAutonomousTimer(match, sessionId, turn)
+      return turn
+    }
     this.processes.set(key, proc)
     return proc
   }
@@ -1786,15 +1818,24 @@ export class AcpChatService {
       if (event.kind === 'update' && event.update.sessionUpdate === 'tool_call_update') {
         return
       }
-      turn = new ActiveTurn(match.id)
-      turn.autonomous = true
-      this.activeTurns.set(match.id, turn)
-      this.emitChatStatus(match.id, match)
+      turn = this.openAutonomousTurn(match)
     }
     if (event.kind === 'update') {
       turn.applyUpdate(event.update)
     }
+    this.armAutonomousTimer(match, sessionId, turn)
+  }
 
+  private openAutonomousTurn(chat: StoredAcpChat): ActiveTurn {
+    const turn = new ActiveTurn(chat.id)
+    turn.autonomous = true
+    this.alertWhenAsked(turn, chat)
+    this.activeTurns.set(chat.id, turn)
+    this.emitChatStatus(chat.id, chat)
+    return turn
+  }
+
+  private armAutonomousTimer(match: StoredAcpChat, sessionId: string, turn: ActiveTurn): void {
     // Choose debounce based on whether the turn is still visibly mid-flight:
     // - Active native `autonomous` task, in-flight tool, or pending permission:
     //   wait for explicit `end` / tool completion (10 min safety cap only).
@@ -1818,7 +1859,9 @@ export class AcpChatService {
 
     const timer = setTimeout(() => {
       this.autonomousTurnTimers.delete(match.id)
-      this.finishAutonomousTurn(match)
+      // An open question has no time limit.
+      if (turn.waitingQuestion && !turn.done) this.armAutonomousTimer(match, sessionId, turn)
+      else this.finishAutonomousTurn(match)
     }, debounceMs)
     if (typeof timer.unref === 'function') timer.unref()
     this.autonomousTurnTimers.set(match.id, timer)

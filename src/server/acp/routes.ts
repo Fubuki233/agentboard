@@ -6,6 +6,7 @@ import { Hono, type Context } from 'hono'
 import type { ChatAttachment } from '../../shared/acp'
 import { AcpAgentError } from './process'
 import { progressRoot, readProgressJobs } from './progressJobs'
+import { readQuestionAnswers } from './questions'
 import type { AcpChatService } from './service'
 
 const DEFAULT_DETAIL_MESSAGE_LIMIT = 30
@@ -430,6 +431,27 @@ export function createAcpRoutes(deps: AcpRoutesDeps): Hono {
 
     const ok = deps.chatService.answerPermission(c.req.param('id'), systemUser, requestId, optionId)
     if (!ok) return c.json({ error: 'No matching permission request.' }, 404)
+    return c.json({ ok: true })
+  })
+
+  app.post('/chats/:id/question', async (c) => {
+    let body: { systemUser?: unknown; requestId?: unknown; answers?: unknown }
+    try {
+      body = await c.req.json()
+    } catch {
+      return c.json({ error: 'Invalid JSON body.' }, 400)
+    }
+
+    const systemUser = getBodyOrQueryUser(body.systemUser, c)
+    if (!systemUser) return c.json({ error: 'System user is not allowed.' }, 403)
+    const requestId = typeof body.requestId === 'string' ? body.requestId : ''
+    if (!requestId) return c.json({ error: 'requestId is required.' }, 400)
+    const answers = body.answers === null ? null : readQuestionAnswers(body.answers)
+    if (body.answers !== null && !answers) return c.json({ error: 'answers is invalid.' }, 400)
+
+    const outcome = deps.chatService.answerQuestion(c.req.param('id'), systemUser, requestId, answers)
+    if (outcome === 'not_found') return c.json({ error: '这个提问已经结束' }, 404)
+    if (outcome === 'invalid') return c.json({ error: '答案与选项不符' }, 400)
     return c.json({ ok: true })
   })
 

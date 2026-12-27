@@ -1,7 +1,7 @@
 /**
  * ActiveTurn tracks one in-progress ACP reply: accumulates structured ChatParts
- * from `session/update` notifications, manages pending permission questions,
- * and replays events to SSE subscribers so page reloads pick up the stream cleanly.
+ * from `session/update` notifications, manages pending permission requests and
+ * Claude's option questions, and replays events to SSE subscribers so page reloads pick up the stream cleanly.
  */
 import crypto from 'node:crypto'
 import type {
@@ -9,10 +9,12 @@ import type {
   ChatMessage,
   ChatPart,
   ChatPermissionOption,
+  ChatQuestionAnswers,
   ChatStreamEvent,
   ChatToolLocation,
   QueuedChatMessage,
 } from '../../shared/acp'
+import { parseQuestionForm, questionFormContent } from './questions'
 
 const PERMISSION_TIMEOUT_MS = 10 * 60 * 1000
 const MAX_TOOL_INPUT_CHARS = 4_000
@@ -110,7 +112,33 @@ interface PendingQuestion {
   deadline: number
 }
 
+type QuestionPart = Extract<ChatPart, { type: 'question' }>
+
+/** The answer to an ACP `elicitation/create` request. */
+export type QuestionFormResult =
+  | { action: 'accept'; content: Record<string, string | string[]> }
+  | { action: 'decline' }
+  | { action: 'cancel' }
+
+interface PendingForm {
+  part: QuestionPart
+  /** The turn that shows the question now; steering hands it to the next one. */
+  owner: ActiveTurn
+  resolve: (result: QuestionFormResult) => void
+}
+
 export type StreamListener = (event: ChatStreamEvent) => void
+
+/** Open requests to the user have their own event, so clients can alert at once. */
+function partEvent(part: ChatPart): ChatStreamEvent {
+  if (part.type === 'permission' && part.status === 'pending') {
+    return { type: 'permission', part: { ...part } }
+  }
+  if (part.type === 'question' && part.status === 'pending') {
+    return { type: 'question', part: { ...part } }
+  }
+  return { type: 'part', part: { ...part } }
+}
 
 export class ActiveTurn {
   readonly chatId: string
@@ -127,6 +155,7 @@ export class ActiveTurn {
   private lastTextMessageId: string | null = null
   private readonly partStartTimes = new Map<string, number>()
   private readonly questions = new Map<string, PendingQuestion>()
+  private readonly forms = new Map<string, PendingForm>()
   private readonly listeners = new Set<StreamListener>()
   private latestModes: Extract<ChatStreamEvent, { type: 'modes' }> | null = null
   private latestConfig: Extract<ChatStreamEvent, { type: 'config' }> | null = null
@@ -146,8 +175,13 @@ export class ActiveTurn {
     return Number(((Date.now() - this.startedAt) / 1000).toFixed(2))
   }
 
+  /** The turn waits for the user: a permission request or an option question is open. */
   get waitingPermission(): boolean {
-    return this.questions.size > 0
+    return this.questions.size > 0 || this.forms.size > 0
+  }
+
+  get waitingQuestion(): boolean {
+    return this.forms.size > 0
   }
 
   get plainText(): string {
@@ -166,11 +200,7 @@ export class ActiveTurn {
   subscribe(listener: StreamListener): () => void {
     listener({ type: 'turn_start', chatId: this.chatId, startedAt: this.startedAt })
     for (const part of compactChatParts(this.parts)) {
-      if (part.type === 'permission' && part.status === 'pending') {
-        listener({ type: 'permission', part: { ...part } })
-      } else {
-        listener({ type: 'part', part: { ...part } })
-      }
+      listener(partEvent(part))
     }
     if (this.latestConfig) listener(this.latestConfig)
     if (this.latestModes) listener(this.latestModes)
@@ -394,7 +424,83 @@ export class ActiveTurn {
     return true
   }
 
+  /**
+   * Shows Claude's option questions and waits for the user, without a time limit.
+   * Returns null for a form the chat cannot draw. `signal` aborts when the agent
+   * withdraws the question.
+   */
+  async askQuestion(
+    params: Record<string, unknown>,
+    signal?: AbortSignal
+  ): Promise<QuestionFormResult | null> {
+    const questions = parseQuestionForm(params)
+    if (!questions) return null
+    if (signal?.aborted) return { action: 'cancel' }
+    this.closeActiveThought()
+    const requestId = crypto.randomUUID()
+    const part: QuestionPart = {
+      type: 'question',
+      id: this.nextPartId('question'),
+      requestId,
+      ...(typeof params.toolCallId === 'string' ? { toolCallId: params.toolCallId } : {}),
+      questions,
+      status: 'pending',
+    }
+    this.parts.push(part)
+
+    return await new Promise<QuestionFormResult>((resolve) => {
+      const form: PendingForm = { part, owner: this, resolve }
+      this.forms.set(requestId, form)
+      signal?.addEventListener(
+        'abort',
+        () => form.owner.closeQuestion(requestId, 'expired', { action: 'cancel' }),
+        { once: true }
+      )
+      this.emit(partEvent(part))
+      this.onAskPermission?.(questions[0]!.text)
+    })
+  }
+
+  /** Answers an open question; `null` skips it. */
+  answerQuestion(
+    requestId: string,
+    answers: ChatQuestionAnswers | null
+  ): 'ok' | 'not_found' | 'invalid' {
+    const form = this.forms.get(requestId)
+    if (!form) return 'not_found'
+    const content = answers ? questionFormContent(form.part.questions, answers) : {}
+    if (!content) return 'invalid'
+    if (!answers || Object.keys(content).length === 0) {
+      this.closeQuestion(requestId, 'skipped', { action: 'decline' })
+      return 'ok'
+    }
+    form.part.answers = answers
+    this.closeQuestion(requestId, 'answered', { action: 'accept', content })
+    return 'ok'
+  }
+
+  /** Skips every open question, as when the user writes a message instead of choosing. */
+  skipQuestions(): void {
+    for (const requestId of this.forms.keys()) this.answerQuestion(requestId, null)
+  }
+
+  private closeQuestion(
+    requestId: string,
+    status: 'answered' | 'skipped' | 'expired',
+    result: QuestionFormResult
+  ): void {
+    const form = this.forms.get(requestId)
+    if (!form) return
+    this.forms.delete(requestId)
+    form.part.status = status
+    this.emit(partEvent(form.part))
+    form.resolve(result)
+  }
+
   cancelAllQuestions(): void {
+    for (const requestId of this.forms.keys()) {
+      this.closeQuestion(requestId, 'expired', { action: 'cancel' })
+    }
     for (const [requestId, pending] of this.questions) {
       this.questions.delete(requestId)
       clearTimeout(pending.timer)
@@ -416,7 +522,7 @@ export class ActiveTurn {
   }
 
   /**
-   * Moves still-running tool calls and pending permission prompts to `nextTurn`
+   * Moves still-running tool calls and open permission prompts and questions to `nextTurn`
    * when a mid-turn steering message splits the stream, returning the settled
    * prefix parts ready to persist before the steered user message.
    */
@@ -431,8 +537,9 @@ export class ActiveTurn {
     for (const part of this.parts) {
       const isLiveTool =
         part.type === 'tool' && (part.status === 'pending' || part.status === 'in_progress')
-      const isLivePermission = part.type === 'permission' && part.status === 'pending'
-      if (isLiveTool || isLivePermission) {
+      const isOpenRequest =
+        (part.type === 'permission' || part.type === 'question') && part.status === 'pending'
+      if (isLiveTool || isOpenRequest) {
         carriedParts.push(part)
       } else {
         settledParts.push(part)
@@ -462,6 +569,10 @@ export class ActiveTurn {
       clearTimeout(pending.timer)
       nextTurn.adoptQuestion(requestId, pending.part, pending.resolve, pending.deadline)
     }
+    for (const [requestId, form] of this.forms) {
+      form.owner = nextTurn
+      nextTurn.forms.set(requestId, form)
+    }
 
     const plainText = settledParts
       .filter((p): p is Extract<ChatPart, { type: 'text' }> => p.type === 'text')
@@ -473,6 +584,7 @@ export class ActiveTurn {
     this.parts.length = 0
     this.partStartTimes.clear()
     this.questions.clear()
+    this.forms.clear()
 
     return { settledParts, plainText, seconds }
   }
@@ -504,11 +616,7 @@ export class ActiveTurn {
     if (startedAt !== undefined) {
       this.partStartTimes.set(part.id, startedAt)
     }
-    if (part.type === 'permission' && part.status === 'pending') {
-      this.emit({ type: 'permission', part: { ...part } })
-    } else {
-      this.emit({ type: 'part', part: { ...part } })
-    }
+    this.emit(partEvent(part))
   }
 
   private adoptQuestion(

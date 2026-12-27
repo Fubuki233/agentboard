@@ -9,6 +9,7 @@ import type {
   AcpChatSummary,
   ChatAttachment,
   ChatPart,
+  ChatQuestionAnswers,
   ChatRewindResult,
   ChatStreamEvent,
 } from '@shared/acp'
@@ -19,6 +20,7 @@ import { playIdleSound, playPermissionSound } from '../utils/sound'
 import { isPageVisible } from '../utils/unreadSessions'
 import {
   answerChatPermissionApi,
+  answerChatQuestionApi,
   createChatApi,
   deleteChatApi,
   fetchAcpAgents,
@@ -133,6 +135,13 @@ interface ChatStoreState {
   ) => Promise<void>
   removeQueuedMessage: (chatId: string, queuedId: string, systemUser?: string) => Promise<void>
   promoteQueuedMessage: (chatId: string, queuedId: string, systemUser?: string) => Promise<void>
+  /** `answers: null` skips the question. */
+  answerQuestion: (
+    chatId: string,
+    requestId: string,
+    answers: ChatQuestionAnswers | null,
+    systemUser?: string
+  ) => Promise<void>
   answerPermission: (
     chatId: string,
     requestId: string,
@@ -270,13 +279,14 @@ function applyLivePartEvents(
           clonedIndices!.add(idx)
         }
         waitingPermission = list.some(
-          (p) => p.type === 'permission' && p.status === 'pending'
+          (p) => (p.type === 'permission' || p.type === 'question') && p.status === 'pending'
         )
         liveStatusHint = waitingPermission ? 'waiting' : 'running'
         liveChanged = true
         break
       }
-      case 'permission': {
+      case 'permission':
+      case 'question': {
         const { list, index } = ensureMutableParts()
         const idx = index.get(event.part.id)
         if (idx === undefined) {
@@ -1238,6 +1248,10 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
     }
   },
 
+  answerQuestion: async (chatId, requestId, answers, systemUser) => {
+    await answerChatQuestionApi(chatId, { systemUser, requestId, answers })
+  },
+
   answerPermission: async (chatId, requestId, optionId, systemUser) => {
     await answerChatPermissionApi(chatId, { systemUser, requestId, optionId })
   },
@@ -1665,7 +1679,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
         (event: ChatStreamEvent) => {
           if (streamGenerations.get(chatId) !== gen) return
           pendingEvents.push(event)
-          if (event.type === 'end' || event.type === 'permission') {
+          if (event.type === 'end' || event.type === 'permission' || event.type === 'question') {
             flushPendingEvents()
           } else {
             scheduleFlush()

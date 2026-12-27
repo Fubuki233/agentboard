@@ -1,7 +1,7 @@
 /**
  * ChatPartsView.tsx - Renders structured ACP reply parts: Markdown text (with
  * Mermaid diagrams), collapsible thoughts, plans, tool calls with inline diffs,
- * interactive permission cards, and modified-file output chips.
+ * interactive permission and question cards, and modified-file output chips.
  */
 import { memo, useState } from 'react'
 import {
@@ -15,6 +15,7 @@ import {
 } from '@untitledui-icons/react/line'
 import type { ChatDiffBlock, ChatPart } from '@shared/acp'
 import MarkdownContent from '../MarkdownContent'
+import ChatQuestionCard, { type ChatQuestionCardProps } from './ChatQuestionCard'
 
 export interface ChatPartsViewProps {
   parts: ChatPart[]
@@ -27,6 +28,7 @@ export interface ChatPartsViewProps {
    */
   thoughtsAsText?: boolean
   onAnswerPermission?: (requestId: string, optionId: string | null) => void
+  onAnswerQuestion?: ChatQuestionCardProps['onAnswer']
   onOpenFile?: (path: string, line?: number) => void
   resolveImageUrl?: (source: string) => string | null
   onImageOpen?: (source: string, alt: string) => void
@@ -316,10 +318,13 @@ function ChatPartsView({
   collapseToolsByDefault,
   thoughtsAsText,
   onAnswerPermission,
+  onAnswerQuestion,
   onOpenFile,
   resolveImageUrl,
   onImageOpen,
 }: ChatPartsViewProps) {
+  // The card shows the question; the tool call that asked it would only repeat its raw input.
+  const askedByTool = new Set(parts.map((part) => (part.type === 'question' ? part.toolCallId : undefined)))
   return (
     <div className="space-y-1.5">
       {parts.map((part) => {
@@ -343,7 +348,10 @@ function ChatPartsView({
             )
           case 'plan':
             return <PlanBlock key={part.id} part={part} />
+          case 'question':
+            return <ChatQuestionCard key={part.id} part={part} onAnswer={onAnswerQuestion} />
           case 'tool':
+            if (askedByTool.has(part.id)) return null
             return (
               <ToolCallBlock
                 key={part.id}

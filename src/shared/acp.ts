@@ -86,6 +86,29 @@ export interface ChatPermissionOption {
   kind?: string
 }
 
+export interface ChatQuestionOption {
+  value: string
+  label: string
+  description?: string
+}
+
+/** One question of Claude's AskUserQuestion; `customKey` is set when the user may type their own answer. */
+export interface ChatQuestion {
+  key: string
+  text: string
+  multiple: boolean
+  options: ChatQuestionOption[]
+  customKey?: string
+}
+
+export interface ChatQuestionAnswer {
+  selected: string[]
+  custom?: string
+}
+
+/** Answers by question key. */
+export type ChatQuestionAnswers = Record<string, ChatQuestionAnswer>
+
 export type ChatPart =
   | { type: 'text'; id: string; text: string }
   | { type: 'thought'; id: string; text: string; seconds?: number }
@@ -116,6 +139,15 @@ export type ChatPart =
       status: 'pending' | 'answered' | 'expired'
       chosenOptionId?: string
       chosenLabel?: string
+    }
+  | {
+      type: 'question'
+      id: string
+      requestId: string
+      toolCallId?: string
+      questions: ChatQuestion[]
+      status: 'pending' | 'answered' | 'skipped' | 'expired'
+      answers?: ChatQuestionAnswers
     }
   | { type: 'outputs'; id: string; paths: string[] }
   | { type: 'error'; id: string; message: string }
@@ -236,6 +268,7 @@ export type ChatStreamEvent =
   | { type: 'text_delta'; partId: string; delta: string }
   | { type: 'thought_delta'; partId: string; delta: string }
   | { type: 'permission'; part: Extract<ChatPart, { type: 'permission' }> }
+  | { type: 'question'; part: Extract<ChatPart, { type: 'question' }> }
   | { type: 'modes'; modes: AcpModesState }
   | { type: 'config'; config: AcpConfigOption[]; modes?: AcpModesState | null }
   | { type: 'commands'; commands: AcpSlashCommand[] }

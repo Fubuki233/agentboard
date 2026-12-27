@@ -354,6 +354,7 @@ export default function ChatPane({
   const removeQueuedMessage = useChatStore((state) => state.removeQueuedMessage)
   const promoteQueuedMessage = useChatStore((state) => state.promoteQueuedMessage)
   const answerPermission = useChatStore((state) => state.answerPermission)
+  const answerQuestion = useChatStore((state) => state.answerQuestion)
   const stopTurn = useChatStore((state) => state.stopTurn)
   const stopBackgroundTask = useChatStore((state) => state.stopBackgroundTask)
   const updateChat = useChatStore((state) => state.updateChat)
@@ -446,6 +447,9 @@ export default function ChatPane({
     (chat?.activeBackgroundTaskCount ?? 0) > 0
   const running = Boolean(liveTurn) || chat?.liveStatus === 'running' || chat?.liveStatus === 'waiting'
   const waitingPermission = Boolean(liveTurn?.waitingPermission) || chat?.liveStatus === 'waiting'
+  const waitingLabel = liveTurn?.parts.some((p) => p.type === 'question' && p.status === 'pending')
+    ? '等待回答'
+    : '等待审批'
 
   useEffect(() => {
     if (!hasActiveBackgroundTasks || running) return
@@ -1135,8 +1139,8 @@ export default function ChatPane({
                       ? 'bg-working animate-pulse'
                       : 'bg-waiting'
                 }`}
-                title={waitingPermission ? '等待审批' : running ? '运行中' : '等待输入'}
-                aria-label={waitingPermission ? '等待审批' : running ? '运行中' : '等待输入'}
+                title={waitingPermission ? waitingLabel : running ? '运行中' : '等待输入'}
+                aria-label={waitingPermission ? waitingLabel : running ? '运行中' : '等待输入'}
                 data-testid="chat-header-status-dot"
               />
             </span>
@@ -1197,7 +1201,7 @@ export default function ChatPane({
               data-status="attention"
             >
               <span className="h-1.5 w-1.5 rounded-full bg-approval" />
-              <span>等待审批</span>
+              <span>{waitingLabel}</span>
             </span>
           ) : running ? (
             <span
@@ -1466,6 +1470,9 @@ export default function ChatPane({
                   onAnswerPermission={(requestId, optionId) => {
                     void answerPermission(chatId, requestId, optionId, systemUser)
                   }}
+                  onAnswerQuestion={(requestId, answers) =>
+                    answerQuestion(chatId, requestId, answers, systemUser)
+                  }
                 />
               )}
             </div>

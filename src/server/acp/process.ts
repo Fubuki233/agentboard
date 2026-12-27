@@ -205,6 +205,8 @@ export class AcpProcess {
           | { kind: 'end'; failed?: boolean }
       ) => void)
     | null = null
+  /** The turn that shows a question Claude asks while no prompt is open (background work woke it). */
+  onAutonomousQuestion: ((sessionId: string) => ActiveTurn | null) | null = null
 
   constructor(spec: AcpAgentSpec, systemUser: string, options?: AcpProcessOptions) {
     this.spec = spec
@@ -405,6 +407,7 @@ export class AcpProcess {
 
     const rpc = new AcpRpc(proc.stdout, proc.stdin)
     rpc.handlers.set('session/request_permission', (params) => this.handlePermissionRequest(params))
+    rpc.handlers.set('elicitation/create', (params, signal) => this.handleQuestion(params, signal))
     if (isLocal) {
       rpc.handlers.set('fs/read_text_file', (params) => this.handleReadFile(params))
       rpc.handlers.set('fs/write_text_file', (params) => this.handleWriteFile(params))
@@ -445,6 +448,8 @@ export class AcpProcess {
         // `auth.terminal` / `terminal-auth`: the adapter lists its terminal login
         // methods (used by /login). `session.cursors` + AIR `sessionRewind`: the
         // adapter announces rewind cursors and answers `_session/rewind` (/rewind).
+        // `elicitation.form`: the adapter turns AskUserQuestion on and sends the questions as a form.
+        clientCapabilities.elicitation = { form: {} }
         clientCapabilities.auth = { terminal: true }
         clientCapabilities.session = { cursors: {} }
         clientCapabilities._meta = {
@@ -1179,6 +1184,22 @@ export class AcpProcess {
         optionId: chosenOptionId,
       },
     }
+  }
+
+  private async handleQuestion(
+    params: Record<string, unknown>,
+    signal: AbortSignal
+  ): Promise<unknown> {
+    const requestedId = String(params.sessionId ?? '')
+    const sessionId = this.sessions.has(requestedId)
+      ? requestedId
+      : (this.subagentToParent.get(requestedId) ?? '')
+    const session = this.sessions.get(sessionId)
+    const turn = session ? (session.turn ?? this.onAutonomousQuestion?.(sessionId)) : null
+    const result = await turn?.askQuestion(params, signal)
+    // The adapter reads -32602 as "the user never saw this form".
+    if (!result) throw new RpcError(-32602, 'This form cannot be shown')
+    return result
   }
 
   private async handleReadFile(params: Record<string, unknown>): Promise<unknown> {

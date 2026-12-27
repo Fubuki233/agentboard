@@ -1,6 +1,6 @@
 /**
  * Client API helpers for ACP agents, chat CRUD, message submission, permission
- * replies, and SSE streaming. Uses `appPath` so gateway base paths work seamlessly.
+ * replies, answers to Claude's questions, and SSE streaming. Uses `appPath` so gateway base paths work seamlessly.
  */
 import type {
   AcpAgentSummary,
@@ -17,6 +17,7 @@ import type {
   ChatRewindResult,
   ChatSessionUsage,
   ChatPart,
+  ChatQuestionAnswers,
   ChatStreamEvent,
   QueuedChatMessage,
 } from '@shared/acp'
@@ -308,6 +309,19 @@ export async function answerChatPermissionApi(
     body: JSON.stringify(input),
   })
   await parseJsonResponse<{ ok: boolean }>(res, '提交权限决策失败')
+}
+
+/** `answers: null` skips the question. */
+export async function answerChatQuestionApi(
+  chatId: string,
+  input: { systemUser?: string; requestId: string; answers: ChatQuestionAnswers | null }
+): Promise<void> {
+  const res = await fetch(appPath(`/api/chats/${encodeURIComponent(chatId)}/question`), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(input),
+  })
+  await parseJsonResponse<{ ok: boolean }>(res, '提交回答失败')
 }
 
 export async function stopChatTurnApi(chatId: string, systemUser?: string): Promise<void> {

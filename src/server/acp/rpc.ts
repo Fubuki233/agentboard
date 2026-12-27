@@ -16,7 +16,11 @@ export class RpcError extends Error {
   }
 }
 
-export type RpcRequestHandler = (params: Record<string, unknown>) => Promise<unknown>
+/** `signal` aborts when the agent withdraws the request or stops. */
+export type RpcRequestHandler = (
+  params: Record<string, unknown>,
+  signal: AbortSignal
+) => Promise<unknown>
 export type RpcNotificationHandler = (method: string, params: Record<string, unknown>) => void
 
 interface PendingRequest {
@@ -33,6 +37,7 @@ export interface RpcWriter {
 export class AcpRpc {
   private nextId = 1
   private readonly pending = new Map<number, PendingRequest>()
+  private readonly incoming = new Map<string | number, AbortController>()
   readonly handlers = new Map<string, RpcRequestHandler>()
   onNotification: RpcNotificationHandler | null = null
   onClose: (() => void) | null = null
@@ -91,6 +96,7 @@ export class AcpRpc {
       entry.reject(new RpcError(-32000, 'The agent stopped'))
       this.pending.delete(id)
     }
+    for (const controller of this.incoming.values()) controller.abort()
     this.onClose?.()
   }
 
@@ -191,6 +197,10 @@ export class AcpRpc {
         msg.params && typeof msg.params === 'object' && !Array.isArray(msg.params)
           ? (msg.params as Record<string, unknown>)
           : {}
+      if (msg.method === '$/cancel_request') {
+        this.incoming.get(params.requestId as string | number)?.abort()
+        return
+      }
       this.onNotification(msg.method as string, params)
     }
   }
@@ -206,12 +216,14 @@ export class AcpRpc {
         ? (rawParams as Record<string, unknown>)
         : {}
 
+    const controller = new AbortController()
+    this.incoming.set(id, controller)
     let reply: Record<string, unknown>
     try {
       if (!handler) {
         throw new RpcError(-32601, `Method not found: ${method}`)
       }
-      reply = { result: await handler(params) }
+      reply = { result: await handler(params, controller.signal) }
     } catch (err) {
       if (err instanceof RpcError) {
         reply = { error: { code: err.code, message: err.message } }
@@ -219,6 +231,8 @@ export class AcpRpc {
         const message = err instanceof Error ? err.message : String(err)
         reply = { error: { code: -32603, message: message || 'Internal error' } }
       }
+    } finally {
+      this.incoming.delete(id)
     }
 
     if (!this._closed) {
