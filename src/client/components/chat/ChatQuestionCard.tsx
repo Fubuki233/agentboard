@@ -47,10 +47,10 @@ function QuestionFields({
   onChange: (draft: Draft) => void
 }) {
   const type = question.multiple ? 'checkbox' : 'radio'
-  const inputClass = 'mt-[3px] h-4 w-4 shrink-0 accent-accent md:mt-0.5 md:h-3.5 md:w-3.5'
+  const inputClass = 'mt-1 h-4 w-4 shrink-0 accent-accent md:mt-[3px] md:h-3.5 md:w-3.5'
   const rowClass = (chosen: boolean) =>
     `flex min-h-[42px] cursor-pointer items-start gap-2.5 rounded-md border px-3 py-2 transition-colors md:min-h-0 ${
-      chosen ? 'border-accent bg-surface' : 'border-border bg-base/60 hover:bg-hover'
+      chosen ? 'border-accent bg-accent/10' : 'border-border bg-base hover:bg-hover'
     }`
 
   const toggle = (value: string, checked: boolean) => {
@@ -86,7 +86,7 @@ function QuestionFields({
               <span className="min-w-0 flex-1 break-words">
                 <span className="block text-primary">{option.label}</span>
                 {option.description && (
-                  <span className="mt-0.5 block text-xs leading-5 text-secondary">
+                  <span className="mt-0.5 block text-[13px] leading-5 text-secondary md:text-xs md:leading-5">
                     {option.description}
                   </span>
                 )}
@@ -110,7 +110,7 @@ function QuestionFields({
               placeholder="其他答案"
               aria-label="填写其他答案"
               onChange={(event) => chooseCustom(event.target.value !== '', event.target.value)}
-              className="max-h-40 min-w-0 flex-1 resize-none bg-transparent text-[16px] leading-6 text-primary [field-sizing:content] placeholder:text-muted focus:outline-none md:text-sm md:leading-5"
+              className="max-h-40 min-w-0 flex-1 resize-none bg-transparent text-primary [field-sizing:content] placeholder:text-muted focus:outline-none"
             />
           </div>
         )}
@@ -192,8 +192,8 @@ export default function ChatQuestionCard({ part, onAnswer }: ChatQuestionCardPro
   const open = part.status === 'pending'
   return (
     <div
-      className={`my-2 rounded-xl border p-3.5 text-sm ${
-        open ? 'border-approval/45 bg-approval/10' : 'border-border bg-elevated'
+      className={`my-2 rounded-xl border bg-elevated p-3.5 text-[16px] leading-6 md:text-sm md:leading-5 ${
+        open ? 'border-approval/60' : 'border-border'
       }`}
       data-testid="chat-question-card"
       data-status={part.status}

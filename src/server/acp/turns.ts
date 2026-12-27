@@ -156,6 +156,8 @@ export class ActiveTurn {
   private readonly partStartTimes = new Map<string, number>()
   private readonly questions = new Map<string, PendingQuestion>()
   private readonly forms = new Map<string, PendingForm>()
+  /** Tool calls of questions that were settled in an earlier turn: their late updates are not shown again. */
+  private readonly settledAskIds = new Set<string>()
   private readonly listeners = new Set<StreamListener>()
   private latestModes: Extract<ChatStreamEvent, { type: 'modes' }> | null = null
   private latestConfig: Extract<ChatStreamEvent, { type: 'config' }> | null = null
@@ -535,8 +537,16 @@ export class ActiveTurn {
     const settledParts: ChatPart[] = []
     const carriedParts: ChatPart[] = []
     for (const part of this.parts) {
+      if (part.type === 'question' && part.status !== 'pending' && part.toolCallId) {
+        this.settledAskIds.add(part.toolCallId)
+      }
+    }
+    for (const id of this.settledAskIds) nextTurn.settledAskIds.add(id)
+    for (const part of this.parts) {
       const isLiveTool =
-        part.type === 'tool' && (part.status === 'pending' || part.status === 'in_progress')
+        part.type === 'tool' &&
+        (part.status === 'pending' || part.status === 'in_progress') &&
+        !this.settledAskIds.has(part.id)
       const isOpenRequest =
         (part.type === 'permission' || part.type === 'question') && part.status === 'pending'
       if (isLiveTool || isOpenRequest) {
@@ -681,6 +691,7 @@ export class ActiveTurn {
 
   private applyToolCallUpdate(update: Record<string, unknown>): void {
     const callId = String(update.toolCallId || this.nextPartId('tool'))
+    if (this.settledAskIds.has(callId)) return
     let part = this.parts.find(
       (p): p is Extract<ChatPart, { type: 'tool' }> => p.type === 'tool' && p.id === callId
     )

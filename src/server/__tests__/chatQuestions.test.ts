@@ -8,6 +8,7 @@ import path from 'node:path'
 import type { ChatPart, ChatStreamEvent } from '../../shared/acp'
 import { createAcpRoutes } from '../acp/routes'
 import { AcpChatService } from '../acp/service'
+import { ActiveTurn } from '../acp/turns'
 
 // argv: scenario file, log file, withdraw flag file. Every message it receives is logged.
 const MOCK_AGENT = `
@@ -371,5 +372,21 @@ describe('ACP chat questions', () => {
     expect(skippedAt).toBeGreaterThanOrEqual(0)
     expect(sentAt).toBeGreaterThan(skippedAt)
     expect(messages.at(-1)?.content).toBe('steered reply')
+  })
+
+  // Regression: the raw "Asking for your input" tool call came back in the next turn, without its card.
+  test('the tool call of a skipped question does not follow into the next turn', async () => {
+    const turn = new ActiveTurn('chat')
+    const next = new ActiveTurn('chat')
+    const toolCallId = 'toolu_ask'
+    turn.applyUpdate({ sessionUpdate: 'tool_call', toolCallId, title: 'Asking for your input' })
+    const reply = turn.askQuestion({ mode: 'form', ...oneQuestion, toolCallId })
+    turn.skipQuestions()
+    expect(await reply).toEqual({ action: 'decline' })
+
+    const { settledParts } = turn.handOffTo(next)
+    next.applyUpdate({ sessionUpdate: 'tool_call_update', toolCallId, status: 'completed' })
+    expect(settledParts.map((p) => p.type)).toEqual(['tool', 'question'])
+    expect(next.parts).toEqual([])
   })
 })
