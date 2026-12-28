@@ -12,11 +12,21 @@ describe('summarizeJank', () => {
       totalMs: 340,
       maxMs: 200,
       p50Ms: 80,
+      p50WaitMs: 0,
       topScripts: [
         { script: 'WebSocket.onmessage index-abc.js', ms: 150 },
         { script: 'FrameRequestCallback render index-abc.js', ms: 70 },
       ],
     })
+  })
+
+  test('reports how long frames waited to be drawn with no script running', () => {
+    const summary = summarizeJank([
+      { duration: 400, startTime: 1000, renderStart: 1398, scripts: [] },
+      { duration: 410, startTime: 2000, renderStart: 2405, scripts: [{ invoker: 'TimerHandler:setTimeout', duration: 15 }] },
+      { duration: 90, startTime: 3000, renderStart: 0, scripts: [{ invoker: 'TimerHandler:setTimeout', duration: 90 }] },
+    ])
+    expect(summary?.p50WaitMs).toBe(390)
   })
 
   test('returns null without entries', () => {
