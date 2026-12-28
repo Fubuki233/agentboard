@@ -7,7 +7,7 @@ const HAD = 'localStorage' in globalScope
 const original = globalScope.localStorage
 const data = new Map<string, string>()
 
-// The store binds localStorage when it is created, so it is imported after the fake is in place.
+// The store is imported after the fake localStorage is installed.
 let useChatProgressStore: typeof import('../stores/chatProgressStore').useChatProgressStore
 
 beforeAll(async () => {
@@ -21,8 +21,7 @@ beforeAll(async () => {
       return data.size
     },
   }
-  // A unique query gives this file its own copy of the store, created while the fake is in place.
-  ;({ useChatProgressStore } = await import(`../stores/chatProgressStore.ts?fresh=${Date.now()}`))
+  ;({ useChatProgressStore } = await import('../stores/chatProgressStore'))
 })
 afterAll(() => {
   if (HAD) globalScope.localStorage = original
