@@ -15,6 +15,7 @@ import SettingsModal from './components/SettingsModal'
 import MoveToSlotModal from './components/MoveToSlotModal'
 import SeatProfileModal from './components/SeatProfileModal'
 import { getSelectedSlot } from './lib/workspaceSlot'
+import { takeReopenChat } from './lib/pageHandover'
 import { DEFAULT_SLOT_ID } from '@shared/slots'
 import { ToastViewport } from './components/Toast'
 import { PortsModal } from './components/PortsPanel'
@@ -1364,6 +1365,16 @@ export default function App({
     setNewSessionScreen(null)
     useWorkspaceStore.getState().openChat(chatId, options)
   }, [setSelectedChatId])
+
+  // A phone shows one screen at a time, so after a reload it returns to the chat that was
+  // open. The desktop's tab layout brings its chats back by itself.
+  useEffect(() => {
+    if (!isMobile || chats.length === 0) return
+    const chatId = takeReopenChat(getSelectedSlot())
+    if (chatId && !useChatStore.getState().selectedChatId && chats.some((c) => c.id === chatId && !c.archived)) {
+      openChat(chatId)
+    }
+  }, [chats, isMobile, openChat])
 
   const newSessionPage: NewSessionPageActions = {
     slot: currentSlotId,

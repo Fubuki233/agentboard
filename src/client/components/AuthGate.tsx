@@ -35,6 +35,7 @@ import {
   type SavedLogin,
 } from '../lib/savedLogin'
 import { autoLoginRetryDelayMs } from '../lib/autoLoginRetry'
+import { forgetDrafts } from '../lib/newSessionDraft'
 
 type GateState = 'loading' | 'authenticated' | 'unauthenticated' | 'error'
 // 'checking' validates the tab's stored slot; 'picking' shows the slot picker.
@@ -258,6 +259,7 @@ export default function AuthGate() {
     try {
       await logout()
       clearSelectedSlot()
+      forgetDrafts()
       setSlotState({ kind: 'checking' })
       autoLoginAttemptedRef.current = true
       autoLoginBlockedRef.current = true

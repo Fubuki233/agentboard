@@ -55,6 +55,8 @@ export default defineConfig(({ mode }) => {
       stripSvarRemoteFonts(),
       VitePWA({
         registerType: 'autoUpdate',
+        // main.tsx registers sw.js itself.
+        injectRegister: null,
         manifest: {
           name: 'Agentboard',
           short_name: 'Agentboard',

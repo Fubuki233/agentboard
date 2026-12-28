@@ -1,7 +1,7 @@
 /**
  * newSessionDraft.ts - What the new-session page keeps while it is off screen (typed text
- * and picked options, for this page load; the last agent, across loads), and the text a
- * just-opened chat's composer should start with.
+ * and picked options, for this page load; the last agent, across loads), and each chat's
+ * unsent text, which its composer starts with. pageHandover.ts carries texts over a reload.
  */
 import { safeStorage } from '../utils/storage'
 import type { OptionDraft } from './newChatFlow'
@@ -38,4 +38,15 @@ export function getComposerSeed(chatId: string): string | undefined {
 
 export function clearComposerSeed(chatId: string): void {
   composerSeeds.delete(chatId)
+}
+
+/** Every chat's unsent text, by chat id. */
+export function composerDrafts(): Record<string, string> {
+  return Object.fromEntries(composerSeeds)
+}
+
+/** On sign-out: the next person at this browser tab must not find unsent text. */
+export function forgetDrafts(): void {
+  composerSeeds.clear()
+  newSessionDraft.text = ''
 }

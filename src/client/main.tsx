@@ -7,20 +7,32 @@ import './styles/index.css'
 import '@xterm/xterm/css/xterm.css'
 import 'katex/dist/katex.min.css'
 import { isIOSDevice, isIOSPWA } from './utils/device'
-import { registerSW } from 'virtual:pwa-register'
 import './i18n'
 import { installBasePathFetch } from './lib/basePath'
 import { adoptManualBackendSelection } from './lib/backendAddresses'
-import { reloadOnServiceWorkerUpdate } from './utils/serviceWorkerUpdate'
+import { reloadOnServiceWorkerUpdate, watchTyping } from './utils/serviceWorkerUpdate'
 import { installFrameJankMonitor } from './lib/frameJankMonitor'
 import { installFocusTrace } from './lib/focusTrace'
+import { installKeyboardTrace } from './lib/keyboardTrace'
+import { restorePageHandover, savePageHandover } from './lib/pageHandover'
+import { getSelectedSlot } from './lib/workspaceSlot'
+import { useChatStore } from './stores/chatStore'
 
 installBasePathFetch()
 adoptManualBackendSelection()
 installFrameJankMonitor()
 installFocusTrace()
+installKeyboardTrace()
+restorePageHandover()
 
 if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  const handOverPage = () => savePageHandover(useChatStore.getState().selectedChatId, getSelectedSlot())
+  window.addEventListener('pagehide', handOverPage)
+  // A phone may drop a page in the background without another event.
+  window.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') handOverPage()
+  })
+
   window.addEventListener('error', (event) => {
     clientLog('client_uncaught_error', {
       message: event.message,
@@ -49,22 +61,19 @@ if (isIOSPWA()) {
 }
 
 if (import.meta.env.PROD) {
-  reloadOnServiceWorkerUpdate()
-  registerSW({
-    immediate: true,
-    onRegisteredSW(_swUrl, registration) {
-      if (!registration) return
+  reloadOnServiceWorkerUpdate(undefined, undefined, watchTyping())
+  // Registered directly: the PWA plugin's registerSW reloads the page itself on every
+  // update, with no way to hold that back while someone is typing.
+  navigator.serviceWorker?.register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL })
+    .then((registration) => {
+      const checkForUpdate = () => void registration.update().catch(() => {})
       // Long-lived PWA sessions may not reload often; periodically re-check for updates.
-      setInterval(() => {
-        void registration.update()
-      }, 5 * 60 * 1000)
+      setInterval(checkForUpdate, 5 * 60 * 1000)
       document.addEventListener('visibilitychange', () => {
-        if (document.visibilityState === 'visible') {
-          void registration.update()
-        }
+        if (document.visibilityState === 'visible') checkForUpdate()
       })
-    },
-  })
+    })
+    .catch((cause) => clientLog('service_worker_register_failed', { message: String(cause) }, 'warn'))
 }
 
 const container = document.getElementById('root')

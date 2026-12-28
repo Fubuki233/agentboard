@@ -3,7 +3,7 @@
  * pickers (model / reasoning effort / mode), slash-command completion,
  * workspace file attachment chips, voice dictation, and Send/Stop controls.
  */
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react'
 import {
   ArrowUpIcon,
   Attachment01Icon,
@@ -162,6 +162,18 @@ export default function ChatComposer({
       owned.clear()
     }
   }, [])
+
+  // Pressing a button moves focus to it, which closes a phone's keyboard. Buttons that act
+  // on the draft cancel that part of the press; their click still arrives.
+  const keepInputFocus = (event: ReactMouseEvent) => {
+    const input = textareaRef.current
+    if (input && document.activeElement === input) event.preventDefault()
+  }
+
+  // The gaps around the input, and presses that fall through a disabled send button.
+  const keepFocusInGaps = (event: ReactMouseEvent) => {
+    if (event.target === event.currentTarget) keepInputFocus(event)
+  }
 
   const onTextChangeRef = useRef(onTextChange)
   onTextChangeRef.current = onTextChange
@@ -483,6 +495,7 @@ export default function ChatComposer({
                   {onPromoteQueued && (
                     <button
                       type="button"
+                      onMouseDown={keepInputFocus}
                       onClick={() => onPromoteQueued(item.id)}
                       aria-label={running ? '立即插入会话' : '立即发送'}
                       title={
@@ -504,6 +517,7 @@ export default function ChatComposer({
                   {onRemoveQueued && (
                     <button
                       type="button"
+                      onMouseDown={keepInputFocus}
                       onClick={() => onRemoveQueued(item.id)}
                       aria-label="移除排队消息"
                       title="撤回排队消息"
@@ -527,6 +541,7 @@ export default function ChatComposer({
               <button
                 key={cmd.name}
                 type="button"
+                onMouseDown={keepInputFocus}
                 onClick={() => {
                   setText(cmd.hint ? `/${cmd.name} ` : `/${cmd.name}`)
                   textareaRef.current?.focus()
@@ -559,6 +574,7 @@ export default function ChatComposer({
               <button
                 type="button"
                 aria-label="关闭上传提示"
+                onMouseDown={keepInputFocus}
                 onClick={() => setUploadError(null)}
                 className="shrink-0 rounded p-0.5 hover:bg-danger/20"
               >
@@ -605,6 +621,7 @@ export default function ChatComposer({
                       <button
                         type="button"
                         aria-label={`移除 ${att.name}`}
+                        onMouseDown={keepInputFocus}
                         onClick={() => handleRemoveAttachment(att)}
                         className="absolute right-1 top-1 flex h-5 w-5 items-center justify-center rounded-full bg-black/70 text-white backdrop-blur-sm transition-colors hover:bg-black/90"
                       >
@@ -628,6 +645,7 @@ export default function ChatComposer({
                     <button
                       type="button"
                       aria-label={`移除 ${att.name}`}
+                      onMouseDown={keepInputFocus}
                       onClick={() => handleRemoveAttachment(att)}
                       className="flex h-6 w-6 items-center justify-center rounded text-muted hover:text-primary md:h-4 md:w-4"
                     >
@@ -709,6 +727,7 @@ export default function ChatComposer({
             className={`flex flex-row items-end gap-1 px-1.5 py-1.5 md:flex-col md:items-stretch md:gap-0 md:p-0 ${
               hero ? 'flex-wrap justify-between' : ''
             }`}
+            onMouseDown={keepFocusInGaps}
           >
             {/* Mobile "+" pill button opening Gemini-style bottom sheet */}
             <button
@@ -808,7 +827,7 @@ export default function ChatComposer({
                 )}
               </div>
 
-              <div className="flex items-center gap-1 md:gap-1.5">
+              <div className="flex items-center gap-1 md:gap-1.5" onMouseDown={keepFocusInGaps}>
                 {!hero && toolbarAccessory}
                 {!hero && onUploadFiles && (
                   <button
@@ -847,6 +866,7 @@ export default function ChatComposer({
                 {running && (
                   <button
                     type="button"
+                    onMouseDown={keepInputFocus}
                     onClick={onStop}
                     aria-label="停止回复"
                     data-testid="chat-stop-button"
@@ -862,6 +882,7 @@ export default function ChatComposer({
                 {(!running || hasDraft) && (
                   <button
                     type="button"
+                    onMouseDown={keepInputFocus}
                     onClick={() => void handleSubmit()}
                     disabled={Boolean(!hasDraft || sending || uploading || disabled)}
                     aria-label={running ? '插入会话' : '发送消息'}
@@ -871,7 +892,7 @@ export default function ChatComposer({
                         : '发送消息'
                     }
                     data-testid="chat-send-button"
-                    className="flex size-[44px] items-center justify-center rounded-full bg-accent text-accent-foreground transition-colors hover:bg-accent/90 disabled:cursor-not-allowed disabled:bg-accent/20 disabled:text-accent/70 disabled:opacity-100 md:size-9 md:rounded-full md:disabled:bg-accent/25 md:disabled:text-accent-foreground/60 md:disabled:opacity-100"
+                    className="flex size-[44px] items-center justify-center rounded-full bg-accent text-accent-foreground transition-colors hover:bg-accent/90 disabled:cursor-not-allowed max-md:disabled:pointer-events-none disabled:bg-accent/20 disabled:text-accent/70 disabled:opacity-100 md:size-9 md:rounded-full md:disabled:bg-accent/25 md:disabled:text-accent-foreground/60 md:disabled:opacity-100"
                   >
                     <ArrowUpIcon className="h-5 w-5 md:h-[18px] md:w-[18px]" strokeWidth={2} />
                   </button>

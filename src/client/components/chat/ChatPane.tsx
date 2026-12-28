@@ -48,7 +48,7 @@ import { formatFullTimestamp, formatMessageTime, formatRelativeTime } from '../.
 import { uploadNodesFromFiles, uploadToUserUploads } from '../../lib/uploadEntries'
 import { LOCAL_CLI_COMMANDS } from '../../lib/localChatCommands'
 import { firstPaintStart } from '../../lib/chatFirstPaint'
-import { clearComposerSeed, getComposerSeed } from '../../lib/newSessionDraft'
+import { clearComposerSeed, getComposerSeed, seedComposer } from '../../lib/newSessionDraft'
 import { appMenuActions, chatMenuActions, type AppMenu } from '../../lib/sessionMenu'
 import AgentIcon from '../AgentIcon'
 import ImageLightbox from '../ImageLightbox'
@@ -1585,7 +1585,7 @@ export default function ChatPane({
         queuedMessages={queuedMessages}
         transparentBackground={isEmpty}
         initialText={getComposerSeed(chatId)}
-        onTextChange={() => clearComposerSeed(chatId)}
+        onTextChange={(text) => (text ? seedComposer(chatId, text) : clearComposerSeed(chatId))}
         toolbarAccessory={isClaudeChat ? <ChatProgressRing chatId={chatId} /> : undefined}
         onSend={handleSend}
         onUploadFiles={handleUploadFiles}
