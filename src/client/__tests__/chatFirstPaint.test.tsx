@@ -15,13 +15,6 @@ const originalWindow = globalAny.window
 const originalDocument = globalAny.document
 const originalSetTimeout = globalThis.setTimeout
 const realFetch = globalThis.fetch
-const flushUpdates = () => new Promise((resolve) => originalSetTimeout(resolve, 60))
-
-function instanceText(node: TestRenderer.ReactTestInstance): string {
-  return node.children
-    .map((child) => (typeof child === 'string' ? child : instanceText(child)))
-    .join('')
-}
 
 beforeAll(() => {
   globalAny.window = {
@@ -112,25 +105,6 @@ function makeChat(overrides: Partial<AcpChatSummary>): AcpChatSummary {
     updatedAt: new Date().toISOString(),
     ...overrides,
   }
-}
-
-async function mount(chat: AcpChatSummary) {
-  useChatStore.setState({
-    agents: [
-      { id: 'claude', name: 'Claude Test Agent', available: true, running: true },
-    ] as never,
-    chats: [chat],
-    detailsById: { [chat.id]: { ...chat, messages: [], activeTurn: null } },
-    loadChatDetail: async () => ({ ...chat, messages: [], activeTurn: null }),
-    sendMessage: (async (chatId: string, input: { text: string }) => {
-      sent.push({ chatId, text: input.text })
-    }) as never,
-  })
-  await act(async () => {
-    renderer = TestRenderer.create(<ChatPane chatId={chat.id} systemUser="zyh" />)
-    await Promise.resolve()
-  })
-  return renderer!
 }
 
 
