@@ -5,6 +5,7 @@ import type { AcpChatSummary } from '@shared/acp'
 import type { ChatProgressJob } from '@shared/chatProgress'
 import ChatPane from '../components/chat/ChatPane'
 import { useChatStore } from '../stores/chatStore'
+import { useChatProgressStore } from '../stores/chatProgressStore'
 
 const globalAny = globalThis as typeof globalThis & {
   window?: Window & typeof globalThis
@@ -12,6 +13,10 @@ const globalAny = globalThis as typeof globalThis & {
 }
 const originalWindow = globalAny.window
 const originalDocument = globalAny.document
+const gl = globalThis as unknown as Record<string, unknown>
+const originalElement = gl.Element
+const originalHTMLElement = gl.HTMLElement
+const originalNode = gl.Node
 const originalSetTimeout = globalThis.setTimeout
 const realFetch = globalThis.fetch
 const flushUpdates = () => new Promise((resolve) => originalSetTimeout(resolve, 60))
@@ -23,6 +28,9 @@ function instanceText(node: TestRenderer.ReactTestInstance): string {
 }
 
 beforeAll(() => {
+  gl.Element = class Element {}
+  gl.HTMLElement = class HTMLElement {}
+  gl.Node = class Node {}
   globalAny.window = {
     innerWidth: 1024,
     innerHeight: 768,
@@ -36,6 +44,7 @@ beforeAll(() => {
       removeListener: () => {},
     }),
   } as unknown as Window & typeof globalThis
+  Object.assign(globalAny.window, { Element: gl.Element, HTMLElement: gl.HTMLElement, Node: gl.Node })
   globalAny.document = {
     addEventListener: () => {},
     removeEventListener: () => {},
@@ -46,6 +55,9 @@ afterAll(async () => {
   await new Promise((resolve) => originalSetTimeout(resolve, 64))
   globalAny.window = originalWindow
   globalAny.document = originalDocument
+  gl.Element = originalElement
+  gl.HTMLElement = originalHTMLElement
+  gl.Node = originalNode
 })
 
 let storeSnapshot: ReturnType<typeof useChatStore.getState>
@@ -77,6 +89,7 @@ afterEach(() => {
     renderer?.unmount()
   })
   renderer = undefined
+  useChatProgressStore.setState({ collapsed: false, snapshots: {} })
   // Restore the whole store so replaced actions/state don't leak into later test files.
   useChatStore.setState(storeSnapshot, true)
 })

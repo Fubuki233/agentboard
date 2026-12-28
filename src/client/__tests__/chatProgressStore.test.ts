@@ -1,14 +1,16 @@
 // Contract v1 unit 2: useChatProgressStore (collapsed flag persisted, snapshots not).
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test'
 import type { ChatProgressSnapshot } from '@shared/chatProgress'
-import { useChatProgressStore } from '../stores/chatProgressStore'
 
 const globalScope = globalThis as unknown as Record<string, unknown>
 const HAD = 'localStorage' in globalScope
 const original = globalScope.localStorage
 const data = new Map<string, string>()
 
-beforeAll(() => {
+// The store binds localStorage when it is created, so it is imported after the fake is in place.
+let useChatProgressStore: typeof import('../stores/chatProgressStore').useChatProgressStore
+
+beforeAll(async () => {
   globalScope.localStorage = {
     getItem: (k: string) => data.get(k) ?? null,
     setItem: (k: string, v: string) => void data.set(k, v),
@@ -19,6 +21,8 @@ beforeAll(() => {
       return data.size
     },
   }
+  // A unique query gives this file its own copy of the store, created while the fake is in place.
+  ;({ useChatProgressStore } = await import(`../stores/chatProgressStore.ts?fresh=${Date.now()}`))
 })
 afterAll(() => {
   if (HAD) globalScope.localStorage = original
