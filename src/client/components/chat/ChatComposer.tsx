@@ -43,6 +43,8 @@ export interface ChatComposerProps {
   hero?: boolean
   /** Bar above the text; it takes over the option pickers from the bottom row. */
   header?: ReactNode
+  /** Shown first in the bottom row's right-hand buttons, e.g. the collapsed progress ring. */
+  toolbarAccessory?: ReactNode
   placeholder?: string
   autoFocus?: boolean
   /** Text to start with, e.g. a draft kept while the composer was not on screen. */
@@ -115,6 +117,7 @@ export default function ChatComposer({
   transparentBackground = false,
   hero = false,
   header,
+  toolbarAccessory,
   placeholder,
   autoFocus,
   initialText = '',
@@ -806,6 +809,7 @@ export default function ChatComposer({
               </div>
 
               <div className="flex items-center gap-1 md:gap-1.5">
+                {!hero && toolbarAccessory}
                 {!hero && onUploadFiles && (
                   <button
                     type="button"

@@ -37,6 +37,7 @@ import FileTab, { fileTabTitle } from './FileTab'
 import { ExplorerPanel, ExplorerTab } from './ExplorerPanel'
 import { PortsPanel, PortsTab } from './PortsPanel'
 import { PreviewPanel, PreviewTab } from './PreviewPanel'
+import { usePanelVisible } from './dockPanelVisibility'
 import ChatPane from './chat/ChatPane'
 import ChatTab from './chat/ChatTab'
 import { EmptyWorkspacePage, NewSessionPanel, NewSessionTab } from './chat/NewSessionTab'
@@ -108,8 +109,10 @@ function HibernatingPanel({ params, api }: IDockviewPanelProps<TerminalTabParams
 
 function ChatDockPanel({ params, api }: IDockviewPanelProps<ChatTabParams>) {
   const { systemUser, onOpenChat, onChatDeleted, onSwitchChatToTmux } = useWorkspaceActions()
+  // A chat behind another tab keeps its DOM; skipping it makes switching back cheap.
+  const visible = usePanelVisible(api)
   return (
-    <div className="relative h-full">
+    <div className="relative h-full" style={visible ? undefined : { contentVisibility: 'hidden' }}>
       <ChatPane
         chatId={params.chatId}
         systemUser={systemUser}

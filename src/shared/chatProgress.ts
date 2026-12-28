@@ -182,3 +182,39 @@ export function progressCurrent(job: ChatProgressJob): string {
   if (!job.current || job.state === 'done' || job.state === 'cancelled') return ''
   return job.label ? `${job.label}: ${job.current}` : job.current
 }
+
+export interface ChatProgressRingSummary {
+  /** 0-100; null while every live job lacks a total, so the ring spins. 100 once nothing runs. */
+  percent: number | null
+  tone: ChatProgressStatus['tone']
+  /** How many jobs the ring stands for. */
+  count: number
+}
+
+const TONE_RANK: Record<ChatProgressStatus['tone'], number> = {
+  success: 0,
+  normal: 1,
+  warning: 2,
+  danger: 3,
+}
+
+/** One ring for the jobs the bar would show: their mean progress and the state that most needs a look. */
+export function progressRingSummary(
+  jobs: ChatProgressJob[],
+  now: number
+): ChatProgressRingSummary | null {
+  const shown = jobs.filter((job) => isBarProgressJob(job, now))
+  if (shown.length === 0) return null
+  const live = shown.filter((job) => isLiveProgressJob(job, now))
+  const percents = live.flatMap((job) => (job.percent === null ? [] : [job.percent]))
+  let percent: number | null = 100
+  if (live.length > 0) {
+    percent = percents.length > 0 ? percents.reduce((a, b) => a + b, 0) / percents.length : null
+  }
+  let tone: ChatProgressStatus['tone'] = 'success'
+  for (const job of shown) {
+    const next = progressStatus(job, now).tone
+    if (TONE_RANK[next] > TONE_RANK[tone]) tone = next
+  }
+  return { percent, tone, count: shown.length }
+}

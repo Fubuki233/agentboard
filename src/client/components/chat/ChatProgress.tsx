@@ -1,17 +1,20 @@
 /**
  * ChatProgress.tsx - Progress of the chat's long-running scripts (barkeep):
- * rows beside the composer, and the /progress dialog with every detail. Keeps
- * its polling state here so an update does not re-render the whole chat.
+ * rows above the composer (hover one for its details), the ring inside the
+ * composer once the rows are collapsed, and the /progress dialog. Polling state
+ * lives in chatProgressStore, so an update re-renders only these parts.
  */
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useState, type ReactElement } from 'react'
+import { PreviewCard } from '@base-ui/react/preview-card'
 import { Progress } from '@base-ui/react/progress'
-import { XCloseIcon } from '@untitledui-icons/react/line'
+import { ChevronDownIcon, XCloseIcon } from '@untitledui-icons/react/line'
 import {
   formatProgressDuration,
   isBarProgressJob,
   isLiveProgressJob,
   progressAmount,
   progressCurrent,
+  progressRingSummary,
   progressStatus,
   type ChatProgressJob,
   type ChatProgressSnapshot,
@@ -19,6 +22,7 @@ import {
 } from '@shared/chatProgress'
 import { useEscapeToClose } from '../../hooks/useEscapeToClose'
 import { fetchChatProgressApi } from '../../lib/chatApi'
+import { useChatProgressStore } from '../../stores/chatProgressStore'
 
 export type ChatProgressScope = 'session' | 'all'
 
@@ -33,6 +37,16 @@ const FILL_CLASS: Record<ChatProgressStatus['tone'], string> = {
   danger: 'bg-danger',
 }
 
+const STROKE_CLASS: Record<ChatProgressStatus['tone'], string> = {
+  normal: 'text-working',
+  success: 'text-waiting',
+  warning: 'text-approval',
+  danger: 'text-danger',
+}
+
+const RING_RADIUS = 8
+const RING_LENGTH = 2 * Math.PI * RING_RADIUS
+
 function useProgressSnapshot(
   chatId: string,
   systemUser: string,
@@ -40,7 +54,10 @@ function useProgressSnapshot(
   enabled: boolean,
   busy: boolean
 ): { snapshot: ChatProgressSnapshot | null; error: string | null } {
-  const [snapshot, setSnapshot] = useState<ChatProgressSnapshot | null>(null)
+  const shared = scope === 'session'
+  const stored = useChatProgressStore((state) => (shared ? state.snapshots[chatId] : undefined))
+  const [own, setOwn] = useState<ChatProgressSnapshot | null>(null)
+  const snapshot = shared ? stored ?? null : own
   const [error, setError] = useState<string | null>(null)
   const live = snapshot?.jobs.some((job) => isLiveProgressJob(job, snapshot.now)) ?? false
   const intervalMs = busy || live ? ACTIVE_POLL_MS : IDLE_POLL_MS
@@ -55,7 +72,15 @@ function useProgressSnapshot(
       try {
         const next = await fetchChatProgressApi(chatId, systemUser, scope)
         if (disposed) return
-        setSnapshot((prev) => (prev?.jobs.length === 0 && next.jobs.length === 0 ? prev : next))
+        // An empty list again changes nothing on screen, so it is not stored again.
+        if (shared) {
+          const prev = useChatProgressStore.getState().snapshots[chatId]
+          if (!(prev?.jobs.length === 0 && next.jobs.length === 0)) {
+            useChatProgressStore.getState().setSnapshot(chatId, next)
+          }
+        } else {
+          setOwn((prev) => (prev?.jobs.length === 0 && next.jobs.length === 0 ? prev : next))
+        }
         setError(null)
       } catch (err) {
         // What was read before stays on screen; the next poll tries again.
@@ -73,7 +98,7 @@ function useProgressSnapshot(
       clearInterval(timer)
       document.removeEventListener('visibilitychange', onVisible)
     }
-  }, [chatId, systemUser, scope, enabled, intervalMs])
+  }, [chatId, systemUser, scope, shared, enabled, intervalMs])
 
   return { snapshot, error }
 }
@@ -89,6 +114,33 @@ function JobMeter({ job, now, className }: { job: ChatProgressJob; now: number; 
         />
       </Progress.Track>
     </Progress.Root>
+  )
+}
+
+/** Opens a floating card with `children` while the pointer rests on `trigger`; a click still reaches it. */
+function HoverDetails({
+  trigger,
+  align,
+  children,
+}: {
+  trigger: ReactElement
+  align: 'start' | 'end'
+  children: React.ReactNode
+}) {
+  return (
+    <PreviewCard.Root>
+      <PreviewCard.Trigger delay={250} closeDelay={150} render={trigger} />
+      <PreviewCard.Portal>
+        <PreviewCard.Positioner side="top" align={align} sideOffset={8} collisionPadding={12} className="z-50">
+          <PreviewCard.Popup
+            data-testid="chat-progress-preview"
+            className="max-h-[min(60dvh,480px)] w-[340px] max-w-[calc(100vw-24px)] space-y-4 overflow-y-auto overscroll-contain rounded-xl border border-border bg-elevated p-3.5 shadow-2xl"
+          >
+            {children}
+          </PreviewCard.Popup>
+        </PreviewCard.Positioner>
+      </PreviewCard.Portal>
+    </PreviewCard.Root>
   )
 }
 
@@ -110,7 +162,7 @@ function BarRow({
   let right = status.label.split(' ')[0]
   if (live && job.percent === null) right = job.rate === null ? '' : speed
   else if (live) right = job.etaSeconds === null ? '' : `剩${formatProgressDuration(job.etaSeconds)}`
-  return (
+  const row = (
     <button
       type="button"
       onClick={onOpen}
@@ -146,14 +198,21 @@ function BarRow({
       )}
     </button>
   )
+  return (
+    <HoverDetails trigger={row} align="start">
+      <JobDetail job={job} now={now} />
+    </HoverDetails>
+  )
 }
 
 function ProgressBar({
   snapshot,
   onOpen,
+  onCollapse,
 }: {
   snapshot: ChatProgressSnapshot
   onOpen: () => void
+  onCollapse: () => void
 }) {
   const { now } = snapshot
   const jobs = snapshot.jobs.filter((job) => isBarProgressJob(job, now))
@@ -173,7 +232,8 @@ function ProgressBar({
       className="shrink-0 border-t border-border-subtle bg-base px-4 py-1 md:px-10"
       data-testid="chat-progress-bar"
     >
-      <div className="mx-auto w-full max-w-[880px]">
+      <div className="mx-auto flex w-full max-w-[880px] items-start gap-1">
+        <div className="min-w-0 flex-1">
         {shown.map((job) => (
           <BarRow
             key={job.key}
@@ -193,6 +253,17 @@ function ProgressBar({
             {`还有 ${hidden} 个`}
           </button>
         )}
+        </div>
+        <button
+          type="button"
+          onClick={onCollapse}
+          aria-label="收起进度"
+          title="收起"
+          data-testid="chat-progress-collapse"
+          className="flex size-8 shrink-0 items-center justify-center rounded-md text-muted transition-colors hover:bg-hover hover:text-primary md:size-6"
+        >
+          <ChevronDownIcon className="h-4 w-4" />
+        </button>
       </div>
     </div>
   )
@@ -304,6 +375,64 @@ function ProgressDialog({
   )
 }
 
+/** The collapsed bar: one ring in the composer's toolbar. Hover lists every job; a click brings the rows back. */
+export function ChatProgressRing({ chatId }: { chatId: string }) {
+  const collapsed = useChatProgressStore((state) => state.collapsed)
+  const snapshot = useChatProgressStore((state) => state.snapshots[chatId])
+  const summary = snapshot ? progressRingSummary(snapshot.jobs, snapshot.now) : null
+  if (!collapsed || !snapshot || !summary) return null
+  const jobs = snapshot.jobs.filter((job) => isBarProgressJob(job, snapshot.now))
+  const value = summary.percent === null ? null : Math.floor(summary.percent)
+  const ring = (
+    <button
+      type="button"
+      onClick={() => useChatProgressStore.getState().setCollapsed(false)}
+      aria-label="展开进度"
+      data-testid="chat-progress-ring"
+      className="flex size-[44px] shrink-0 items-center justify-center rounded-full transition-colors hover:bg-hover md:size-8"
+    >
+      <span className="relative flex">
+        <Progress.Root value={value} aria-label="长任务进度" className={`flex ${STROKE_CLASS[summary.tone]}`}>
+          <svg
+            viewBox="0 0 20 20"
+            aria-hidden="true"
+            className={`size-5 -rotate-90 ${value === null ? 'animate-spin motion-reduce:animate-none' : ''}`}
+          >
+            <circle cx="10" cy="10" r={RING_RADIUS} fill="none" strokeWidth="2.5" className="stroke-border" />
+            <circle
+              cx="10"
+              cy="10"
+              r={RING_RADIUS}
+              fill="none"
+              stroke="currentColor"
+              strokeWidth="2.5"
+              strokeLinecap="round"
+              strokeDasharray={RING_LENGTH}
+              strokeDashoffset={RING_LENGTH * (1 - (value ?? 25) / 100)}
+              className="transition-[stroke-dashoffset] duration-500 motion-reduce:transition-none"
+            />
+          </svg>
+        </Progress.Root>
+        {summary.count > 1 && (
+          <span
+            data-testid="chat-progress-ring-count"
+            className="absolute -right-2 -top-2 min-w-[14px] rounded-full border border-border bg-elevated px-[3px] text-center text-[10px] leading-[12px] tabular-nums text-secondary"
+          >
+            {summary.count}
+          </span>
+        )}
+      </span>
+    </button>
+  )
+  return (
+    <HoverDetails trigger={ring} align="end">
+      {jobs.map((job) => (
+        <JobDetail key={job.key} job={job} now={snapshot.now} />
+      ))}
+    </HoverDetails>
+  )
+}
+
 export default function ChatProgress({
   chatId,
   systemUser,
@@ -321,11 +450,15 @@ export default function ChatProgress({
 }) {
   const own = useProgressSnapshot(chatId, systemUser, 'session', true, busy || scope === 'session')
   const all = useProgressSnapshot(chatId, systemUser, 'all', scope === 'all', true)
+  const collapsed = useChatProgressStore((state) => state.collapsed)
   const open = useCallback(() => onScopeChange('session'), [onScopeChange])
   const close = useCallback(() => onScopeChange(null), [onScopeChange])
+  const collapse = useCallback(() => useChatProgressStore.getState().setCollapsed(true), [])
   return (
     <>
-      {own.snapshot && <ProgressBar snapshot={own.snapshot} onOpen={open} />}
+      {own.snapshot && !collapsed && (
+        <ProgressBar snapshot={own.snapshot} onOpen={open} onCollapse={collapse} />
+      )}
       {scope && <ProgressDialog scope={scope} {...(scope === 'all' ? all : own)} onClose={close} />}
     </>
   )

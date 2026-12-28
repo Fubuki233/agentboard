@@ -3,7 +3,16 @@
  * and as a full-screen chat surface on mobile. Integrates with Agentboard's
  * FilePanel, ExplorerPanel, voice input, and completion notifications.
  */
-import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  memo,
+  startTransition,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import {
   AlertCircleIcon,
   ArrowDownIcon,
@@ -38,13 +47,14 @@ import { previewUrl } from '../../lib/fileManagerApi'
 import { formatFullTimestamp, formatMessageTime, formatRelativeTime } from '../../utils/time'
 import { uploadNodesFromFiles, uploadToUserUploads } from '../../lib/uploadEntries'
 import { LOCAL_CLI_COMMANDS } from '../../lib/localChatCommands'
+import { firstPaintStart } from '../../lib/chatFirstPaint'
 import { clearComposerSeed, getComposerSeed } from '../../lib/newSessionDraft'
 import { appMenuActions, chatMenuActions, type AppMenu } from '../../lib/sessionMenu'
 import AgentIcon from '../AgentIcon'
 import ImageLightbox from '../ImageLightbox'
 import SessionMenu from '../SessionMenu'
 import ChatBackgroundTasksBar from './ChatBackgroundTasksBar'
-import ChatProgress from './ChatProgress'
+import ChatProgress, { ChatProgressRing } from './ChatProgress'
 import ChatComposer, { isImageAttachment, normalizeOptionGroups, resolveOptionKind } from './ChatComposer'
 import ChatPartsView from './ChatPartsView'
 import ChatWorkingIndicator from './ChatWorkingIndicator'
@@ -440,6 +450,17 @@ export default function ChatPane({
       ),
     [rawMessages]
   )
+  // Opening a chat mounts its newest messages first and the older ones in a later,
+  // interruptible update, so switching chats is not held up by the whole history.
+  const [wholeHistoryChatId, setWholeHistoryChatId] = useState<string | null>(null)
+  const hasMessages = messages.length > 0
+  const mountedMessages =
+    wholeHistoryChatId === chatId ? messages : messages.slice(firstPaintStart(messages))
+  useEffect(() => {
+    if (!hasMessages || wholeHistoryChatId === chatId) return
+    const timer = setTimeout(() => startTransition(() => setWholeHistoryChatId(chatId)), 0)
+    return () => clearTimeout(timer)
+  }, [chatId, hasMessages, wholeHistoryChatId])
   const queuedMessages = detail?.queuedMessages ?? []
   const backgroundTasks = detail?.backgroundTasks ?? []
   const hasActiveBackgroundTasks =
@@ -533,6 +554,12 @@ export default function ChatPane({
       scrollToBottom('auto')
     }
   }, [activeSubagentId, messages.length, liveTurn?.parts])
+
+  // The older messages mount above the newest ones; a view that follows the newest stays there.
+  useLayoutEffect(() => {
+    if (wholeHistoryChatId !== chatId || activeSubagentId || !pinnedToBottomRef.current) return
+    scrollToBottom('auto')
+  }, [wholeHistoryChatId, chatId])
 
   // A message can reach the chat through the stream before its own request returns.
   const outgoing = useMemo(() => {
@@ -1415,22 +1442,24 @@ export default function ChatPane({
             </div>
           )}
 
-          {messages.map((message) => {
+          {mountedMessages.map((message) => {
             if (message.role === 'user') {
               return (
-                <UserMessageBubble
-                  key={message.id}
-                  message={message}
-                  onOpenFile={handleOpenFile}
-                  getAttachmentPreviewUrl={getAttachmentPreviewUrl}
-                  onPreviewImage={setLightboxImage}
-                />
+                <div key={message.id} data-chat-message-id={message.id}>
+                  <UserMessageBubble
+                    message={message}
+                    onOpenFile={handleOpenFile}
+                    getAttachmentPreviewUrl={getAttachmentPreviewUrl}
+                    onPreviewImage={setLightboxImage}
+                  />
+                </div>
               )
             }
             if (message.role === 'system') {
               return (
                 <div
                   key={message.id}
+                  data-chat-message-id={message.id}
                   className="flex items-center gap-3 text-xs text-muted"
                 >
                   <span className="h-px flex-1 bg-border-subtle" />
@@ -1440,15 +1469,16 @@ export default function ChatPane({
               )
             }
             return (
-              <AssistantMessageRow
-                key={message.id}
-                message={message}
-                agentId={chat.agentId as AgentType}
-                agentName={agentName}
-                onOpenFile={handleOpenFile}
-                resolveImageUrl={resolveMarkdownImageUrl}
-                onImageOpen={handleOpenMarkdownImage}
-              />
+              <div key={message.id} data-chat-message-id={message.id}>
+                <AssistantMessageRow
+                  message={message}
+                  agentId={chat.agentId as AgentType}
+                  agentName={agentName}
+                  onOpenFile={handleOpenFile}
+                  resolveImageUrl={resolveMarkdownImageUrl}
+                  onImageOpen={handleOpenMarkdownImage}
+                />
+              </div>
             )
           })}
 
@@ -1553,6 +1583,7 @@ export default function ChatPane({
         transparentBackground={isEmpty}
         initialText={getComposerSeed(chatId)}
         onTextChange={() => clearComposerSeed(chatId)}
+        toolbarAccessory={isClaudeChat ? <ChatProgressRing chatId={chatId} /> : undefined}
         onSend={handleSend}
         onUploadFiles={handleUploadFiles}
         getAttachmentPreviewUrl={getAttachmentPreviewUrl}
