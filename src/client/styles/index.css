@@ -822,6 +822,12 @@ body {
   opacity: 0.65;
 }
 
+/* A chat tab behind another keeps its DOM; dockview hides it with inline visibility,
+   and skipping its style and layout meanwhile makes switching back cheap. */
+.dv-render-overlay[style*='visibility: hidden'] > .dv-react-part > [data-chat-dock-panel] {
+  content-visibility: hidden;
+}
+
 .ab-pane-dim {
   background: var(--pane-dim);
   inset: 0;

@@ -4,8 +4,9 @@
  * each chat's latest progress snapshot (memory only).
  */
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
+import { createJSONStorage, persist } from 'zustand/middleware'
 import type { ChatProgressSnapshot } from '@shared/chatProgress'
+import { safeStorage } from '../utils/storage'
 
 interface ChatProgressState {
   collapsed: boolean
@@ -25,6 +26,7 @@ export const useChatProgressStore = create<ChatProgressState>()(
     }),
     {
       name: 'agentboard-chat-progress',
+      storage: createJSONStorage(() => safeStorage),
       partialize: (state) => ({ collapsed: state.collapsed }),
     }
   )

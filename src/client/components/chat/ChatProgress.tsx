@@ -416,7 +416,7 @@ export function ChatProgressRing({ chatId }: { chatId: string }) {
         {summary.count > 1 && (
           <span
             data-testid="chat-progress-ring-count"
-            className="absolute -right-2 -top-2 min-w-[14px] rounded-full border border-border bg-elevated px-[3px] text-center text-[10px] leading-[12px] tabular-nums text-secondary"
+            className="absolute -right-2.5 -top-2.5 min-w-[12px] rounded-full bg-surface px-[3px] text-center text-[9px] font-medium leading-[12px] tabular-nums text-secondary"
           >
             {summary.count}
           </span>
