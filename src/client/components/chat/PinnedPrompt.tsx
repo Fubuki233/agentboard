@@ -9,10 +9,11 @@ import type { ChatMessage } from '@shared/acp'
 import { pinnedPromptId, promptText, type PromptPlace } from '../../lib/pinnedPrompt'
 import { usePinnedPromptStore } from '../../stores/pinnedPromptStore'
 
-// Reaching far below the list leaves "above" as the only way to stop intersecting, so a
-// prompt that jumps past the visible area in one frame is still reported.
-const ABOVE_MARGIN = '0px 0px 1000000px 0px'
-const VISIBLE_MARGIN = '0px'
+// Under a prompt's last line come the bubble's edge and the time: with only those left at
+// the top, the text is gone. Reaching far below the list leaves "above" as the only way to
+// stop intersecting, so a prompt that jumps past the list in one frame is still reported.
+const ABOVE_MARGIN = '-40px 0px 1000000px 0px'
+const VISIBLE_MARGIN = '-40px 0px 0px 0px'
 
 function usePinnedPromptId(scrollRef: RefObject<HTMLElement | null>, order: string[]): string | null {
   const [pinnedId, setPinnedId] = useState<string | null>(null)

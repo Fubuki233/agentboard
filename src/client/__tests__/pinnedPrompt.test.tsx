@@ -77,8 +77,8 @@ interface FakeEl {
   dataset: { chatMessageId: string }
 }
 
-const COLLAPSE_MARGIN = '0px 0px 1000000px 0px'
-const VISIBLE_MARGIN = '0px'
+const COLLAPSE_MARGIN = '-40px 0px 1000000px 0px'
+const VISIBLE_MARGIN = '-40px 0px 0px 0px'
 
 class FakeIntersectionObserver {
   static instances: FakeIntersectionObserver[] = []
