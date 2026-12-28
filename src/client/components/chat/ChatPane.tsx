@@ -55,6 +55,7 @@ import ImageLightbox from '../ImageLightbox'
 import SessionMenu from '../SessionMenu'
 import ChatBackgroundTasksBar from './ChatBackgroundTasksBar'
 import ChatProgress, { ChatProgressRing } from './ChatProgress'
+import PinnedPrompt from './PinnedPrompt'
 import ChatComposer, { isImageAttachment, normalizeOptionGroups, resolveOptionKind } from './ChatComposer'
 import ChatPartsView from './ChatPartsView'
 import ChatWorkingIndicator from './ChatWorkingIndicator'
@@ -1369,6 +1370,8 @@ export default function ChatPane({
           isEmpty ? 'md:justify-center md:pb-12' : ''
         }`}
       >
+      {!isEmpty && <PinnedPrompt key={`prompt-${chatId}`} scrollRef={scrollRef} messages={mountedMessages} />}
+
       {/* Messages */}
       <div
         ref={scrollRef}
