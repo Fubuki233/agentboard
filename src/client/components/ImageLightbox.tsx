@@ -453,7 +453,7 @@ export default function ImageLightbox({
 
   const node = (
     <div
-      className="fixed inset-0 z-[120] flex flex-col bg-black/92 backdrop-blur-sm"
+      className="fixed inset-0 z-[120] flex flex-col bg-black/92"
       role="dialog"
       aria-modal="true"
       aria-label={ariaLabel || `图片预览 ${title || alt}`}

@@ -349,7 +349,7 @@ export default function FileManagerModal({
 
   return (
     <div
-      className="fixed inset-0 z-[70] flex items-stretch justify-center bg-black/65 p-0 backdrop-blur-sm sm:items-center sm:p-2 md:p-5"
+      className="fixed inset-0 z-[70] flex items-stretch justify-center bg-black/65 p-0 sm:items-center sm:p-2 md:p-5"
       role="dialog"
       aria-modal="true"
       aria-labelledby="file-manager-title"

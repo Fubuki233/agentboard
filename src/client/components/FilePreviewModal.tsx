@@ -17,7 +17,7 @@ export default function FilePreviewModal(props: FilePreviewModalProps) {
   const drag = useDraggableDialog<HTMLDivElement>()
   return (
     <div
-      className="fixed inset-0 z-[90] flex items-stretch justify-center bg-black/70 p-0 backdrop-blur-sm sm:items-center sm:p-2 md:p-6"
+      className="fixed inset-0 z-[90] flex items-stretch justify-center bg-black/70 p-0 sm:items-center sm:p-2 md:p-6"
       role="dialog"
       aria-modal="true"
       aria-labelledby="file-preview-title"

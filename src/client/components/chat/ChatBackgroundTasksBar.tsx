@@ -365,7 +365,7 @@ export default function ChatBackgroundTasksBar({
 
       {inspectTaskId && inspectedTask && (
         <div
-          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4 backdrop-blur-[2px]"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/65 p-4"
           onClick={() => setInspectTaskId(null)}
           data-testid="chat-task-inspector-modal"
         >
