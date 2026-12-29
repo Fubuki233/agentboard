@@ -52,6 +52,7 @@ mock.module(stylesPath, () => ({}))
 
 globalAny.localStorage = createStorage()
 globalAny.document = {
+  addEventListener: () => {},
   documentElement: {
     lang: '',
     classList: { add: () => {} },

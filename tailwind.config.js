@@ -67,6 +67,15 @@ export default {
       typography: {
         chat: chatProse,
       },
+      // Endless animations move in steps of an eighth of a second, all at the same moment
+      // (lib/animationBeat.ts). Smooth ones have the window drawn again 60 times a second for
+      // as long as any agent works, which slower graphics cards cannot keep up with.
+      animation: {
+        spin: 'spin 1s steps(8) infinite',
+        // For the icon of eight equal spokes, which an eighth of a turn leaves unchanged.
+        'spin-spokes': 'spin 3s steps(24) infinite',
+        pulse: 'pulse 2s steps(8) infinite',
+      },
       colors: {
         base: 'var(--bg-base)',
         elevated: 'var(--bg-elevated)',

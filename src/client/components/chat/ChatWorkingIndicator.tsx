@@ -28,7 +28,7 @@ export default function ChatWorkingIndicator({ startedAt }: { startedAt?: number
 
   return (
     <div className="flex items-center gap-2 py-1 text-[15px]" data-testid="chat-working">
-      <Loading02Icon aria-hidden="true" className="h-4 w-4 shrink-0 animate-spin text-muted" />
+      <Loading02Icon aria-hidden="true" className="h-4 w-4 shrink-0 animate-spin-spokes text-muted" />
       <Shimmer as="span">工作中</Shimmer>
       {startedAt ? (
         <span className="text-[13px] tabular-nums text-muted">{formatElapsed(now - startedAt)}</span>

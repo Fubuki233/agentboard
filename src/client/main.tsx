@@ -2,6 +2,7 @@ import React from 'react'
 import { createRoot } from 'react-dom/client'
 import AuthGate from './components/AuthGate'
 import ErrorBoundary from './components/ErrorBoundary'
+import { keepAnimationsInStep } from './lib/animationBeat'
 import { clientLog } from './utils/clientLog'
 import './styles/index.css'
 import '@xterm/xterm/css/xterm.css'
@@ -51,6 +52,8 @@ if (typeof window !== 'undefined' && typeof window.addEventListener === 'functio
     })
   })
 }
+
+keepAnimationsInStep()
 
 // Add class for iOS safe area handling
 if (isIOSDevice()) {

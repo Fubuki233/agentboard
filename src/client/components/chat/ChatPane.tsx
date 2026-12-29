@@ -172,7 +172,7 @@ const UserMessageBubble = memo(function UserMessageBubble({
   const deliveryMark =
     delivery === 'sending' ? (
       <span role="status" aria-label="发送中" className="shrink-0 self-center text-muted">
-        <Loading02Icon aria-hidden="true" className="h-4 w-4 animate-spin" />
+        <Loading02Icon aria-hidden="true" className="h-4 w-4 animate-spin-spokes" />
       </span>
     ) : delivery === 'failed' ? (
       <button
