@@ -773,11 +773,11 @@ body {
   --dv-tabs-and-actions-container-font-size: 12px;
   --dv-activegroup-visiblepanel-tab-background-color: var(--terminal-bg);
   --dv-activegroup-visiblepanel-tab-color: var(--text-primary);
-  --dv-activegroup-hiddenpanel-tab-background-color: var(--tab);
+  --dv-activegroup-hiddenpanel-tab-background-color: transparent;
   --dv-activegroup-hiddenpanel-tab-color: var(--text-secondary);
   --dv-inactivegroup-visiblepanel-tab-background-color: var(--terminal-bg);
   --dv-inactivegroup-visiblepanel-tab-color: var(--text-primary);
-  --dv-inactivegroup-hiddenpanel-tab-background-color: var(--tab);
+  --dv-inactivegroup-hiddenpanel-tab-background-color: transparent;
   --dv-inactivegroup-hiddenpanel-tab-color: var(--text-secondary);
   --dv-tab-divider-color: transparent;
   --dv-separator-border: transparent;
@@ -789,15 +789,20 @@ body {
   --dv-background-color: var(--bg-base);
 }
 
-/* The handles reach past the gap, so a near miss still grabs. Only the middle lights up. */
+/* Panes touch, and the one-pixel gap between them shows this line. */
+.dockview-theme-agentboard .dv-split-view-container {
+  background: var(--pane-border);
+}
+
+/* The handles reach past the line, so a near miss still grabs. Only the middle lights up. */
 .dockview-theme-agentboard .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash {
-  transform: translateX(-5px);
-  width: 14px;
+  transform: translateX(-3px);
+  width: 10px;
 }
 
 .dockview-theme-agentboard .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash {
-  height: 14px;
-  transform: translateY(-5px);
+  height: 10px;
+  transform: translateY(-3px);
 }
 
 .dockview-theme-agentboard .dv-split-view-container > .dv-sash-container > .dv-sash::after {
@@ -809,11 +814,11 @@ body {
 }
 
 .dockview-theme-agentboard .dv-split-view-container.dv-horizontal > .dv-sash-container > .dv-sash::after {
-  inset: 0 5px;
+  inset: 0 4px;
 }
 
 .dockview-theme-agentboard .dv-split-view-container.dv-vertical > .dv-sash-container > .dv-sash::after {
-  inset: 5px 0;
+  inset: 4px 0;
 }
 
 .dockview-theme-agentboard .dv-split-view-container > .dv-sash-container > .dv-sash:hover::after,
@@ -821,10 +826,24 @@ body {
   opacity: 1;
 }
 
+/* The line under the tabs runs on from the one under the sidebar's title. The shown tab
+   covers it, being part of what is below. */
+.dockview-theme-agentboard .dv-tabs-and-actions-container {
+  box-shadow: inset 0 -1px 0 var(--pane-border);
+}
+
+/* Frames that point a pane out are drawn over its content, which lies in an overlay (z 1)
+   above the panes. Raising the pane itself would hide its terminal instead. */
 .dockview-theme-agentboard .dv-groupview {
-  border: 1px solid var(--pane-border);
-  border-radius: 8px;
-  overflow: hidden;
+  position: relative;
+}
+
+.dockview-theme-agentboard .dv-groupview::after {
+  content: "";
+  inset: 0;
+  pointer-events: none;
+  position: absolute;
+  z-index: 2;
 }
 
 /* Focus is shown by dimming the other panes, with one thin line on the focused tab. */
@@ -860,20 +879,17 @@ body {
 }
 
 @keyframes ab-pane-flash {
-  0%, 50%, 100% { box-shadow: 0 0 0 0 transparent; }
-  25%, 75% { box-shadow: 0 0 0 3px var(--accent), 0 0 18px 4px var(--accent); }
+  0%, 50%, 100% { box-shadow: inset 0 0 0 0 transparent; }
+  25%, 75% { box-shadow: inset 0 0 0 3px var(--accent), inset 0 0 18px 4px var(--accent); }
 }
 
-.dockview-theme-agentboard .dv-groupview.ab-pane-flash {
-  /* No z-index here: terminals are drawn in an overlay above the panes, and raising
-     a pane would hide its terminal for as long as the animation runs. */
+.dockview-theme-agentboard .dv-groupview.ab-pane-flash::after {
   animation: ab-pane-flash 1.2s ease-in-out;
 }
 
 /* A session finished. Green says done; the yellow flash above says "it is here". */
 @keyframes ab-pane-done {
-  0%, 100% { box-shadow: 0 0 0 0 transparent; }
-  50% { box-shadow: 0 0 0 3px var(--waiting), 0 0 18px 4px var(--waiting); }
+  50% { box-shadow: inset 0 0 0 3px var(--waiting), inset 0 0 18px 4px var(--waiting); }
 }
 
 @keyframes ab-tab-done {
@@ -881,15 +897,15 @@ body {
   50% { filter: brightness(1.7); }
 }
 
-.dockview-theme-agentboard .dv-groupview.ab-pane-done {
-  border: 2px solid var(--waiting);
+.dockview-theme-agentboard .dv-groupview.ab-pane-done::after {
+  box-shadow: inset 0 0 0 2px var(--waiting);
 }
 
-.dockview-theme-agentboard .dv-groupview.ab-pane-done-pulse {
+.dockview-theme-agentboard .dv-groupview.ab-pane-done-pulse::after {
   animation: ab-pane-done 0.6s ease-in-out 3;
 }
 
-.dockview-theme-agentboard .dv-groupview.ab-pane-done-once {
+.dockview-theme-agentboard .dv-groupview.ab-pane-done-once::after {
   animation: ab-pane-done 0.6s ease-in-out 1;
 }
 
@@ -903,17 +919,17 @@ body {
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dockview-theme-agentboard .dv-groupview.ab-pane-done-pulse,
-  .dockview-theme-agentboard .dv-groupview.ab-pane-done-once,
+  .dockview-theme-agentboard .dv-groupview.ab-pane-done-pulse::after,
+  .dockview-theme-agentboard .dv-groupview.ab-pane-done-once::after,
   .dockview-theme-agentboard .dv-tab:has(.ab-tab-pulse) {
     animation: none;
   }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  .dockview-theme-agentboard .dv-groupview.ab-pane-flash {
+  .dockview-theme-agentboard .dv-groupview.ab-pane-flash::after {
     animation: none;
-    box-shadow: 0 0 0 3px var(--accent);
+    box-shadow: inset 0 0 0 3px var(--accent);
   }
 }
 

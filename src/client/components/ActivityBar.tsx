@@ -102,7 +102,7 @@ export default function ActivityBar({
     <nav
       aria-label={t('workspace.activity.label')}
       data-testid="activity-bar"
-      className="flex h-full w-[56px] shrink-0 flex-col border-r border-border bg-sidebar md:w-[48px] md:pt-[4px]"
+      className="flex h-full w-[56px] shrink-0 flex-col border-r border-border bg-sidebar md:w-[48px] md:pb-[8px] md:pt-[4px]"
     >
       <Item icon={MessageSquare01Icon} {...viewProps('sessions')}>
         {attentionCount > 0 && (

@@ -10,7 +10,6 @@ import {
   ChevronDownIcon,
   ChevronUpIcon,
   PlusIcon,
-  TerminalIcon,
   Trash01Icon,
   XCloseIcon,
 } from '@untitledui-icons/react/line'
@@ -146,13 +145,13 @@ export default function BottomTerminalPanel({
     <section
       data-testid="bottom-terminal-panel"
       aria-label="底部终端栏"
-      className="flex shrink-0 flex-col border-t border-border bg-base"
+      className="relative flex shrink-0 flex-col border-t border-border bg-base"
       style={{
         height: bottomTerminalMaximized ? '70%' : bottomTerminalHeight,
         maxHeight: '85%',
       }}
     >
-      {/* Top drag-to-resize handle */}
+      {/* The top border is the handle; it reaches a little past the line on both sides. */}
       <div
         role="separator"
         aria-orientation="horizontal"
@@ -164,19 +163,16 @@ export default function BottomTerminalPanel({
           if (bottomTerminalMaximized) toggleBottomTerminalMaximized()
           setBottomTerminalHeight(DEFAULT_BOTTOM_TERMINAL_HEIGHT)
         }}
-        className="h-1.5 w-full shrink-0 cursor-row-resize bg-transparent transition-colors hover:bg-accent/40 active:bg-accent/60"
+        className="absolute inset-x-0 top-[-4px] z-10 h-[7px] cursor-row-resize bg-transparent transition-colors hover:bg-accent/40 active:bg-accent/60"
       />
 
       {/* VS Code-style panel header bar */}
-      <div className="flex h-9 shrink-0 items-center gap-1.5 border-b border-border bg-surface px-2">
-        <div className="flex shrink-0 items-center gap-1.5 pr-1 text-xs font-medium text-secondary">
-          <TerminalIcon className="h-3.5 w-3.5 text-muted" />
-          <span>终端</span>
-        </div>
+      <div className="flex h-[36px] shrink-0 items-center gap-[12px] border-b border-border bg-surface pl-[12px] pr-[8px]">
+        <span className="shrink-0 text-[12px] font-medium text-secondary">终端</span>
 
         {/* Docked terminal tabs */}
         <div
-          className="flex min-w-0 flex-1 items-center gap-1 overflow-x-auto"
+          className="flex min-w-0 flex-1 items-center gap-[4px] overflow-x-auto"
           role="tablist"
           aria-label="底部终端标签"
         >
@@ -194,7 +190,7 @@ export default function BottomTerminalPanel({
                 onAuxClick={(event) => {
                   if (event.button === 1) closeBottomTerminal(session.id)
                 }}
-                className={`group flex h-7 max-w-[200px] shrink-0 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors ${
+                className={`group flex h-[26px] max-w-[200px] shrink-0 items-center gap-[6px] rounded-[6px] border px-[9px] text-[12px] transition-colors ${
                   isActive
                     ? 'border-border bg-elevated text-primary'
                     : 'border-transparent bg-transparent text-secondary hover:bg-hover hover:text-primary'
@@ -203,11 +199,11 @@ export default function BottomTerminalPanel({
                 <button
                   type="button"
                   onClick={() => setActiveBottomTerminal(session.id)}
-                  className="flex min-w-0 flex-1 items-center gap-1.5 text-left"
+                  className="flex min-w-0 flex-1 items-center gap-[7px] text-left"
                   title={`${displayName}${leaf ? ` (${leaf})` : ''}`}
                 >
                   <StatusGlyph column={getBoardColumn(session.status, isUnread, session.backgroundOnly)} />
-                  <span className="truncate font-medium">{displayName}</span>
+                  <span className="truncate">{displayName}</span>
                 </button>
                 <button
                   type="button"
@@ -218,9 +214,9 @@ export default function BottomTerminalPanel({
                     event.stopPropagation()
                     closeBottomTerminal(session.id)
                   }}
-                  className="flex h-4 w-4 shrink-0 items-center justify-center rounded text-muted opacity-70 transition-colors hover:bg-hover hover:text-primary hover:opacity-100"
+                  className="flex size-[16px] shrink-0 items-center justify-center rounded text-muted transition-colors hover:bg-hover hover:text-primary"
                 >
-                  <XCloseIcon className="h-3 w-3" />
+                  <XCloseIcon width={12} height={12} />
                 </button>
               </div>
             )
@@ -228,16 +224,16 @@ export default function BottomTerminalPanel({
         </div>
 
         {/* Panel right-side actions */}
-        <div className="flex shrink-0 items-center gap-0.5">
+        <div className="flex shrink-0 items-center gap-[6px]">
           <button
             type="button"
             data-testid="bottom-terminal-new"
             onClick={onNewTerminal}
             aria-label="新建终端"
             title="新建终端"
-            className="flex h-7 w-7 items-center justify-center rounded-md text-secondary transition-colors hover:bg-hover hover:text-primary"
+            className="flex size-[28px] items-center justify-center rounded-[6px] text-secondary transition-colors hover:bg-hover hover:text-primary"
           >
-            <PlusIcon className="h-3.5 w-3.5" />
+            <PlusIcon width={14} height={14} />
           </button>
 
           {activeSession && onMoveToTab && (
@@ -247,9 +243,9 @@ export default function BottomTerminalPanel({
               onClick={() => onMoveToTab(activeSession.id)}
               aria-label="移到独立标签页"
               title="移到独立标签页"
-              className="flex h-7 w-7 items-center justify-center rounded-md text-secondary transition-colors hover:bg-hover hover:text-primary"
+              className="flex size-[28px] items-center justify-center rounded-[6px] text-secondary transition-colors hover:bg-hover hover:text-primary"
             >
-              <ArrowUpRightIcon className="h-3.5 w-3.5" />
+              <ArrowUpRightIcon width={14} height={14} />
             </button>
           )}
 
@@ -260,9 +256,9 @@ export default function BottomTerminalPanel({
               onClick={() => onKillSession(activeSession.id, 'terminal_confirm_modal')}
               aria-label="结束当前终端"
               title="结束当前终端"
-              className="flex h-7 w-7 items-center justify-center rounded-md text-secondary transition-colors hover:bg-danger/10 hover:text-danger"
+              className="flex size-[28px] items-center justify-center rounded-[6px] text-secondary transition-colors hover:bg-danger/10 hover:text-danger"
             >
-              <Trash01Icon className="h-3.5 w-3.5" />
+              <Trash01Icon width={14} height={14} />
             </button>
           )}
 
@@ -272,12 +268,12 @@ export default function BottomTerminalPanel({
             onClick={toggleBottomTerminalMaximized}
             aria-label={bottomTerminalMaximized ? '还原终端栏高度' : '最大化终端栏'}
             title={bottomTerminalMaximized ? '还原终端栏高度' : '最大化终端栏'}
-            className="flex h-7 w-7 items-center justify-center rounded-md text-secondary transition-colors hover:bg-hover hover:text-primary"
+            className="flex size-[28px] items-center justify-center rounded-[6px] text-secondary transition-colors hover:bg-hover hover:text-primary"
           >
             {bottomTerminalMaximized ? (
-              <ChevronDownIcon className="h-3.5 w-3.5" />
+              <ChevronDownIcon width={14} height={14} />
             ) : (
-              <ChevronUpIcon className="h-3.5 w-3.5" />
+              <ChevronUpIcon width={14} height={14} />
             )}
           </button>
 
@@ -287,9 +283,9 @@ export default function BottomTerminalPanel({
             onClick={() => setBottomTerminalOpen(false)}
             aria-label="隐藏终端栏"
             title="隐藏终端栏 (Ctrl+`)"
-            className="flex h-7 w-7 items-center justify-center rounded-md text-secondary transition-colors hover:bg-hover hover:text-primary"
+            className="flex size-[28px] items-center justify-center rounded-[6px] text-secondary transition-colors hover:bg-hover hover:text-primary"
           >
-            <XCloseIcon className="h-3.5 w-3.5" />
+            <XCloseIcon width={14} height={14} />
           </button>
         </div>
       </div>
@@ -314,7 +310,7 @@ export default function BottomTerminalPanel({
               onClick={onNewTerminal}
               className="inline-flex items-center gap-1.5 rounded-md border border-border bg-elevated px-3 py-1.5 text-xs font-medium text-primary transition-colors hover:bg-hover"
             >
-              <PlusIcon className="h-3.5 w-3.5" />
+              <PlusIcon width={14} height={14} />
               <span>新建终端</span>
             </button>
           </div>

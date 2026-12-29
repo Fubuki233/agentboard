@@ -238,7 +238,7 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
   const containerRef = useRef<HTMLDivElement>(null)
   const [compass] = useState(createDockCompass)
   const theme = useMemo<DockviewTheme>(
-    () => ({ name: 'agentboard', className: 'dockview-theme-agentboard', colorScheme, gap: 8 }),
+    () => ({ name: 'agentboard', className: 'dockview-theme-agentboard', colorScheme, gap: 1 }),
     [colorScheme]
   )
 
@@ -580,7 +580,7 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
 
   return (
     <WorkspaceContext.Provider value={actions}>
-      <div ref={containerRef} className="relative min-h-0 min-w-0 flex-1 bg-base p-1.5" data-testid="terminal-workspace">
+      <div ref={containerRef} className="relative min-h-0 min-w-0 flex-1 bg-base" data-testid="terminal-workspace">
         <DockviewReact
           theme={theme}
           components={COMPONENTS}

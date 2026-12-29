@@ -9,13 +9,15 @@ import type { ManagedFileKind } from '@shared/types'
 import { startPathDrag } from '../../lib/sessionDrag'
 import { hasOsFiles, osFileDropEffect } from '../../lib/uploadEntries'
 import { FileIcon } from './FileIcon'
-import { INDENT, type ExplorerItem } from './useExplorerTree'
+import { INDENT, TOUCH_ROW_HEIGHT, type ExplorerItem } from './useExplorerTree'
 
 export { hasOsFiles, osFileDropEffect }
 
-const PADDING = 8
+/** Fingers get wider steps along with the taller rows. */
+const steps = (height: number) => (height === TOUCH_ROW_HEIGHT ? { padding: 10, indent: 14 } : { padding: 8, indent: INDENT })
 
-function IndentGuides({ level }: { level: number }) {
+function IndentGuides({ level, height }: { level: number; height: number }) {
+  const { padding, indent } = steps(height)
   return (
     <>
       {Array.from({ length: level }, (_, depth) => (
@@ -23,7 +25,7 @@ function IndentGuides({ level }: { level: number }) {
           key={depth}
           aria-hidden="true"
           className="pointer-events-none absolute inset-y-0 w-px bg-border"
-          style={{ left: PADDING + depth * INDENT + 7 }}
+          style={{ left: padding + depth * indent + 7 }}
         />
       ))}
     </>
@@ -32,6 +34,7 @@ function IndentGuides({ level }: { level: number }) {
 
 interface RowFrameProps {
   level: number
+  height: number
   kind: ManagedFileKind
   open: boolean
   name: string
@@ -39,13 +42,13 @@ interface RowFrameProps {
 }
 
 /** Shared layout for tree rows and the new-entry row. */
-export function RowFrame({ level, kind, open, name, children }: RowFrameProps) {
+export function RowFrame({ level, height, kind, open, name, children }: RowFrameProps) {
   return (
     <>
-      <IndentGuides level={level} />
-      <span className="flex h-4 w-4 shrink-0 items-center justify-center text-muted">
+      <IndentGuides level={level} height={height} />
+      <span className="flex size-[14px] shrink-0 items-center justify-center text-muted">
         {kind === 'directory' && (
-          <ChevronRightIcon width={14} height={14} className={`transition-transform ${open ? 'rotate-90' : ''}`} />
+          <ChevronRightIcon width={13} height={13} className={`transition-transform ${open ? 'rotate-90' : ''}`} />
         )}
       </span>
       <FileIcon name={name} kind={kind} open={open} />
@@ -55,7 +58,8 @@ export function RowFrame({ level, kind, open, name, children }: RowFrameProps) {
 }
 
 export function rowStyle(level: number, height: number) {
-  return { height, paddingLeft: PADDING + level * INDENT }
+  const { padding, indent } = steps(height)
+  return { height, paddingLeft: padding + level * indent }
 }
 
 interface ExplorerRowProps {
@@ -91,10 +95,10 @@ export function ExplorerRow({
   const dropProps = folder ? props : item.getParent()?.getProps() ?? props
   const open = folder && item.isExpanded()
   const tone = dropTarget
-    ? 'bg-accent/15'
+    ? 'bg-accent/15 text-primary'
     : selected
-      ? 'bg-hover group-focus-within:bg-accent/25'
-      : 'hover:bg-hover'
+      ? 'bg-hover text-primary'
+      : 'text-secondary hover:bg-hover hover:text-primary'
 
   return (
     <div
@@ -130,12 +134,12 @@ export function ExplorerRow({
         // Keyboard shortcuts act on the tree's focused item; keep it in step with DOM focus.
         if (event.target === event.currentTarget && !item.isFocused()) item.setFocused()
       }}
-      className={`relative flex cursor-pointer select-none items-center gap-1 pr-2 text-[14px] text-primary md:text-[13px] outline-none focus:outline focus:outline-1 focus:-outline-offset-1 focus:outline-accent/70 ${tone} ${
+      className={`relative flex cursor-pointer select-none items-center gap-[6px] pr-[8px] text-[14px] outline-none focus-visible:outline focus-visible:outline-1 focus-visible:-outline-offset-1 focus-visible:outline-accent/70 md:text-[13px] ${tone} ${
         cut ? 'opacity-50' : ''
       }`}
       style={rowStyle(item.getItemMeta().level, height)}
     >
-      <RowFrame level={item.getItemMeta().level} kind={entry.kind} open={open} name={entry.name}>
+      <RowFrame level={item.getItemMeta().level} height={height} kind={entry.kind} open={open} name={entry.name}>
         {renameInput ?? <span className="min-w-0 truncate">{entry.name}</span>}
       </RowFrame>
     </div>

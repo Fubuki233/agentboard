@@ -20,7 +20,7 @@ export function FileIcon({ name, kind, open = false }: FileIconProps) {
       draggable={false}
       width={16}
       height={16}
-      className="h-4 w-4 shrink-0"
+      className="size-[18px] shrink-0 md:size-[16px]"
     />
   )
 }

@@ -1144,13 +1144,13 @@ export default function ChatPane({
     >
       {/* Header */}
       <header
-        className={`flex min-h-[56px] shrink-0 items-center justify-between border-b px-[4px] md:h-11 md:gap-2 md:min-h-0 md:px-3 ${
+        className={`flex min-h-[56px] shrink-0 items-center justify-between border-b px-[4px] md:h-[42px] md:min-h-0 md:gap-[10px] md:px-[12px] ${
           isEmpty
-            ? 'border-transparent bg-transparent md:border-border-subtle/50'
+            ? 'border-transparent bg-transparent md:border-border'
             : 'border-border-subtle/50 bg-base md:border-border'
         }`}
       >
-        <div className="flex min-w-0 flex-1 items-center md:gap-2">
+        <div className="flex min-w-0 flex-1 items-center md:gap-[10px]">
           {mobileHeaderLeft}
 
           {/* Mobile top-bar trigger: Agent icon + session title (+ subtle model subtitle) */}
@@ -1185,7 +1185,7 @@ export default function ChatPane({
                 {chat.title}
               </div>
               <div className="mt-[2px] flex items-center gap-[4px] text-[11px] leading-tight text-muted">
-                {currentModelLabel && <span className="truncate">{currentModelLabel}</span>}
+                <span className="truncate">{currentModelLabel || agentName}</span>
                 <ChevronDownIcon
                   className={`h-[12px] w-[12px] shrink-0 transition-transform duration-150 ${
                     mobileModelSheetOpen ? 'rotate-180' : ''
@@ -1200,9 +1200,9 @@ export default function ChatPane({
             type="button"
             onClick={handleOpenWorkspaceFiles}
             title={chat.cwd}
-            className="hidden shrink-0 items-center gap-1.5 rounded-md border border-border bg-elevated px-2 py-1 text-xs text-secondary transition-colors hover:bg-hover hover:text-primary md:inline-flex"
+            className="hidden h-[24px] shrink-0 items-center gap-[6px] rounded-[6px] border border-border bg-elevated px-[8px] text-secondary transition-colors hover:bg-hover hover:text-primary md:inline-flex"
           >
-            <FolderIcon className="h-3.5 w-3.5 text-muted" />
+            <FolderIcon width={13} height={13} className="text-muted" />
             <span className="max-w-[140px] truncate font-mono text-[11px]">{basename(chat.cwd)}</span>
           </button>
 
@@ -1221,7 +1221,7 @@ export default function ChatPane({
             />
           ) : (
             <h2
-              className="hidden min-w-0 truncate text-sm font-medium text-primary md:block"
+              className="hidden min-w-0 truncate text-[13px] font-medium text-primary md:block"
               title={chat.title}
             >
               {chat.title}
@@ -1272,7 +1272,7 @@ export default function ChatPane({
           )}
         </div>
 
-        <div className="relative flex shrink-0 items-center md:gap-1.5">
+        <div className="relative flex shrink-0 items-center md:gap-[10px]">
           {mobileHeaderRight}
           {onToggleBottomTerminal && (
             <button
@@ -1285,8 +1285,8 @@ export default function ChatPane({
               <TerminalIcon width={22} height={22} />
             </button>
           )}
-          <span className="hidden items-center gap-1.5 rounded-md border border-border-subtle bg-elevated px-2 py-1 text-xs text-secondary md:inline-flex">
-            <AgentIcon agentType={chat.agentId as AgentType} className="h-3.5 w-3.5" />
+          <span className="hidden h-[24px] items-center gap-[6px] rounded-[6px] bg-elevated px-[8px] text-[11px] text-secondary md:inline-flex">
+            <AgentIcon agentType={chat.agentId as AgentType} className="size-[12px]" />
             <span>{agentName}</span>
           </span>
 
@@ -1294,9 +1294,9 @@ export default function ChatPane({
             type="button"
             onClick={() => setMenuOpen((v) => !v)}
             aria-label="更多会话操作"
-            className="flex size-[44px] items-center justify-center rounded-full text-secondary hover:bg-hover hover:text-primary md:size-7 md:rounded-md"
+            className="flex size-[44px] items-center justify-center rounded-full text-secondary hover:bg-hover hover:text-primary md:size-[26px] md:rounded-[6px]"
           >
-            <DotsHorizontalIcon className="size-[20px] md:h-4 md:w-4" />
+            <DotsHorizontalIcon className="size-[20px] md:size-[15px]" />
           </button>
 
           {menuOpen && (

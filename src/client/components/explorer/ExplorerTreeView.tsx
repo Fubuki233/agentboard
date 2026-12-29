@@ -221,8 +221,8 @@ export function ExplorerTreeView({ explorer }: { explorer: Explorer }) {
       {rows.slice(start, end).map((row) => {
         if (row.type === 'create' && edit?.mode === 'create') {
           return (
-            <div key="create" className="relative flex items-center gap-1 pr-2" style={rowStyle(row.level, rowHeight)}>
-              <RowFrame level={row.level} kind={edit.kind} open={false} name={draftName || 'file'}>
+            <div key="create" className="relative flex items-center gap-[6px] pr-[8px]" style={rowStyle(row.level, rowHeight)}>
+              <RowFrame level={row.level} height={rowHeight} kind={edit.kind} open={false} name={draftName || 'file'}>
                 <InlineNameInput
                   initial=""
                   kind={edit.kind}
