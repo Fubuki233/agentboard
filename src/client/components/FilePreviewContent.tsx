@@ -1,12 +1,13 @@
-// FilePreviewContent.tsx - A file's preview with its header: text in Monaco, Markdown,
-// images, PDF. Shown in a floating dialog (FilePreviewModal) or a workspace tab.
+// FilePreviewContent.tsx - A file's preview: text in Monaco, Markdown, images, PDF. Shown
+// in a floating dialog (FilePreviewModal) or a workspace tab.
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type HTMLAttributes, type MouseEvent } from 'react'
+import { createPortal } from 'react-dom'
 import { describeFilePreview, isHtmlFileName, isMarkdownFileName } from '@shared/filePreview'
 import { useAppTranslation } from '../i18n/useAppTranslation'
-import { DownloadIcon, FileIcon, FolderIcon, XCloseIcon } from './LocalIcons'
+import { FileIcon } from './LocalIcons'
 import ImageLightbox, { ZoomableImageCanvas } from './ImageLightbox'
 import MarkdownDocumentContent from './MarkdownDocumentContent'
-import FilePathInput from './FilePathInput'
+import { FileDialogHeader, FileTabActions, type FileViewSwitch } from './FilePreviewActions'
 import { appPath } from '../lib/basePath'
 import { startDownload } from '../stores/downloadStore'
 
@@ -31,8 +32,10 @@ export interface FilePreviewContentProps {
   /** Pointer handlers that let a floating dialog be dragged by this header. */
   headerProps?: HTMLAttributes<HTMLDivElement>
   dragging?: boolean
-  /** In a tab the header sits under the tab row, so it skips the mobile safe-area inset. */
+  /** A tab has no header: its name is on the tab, and its buttons go into actionsSlot. */
   variant?: 'dialog' | 'tab'
+  /** The place in the tab bar for a tab's buttons, null while the tab is not on show. */
+  actionsSlot?: HTMLElement | null
   /** Called with a path the user typed into the header path field. */
   onOpenPath?: (value: string) => Promise<string | null> | void
   /** Called when the requested path resolves to a folder instead of a file. */
@@ -123,6 +126,7 @@ export default function FilePreviewContent({
   headerProps,
   dragging = false,
   variant = 'dialog',
+  actionsSlot = null,
   onOpenPath,
   onOpenDirectory,
   onShowInFileManager,
@@ -287,133 +291,49 @@ export default function FilePreviewContent({
     void startDownload({ sessionId, systemUser }, resolvedPath ?? path, resolvedName).catch(() => {})
   }
 
+  const reloadPage = () => {
+    setLoading(true)
+    setError(null)
+    setHtmlReloadKey((key) => key + 1)
+  }
+  let view: FileViewSwitch | null = null
+  if (markdown) {
+    view = {
+      kind: 'markdown',
+      isSource: markdownView === 'source',
+      onChange: (isSource) => setMarkdownView(isSource ? 'source' : 'reader'),
+    }
+  } else if (html) {
+    view = {
+      kind: 'html',
+      isSource: htmlView === 'source',
+      onChange: (isSource) => setHtmlView(isSource ? 'source' : 'preview'),
+      pageUrl: renderUrl || undefined,
+      onReload: htmlView === 'preview' && resolvedPath ? reloadPage : undefined,
+    }
+  }
+  const actions = {
+    name: resolvedName,
+    downloadUrl,
+    onDownload: handleDownloadClick,
+    onShowInFileManager: onShowInFileManager && (() => onShowInFileManager(resolvedPath ?? path)),
+    view,
+  }
+
   return (
     <>
-        <div
-          className={variant === 'tab'
-            ? 'flex shrink-0 items-center gap-2 border-b border-border px-3 py-2'
-            : `flex shrink-0 items-center gap-2 border-b border-border px-3 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] sm:cursor-grab sm:touch-none sm:gap-3 md:px-4 md:py-3 ${dragging ? 'select-none sm:cursor-grabbing' : ''}`}
-          data-testid="file-preview-drag-handle"
-          {...headerProps}
-        >
-          <FileIcon width={17} height={17} className="text-accent" aria-hidden="true" />
-          <div className="min-w-0 flex-1">
-            <h2 id="file-preview-title" className="truncate text-sm font-semibold text-primary" title={resolvedName}>
-              {resolvedName}
-            </h2>
-            <FilePathInput
-              className="-ml-1"
-              value={`${resolvedPath ?? path}${line ? `:${line}${column ? `:${column}` : ''}` : ''}`}
-              onSubmit={onOpenPath}
-              ariaLabel={t('files.pathInput')}
-              title={resolvedPath ?? path}
-              testId="resolved-file-path"
-            />
-          </div>
-          {onShowInFileManager && (
-            <button
-              type="button"
-              className="btn flex h-9 items-center gap-1.5 px-2.5"
-              data-testid="show-in-file-manager"
-              onClick={() => onShowInFileManager(resolvedPath ?? path)}
-            >
-              <FolderIcon width={14} height={14} />
-              <span className="hidden sm:inline">{t('files.showInManager')}</span>
-            </button>
-          )}
-          <a
-            className="btn btn-primary flex h-9 items-center gap-1.5 px-2.5"
-            href={downloadUrl}
-            download={resolvedName}
-            aria-label={`${t('files.download')} ${resolvedName}`}
-            onClick={handleDownloadClick}
-          >
-            <DownloadIcon width={14} height={14} />
-            <span>{t('files.download')}</span>
-          </a>
-          {onClose && (
-            <button type="button" className="btn h-9 w-9 p-0" onClick={onClose} aria-label={t('common.close')}>
-              <XCloseIcon width={16} height={16} />
-            </button>
-          )}
-        </div>
-
-        {markdown && (
-          <div
-            className="flex shrink-0 items-center justify-end border-b border-border bg-surface/40 px-3 py-2 md:px-4"
-            role="toolbar"
-            aria-label={t('files.markdownView')}
-          >
-            <div className="flex rounded-md border border-border bg-base p-0.5">
-              <button
-                type="button"
-                className={`rounded px-3 py-1 text-xs transition-colors ${markdownView === 'reader' ? 'bg-accent text-accent-foreground' : 'text-muted hover:text-primary'}`}
-                onClick={() => setMarkdownView('reader')}
-                aria-pressed={markdownView === 'reader'}
-              >
-                {t('files.reader')}
-              </button>
-              <button
-                type="button"
-                className={`rounded px-3 py-1 text-xs transition-colors ${markdownView === 'source' ? 'bg-accent text-accent-foreground' : 'text-muted hover:text-primary'}`}
-                onClick={() => setMarkdownView('source')}
-                aria-pressed={markdownView === 'source'}
-              >
-                {t('files.source')}
-              </button>
-            </div>
-          </div>
-        )}
-
-        {html && (
-          <div
-            className="flex shrink-0 items-center justify-end gap-2 border-b border-border bg-surface/40 px-3 py-2 md:px-4"
-            role="toolbar"
-            aria-label={t('files.htmlView')}
-          >
-            {htmlView === 'preview' && resolvedPath && (
-              <button
-                type="button"
-                className="btn h-7 px-2.5 text-xs"
-                onClick={() => {
-                  setLoading(true)
-                  setError(null)
-                  setHtmlReloadKey((key) => key + 1)
-                }}
-              >
-                {t('files.reload')}
-              </button>
-            )}
-            {renderUrl && (
-              <a
-                className="btn flex h-7 items-center px-2.5 text-xs"
-                href={renderUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                data-testid="html-open-new-tab"
-              >
-                {t('files.openInNewTab')}
-              </a>
-            )}
-            <div className="flex rounded-md border border-border bg-base p-0.5">
-              <button
-                type="button"
-                className={`rounded px-3 py-1 text-xs transition-colors ${htmlView === 'preview' ? 'bg-accent text-accent-foreground' : 'text-muted hover:text-primary'}`}
-                onClick={() => setHtmlView('preview')}
-                aria-pressed={htmlView === 'preview'}
-              >
-                {t('files.preview')}
-              </button>
-              <button
-                type="button"
-                className={`rounded px-3 py-1 text-xs transition-colors ${htmlView === 'source' ? 'bg-accent text-accent-foreground' : 'text-muted hover:text-primary'}`}
-                onClick={() => setHtmlView('source')}
-                aria-pressed={htmlView === 'source'}
-              >
-                {t('files.source')}
-              </button>
-            </div>
-          </div>
+        {variant === 'dialog' ? (
+          <FileDialogHeader
+            {...actions}
+            location={`${resolvedPath ?? path}${line ? `:${line}${column ? `:${column}` : ''}` : ''}`}
+            path={resolvedPath ?? path}
+            onOpenPath={onOpenPath}
+            onClose={onClose}
+            dragProps={headerProps}
+            dragging={dragging}
+          />
+        ) : (
+          actionsSlot && createPortal(<FileTabActions {...actions} />, actionsSlot)
         )}
 
         <div className={`relative min-h-0 min-w-0 flex-1 bg-base/70 ${sourceEditorVisible || htmlPreviewVisible ? 'overflow-hidden' : 'mobile-scroll-y overflow-auto'}`}>

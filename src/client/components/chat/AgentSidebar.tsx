@@ -128,13 +128,13 @@ const DEFAULT_GROUP_VISIBLE = 5
 
 /** The hit area is larger than the visible button on phones. */
 const scopeButtonClass = (pressed: boolean) =>
-  `group flex size-[44px] shrink-0 items-center max-[374px]:w-[38px] justify-center transition-colors md:size-8 ${
+  `group flex size-[44px] shrink-0 items-center max-[374px]:w-[38px] justify-center transition-colors md:size-[28px] ${
     pressed ? 'text-primary' : 'text-secondary hover:text-primary'
   }`
 const scopeIconClass = (pressed: boolean) =>
-  `flex size-[34px] items-center justify-center rounded-[8px] md:size-full md:rounded-md ${pressed ? 'bg-sidebar-selected' : 'group-hover:bg-hover'}`
+  `flex size-[34px] items-center justify-center rounded-[8px] md:size-full md:rounded-[6px] ${pressed ? 'bg-sidebar-selected' : 'group-hover:bg-hover'}`
 /** Rows that only name something: folded groups, ended and hibernating sessions. */
-const quietRowClass = 'flex min-h-[44px] w-full items-center rounded-lg text-left md:min-h-0'
+const quietRowClass = 'flex min-h-[44px] w-full items-center rounded-[8px] text-left md:min-h-0'
 
 function ChatSidebarRow({
   chat,
@@ -186,7 +186,7 @@ function ChatSidebarRow({
 
   return (
     <div
-      className={`session-row group relative flex min-h-[44px] items-center gap-2 rounded-[8px] px-[10px] text-[15px] transition-colors md:min-h-0 md:rounded-lg md:px-2.5 md:py-2 ${
+      className={`session-row group relative flex min-h-[44px] items-center gap-2 rounded-[8px] px-[10px] text-[15px] transition-colors md:min-h-[32px] md:gap-[8px] md:py-[4px] md:text-[13px] ${
         active
           ? 'bg-sidebar-selected text-primary'
           : isUnread
@@ -205,10 +205,10 @@ function ChatSidebarRow({
       <button
         type="button"
         onClick={onSelect}
-        className="flex min-w-0 flex-1 items-center gap-[10px] self-stretch text-left md:gap-2.5 md:self-auto"
+        className="flex min-w-0 flex-1 items-center gap-[10px] self-stretch text-left md:gap-[8px] md:self-auto"
       >
-        <span className="relative flex h-5 w-5 shrink-0 items-center justify-center">
-          <AgentIcon agentType={chat.agentId as AgentType} className="h-4 w-4 text-muted" />
+        <span className="relative flex size-[18px] shrink-0 items-center justify-center md:size-[16px]">
+          <AgentIcon agentType={chat.agentId as AgentType} className="size-[16px] text-muted md:size-[14px]" />
           <span
             className={`absolute -bottom-0.5 -right-0.5 rounded-full ring-1 ring-base ${
               chatColumn !== 'idle' ? 'h-2 w-2' : 'h-1.5 w-1.5'
@@ -233,12 +233,12 @@ function ChatSidebarRow({
               if (e.key === 'Enter') void handleRename()
               if (e.key === 'Escape') setRenaming(false)
             }}
-            className="h-6 min-w-0 flex-1 rounded border border-border bg-base px-1.5 text-[14px] text-primary focus:border-secondary focus:outline-none"
+            className="h-6 min-w-0 flex-1 rounded border border-border bg-base px-1.5 text-[14px] text-primary focus:border-secondary focus:outline-none md:h-[22px] md:text-[13px]"
           />
         ) : (
           <div className="min-w-0 flex-1">
             <div
-              className={`truncate leading-6 ${
+              className={`truncate leading-6 md:leading-[20px] ${
                 active ? 'font-medium text-primary' : 'font-normal text-secondary group-hover:text-primary'
               }`}
             >
@@ -258,7 +258,7 @@ function ChatSidebarRow({
       )}
 
       {!menuOpen && ageLabel && (
-        <span className="shrink-0 text-[12px] tabular-nums text-muted md:text-[13px] md:group-hover:hidden">
+        <span className="shrink-0 text-[12px] tabular-nums text-muted md:group-hover:hidden">
           {ageLabel}
         </span>
       )}
@@ -383,7 +383,7 @@ function TerminalSidebarRow({
 
   return (
     <div
-      className={`session-row group relative flex min-h-[44px] items-center gap-2 rounded-[8px] px-[10px] text-[15px] transition-colors md:min-h-0 md:rounded-lg md:px-2.5 md:py-2 ${
+      className={`session-row group relative flex min-h-[44px] items-center gap-2 rounded-[8px] px-[10px] text-[15px] transition-colors md:min-h-[32px] md:gap-[8px] md:py-[4px] md:text-[13px] ${
         active
           ? 'bg-sidebar-selected text-primary'
           : isUnread
@@ -398,13 +398,13 @@ function TerminalSidebarRow({
       <button
         type="button"
         onClick={onSelect}
-        className="flex min-w-0 flex-1 items-center gap-[10px] self-stretch text-left md:gap-2.5 md:self-auto"
+        className="flex min-w-0 flex-1 items-center gap-[10px] self-stretch text-left md:gap-[8px] md:self-auto"
       >
-        <span className="relative flex h-5 w-5 shrink-0 items-center justify-center">
+        <span className="relative flex size-[18px] shrink-0 items-center justify-center md:size-[16px]">
           {session.agentType ? (
-            <AgentIcon agentType={session.agentType} command={session.command} className="h-4 w-4 text-muted" />
+            <AgentIcon agentType={session.agentType} command={session.command} className="size-[16px] text-muted md:size-[14px]" />
           ) : (
-            <TerminalIcon className="h-4 w-4 text-muted" />
+            <TerminalIcon className="size-[16px] text-muted md:size-[14px]" />
           )}
           <span
             className={`absolute -bottom-0.5 -right-0.5 h-1.5 w-1.5 rounded-full ring-1 ring-base ${statusDot}`}
@@ -426,12 +426,12 @@ function TerminalSidebarRow({
               if (e.key === 'Enter') handleRenameSubmit()
               if (e.key === 'Escape') setRenaming(false)
             }}
-            className="h-6 min-w-0 flex-1 rounded border border-border bg-base px-1.5 text-[14px] text-primary focus:border-secondary focus:outline-none"
+            className="h-6 min-w-0 flex-1 rounded border border-border bg-base px-1.5 text-[14px] text-primary focus:border-secondary focus:outline-none md:h-[22px] md:text-[13px]"
           />
         ) : (
           <div className="min-w-0 flex-1">
             <div
-              className={`truncate leading-6 ${
+              className={`truncate leading-6 md:leading-[20px] ${
                 active ? 'font-medium text-primary' : 'font-normal text-secondary group-hover:text-primary'
               }`}
             >
@@ -447,9 +447,9 @@ function TerminalSidebarRow({
       </button>
 
       {!menuOpen && (
-        <span className="flex shrink-0 items-center gap-1.5 md:group-hover:hidden">
+        <span className="flex shrink-0 items-center gap-1.5 md:gap-[8px] md:group-hover:hidden">
           <span className="font-mono text-[11px] text-muted">tmux</span>
-          {ageLabel && <span className="text-[12px] tabular-nums text-muted md:text-[13px]">{ageLabel}</span>}
+          {ageLabel && <span className="text-[12px] tabular-nums text-muted">{ageLabel}</span>}
         </span>
       )}
 
@@ -671,20 +671,20 @@ export default function AgentSidebar({
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden" data-testid="agent-sidebar">
       {/* New chat (phones have it below the list), quiet search and scope strip */}
-      <div className="shrink-0 pl-[16px] pr-[6px] md:space-y-2 md:px-3 md:pb-2 md:pt-[10px]">
+      <div className="shrink-0 pl-[16px] pr-[6px] md:space-y-[8px] md:px-[12px] md:pb-[6px] md:pt-[10px]">
         <button
           type="button"
           onClick={onNewChat}
           data-testid="sidebar-new-chat"
-          className="hidden h-[34px] w-full items-center justify-start gap-2.5 rounded-lg border border-border bg-surface px-3 text-[14px] font-normal text-primary transition-colors hover:bg-hover md:flex"
+          className="hidden h-[34px] w-full items-center justify-start gap-[10px] rounded-[8px] border border-border bg-surface px-[12px] text-[13px] font-normal text-primary transition-colors hover:bg-hover md:flex"
         >
-          <PlusIcon className="h-4 w-4 shrink-0 text-secondary" />
+          <PlusIcon className="size-[16px] shrink-0 text-secondary" />
           <span>新建聊天</span>
         </button>
 
-        <div className="flex items-center md:gap-1">
+        <div className="flex items-center md:gap-[2px]">
           <div className="relative min-w-0 flex-1">
-            <SearchSmIcon className="pointer-events-none absolute left-0 top-1/2 h-[17px] w-[17px] -translate-y-1/2 text-muted md:left-2.5 md:h-3.5 md:w-3.5" />
+            <SearchSmIcon className="pointer-events-none absolute left-0 top-1/2 h-[17px] w-[17px] -translate-y-1/2 text-muted md:left-[8px] md:h-[14px] md:w-[14px]" />
             <input
               type="text"
               value={query}
@@ -692,7 +692,7 @@ export default function AgentSidebar({
               placeholder="搜索"
               aria-label="搜索聊天或终端"
               data-testid="sidebar-search"
-              className={`h-[44px] w-full rounded-lg border border-transparent bg-transparent pl-[25px] text-[15px] text-primary placeholder:text-muted transition-colors focus:outline-none md:h-8 md:pl-8 md:text-[14px] md:hover:bg-hover md:focus:border-border md:focus:bg-surface ${query ? 'pr-7' : ''}`}
+              className={`h-[44px] w-full rounded-lg border border-transparent bg-transparent pl-[25px] text-[15px] text-primary placeholder:text-muted transition-colors focus:outline-none md:h-[30px] md:pl-[30px] md:text-[13px] md:hover:bg-hover md:focus:border-border md:focus:bg-surface ${query ? 'pr-7' : ''}`}
             />
             {query && (
               <button
@@ -723,7 +723,7 @@ export default function AgentSidebar({
               className={scopeButtonClass(scope === id)}
             >
               <span className={scopeIconClass(scope === id)}>
-                <Icon className="h-[18px] w-[18px]" />
+                <Icon className="size-[18px] md:size-[16px]" />
               </span>
             </button>
           ))}
@@ -736,14 +736,14 @@ export default function AgentSidebar({
             className={scopeButtonClass(false)}
           >
             <span className={scopeIconClass(false)}>
-              {groupBy === 'project' ? <FolderIcon className="h-[18px] w-[18px]" /> : <ClockIcon className="h-[18px] w-[18px]" />}
+              {groupBy === 'project' ? <FolderIcon className="size-[18px] md:size-[16px]" /> : <ClockIcon className="size-[18px] md:size-[16px]" />}
             </span>
           </button>
         </div>
       </div>
 
       {/* Unified scrollable body */}
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-[8px] md:px-2.5 md:py-1.5" data-testid="sidebar-merged-list">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-y-contain px-[8px] md:px-[10px] md:pb-[10px] md:pt-[6px]" data-testid="sidebar-merged-list">
         {error && (
           <div className="mb-2 rounded-md border border-danger/30 bg-danger/10 px-2.5 py-1.5 text-[13px] text-danger">
             {error}
@@ -761,11 +761,11 @@ export default function AgentSidebar({
             {normalizedQuery ? '无匹配会话' : '暂无会话'}
           </div>
         ) : (
-          <div className="md:space-y-4" data-testid={scope !== 'terminal' ? 'sidebar-chat-section' : undefined}>
+          <div className="md:space-y-[14px]" data-testid={scope !== 'terminal' ? 'sidebar-chat-section' : undefined}>
             {pinnedEntries.length > 0 && (
               <div>
-                <div className="px-2.5 text-[13px] font-medium leading-[44px] text-muted md:mb-1 md:leading-normal">置顶</div>
-                <div className="md:space-y-0.5">{pinnedEntries.map((entry) => renderEntry(entry, false))}</div>
+                <div className="px-[10px] text-[13px] font-medium leading-[44px] text-muted md:mb-[2px] md:text-[12px] md:leading-[28px]">置顶</div>
+                <div className="md:space-y-[2px]">{pinnedEntries.map((entry) => renderEntry(entry, false))}</div>
               </div>
             )}
 
@@ -797,24 +797,24 @@ export default function AgentSidebar({
                       onClick={() =>
                         setCollapsedProjects((prev) => ({ ...prev, [group.key]: !prev[group.key] }))
                       }
-                      className={`${quietRowClass} gap-[8px] pl-[8px] pr-[10px] text-[13px] font-medium text-muted transition-colors hover:bg-hover hover:text-primary md:mb-1 md:gap-1.5 md:rounded-md md:px-2.5 md:py-1`}
+                      className={`${quietRowClass} gap-[8px] pl-[8px] pr-[10px] text-[13px] font-medium text-muted transition-colors hover:bg-hover hover:text-primary md:mb-[2px] md:h-[28px] md:gap-[6px] md:text-[12px]`}
                     >
                       {isCollapsed ? (
-                        <ChevronRightIcon className="h-[14px] w-[14px] shrink-0 md:h-3 md:w-3" />
+                        <ChevronRightIcon className="size-[14px] shrink-0 md:size-[12px]" />
                       ) : (
-                        <ChevronDownIcon className="h-[14px] w-[14px] shrink-0 md:h-3 md:w-3" />
+                        <ChevronDownIcon className="size-[14px] shrink-0 md:size-[12px]" />
                       )}
-                      <FolderIcon className="h-[16px] w-[16px] shrink-0 text-muted md:h-3.5 md:w-3.5" />
+                      <FolderIcon className="size-[16px] shrink-0 text-muted md:size-[14px]" />
                       <span className="min-w-0 flex-1 truncate">{group.label}</span>
                       <span className="font-mono text-[12px] tabular-nums text-muted">{group.items.length}</span>
                     </button>
                   ) : (
-                    <div className="px-2.5 text-[13px] font-medium leading-[44px] text-muted md:mb-1 md:leading-normal">
+                    <div className="px-[10px] text-[13px] font-medium leading-[44px] text-muted md:mb-[2px] md:text-[12px] md:leading-[28px]">
                       {group.label}
                     </div>
                   )}
                   {!isCollapsed && (
-                    <div className="md:space-y-0.5">
+                    <div className="md:space-y-[2px]">
                       {visibleItems.map((entry) => renderEntry(entry, isProjectGroup))}
                       {hiddenCount > 0 && (
                         <button
@@ -825,9 +825,9 @@ export default function AgentSidebar({
                           data-testid={`sidebar-group-more-${group.key}`}
                           aria-label={`展开其余 ${hiddenCount} 条`}
                           title={`展开其余 ${hiddenCount} 条`}
-                          className={`${quietRowClass} gap-[10px] pl-[12px] pr-[10px] text-[13px] tabular-nums text-muted transition-colors hover:bg-hover hover:text-primary md:gap-1.5 md:px-2.5 md:py-1.5`}
+                          className={`${quietRowClass} gap-[10px] pl-[12px] pr-[10px] text-[13px] tabular-nums text-muted transition-colors hover:bg-hover hover:text-primary md:h-[28px] md:gap-[6px] md:pl-[10px] md:text-[12px]`}
                         >
-                          <ChevronDownDoubleIcon className="h-4 w-4" />
+                          <ChevronDownDoubleIcon className="size-[15px]" />
                           <span>{hiddenCount}</span>
                         </button>
                       )}
@@ -841,24 +841,24 @@ export default function AgentSidebar({
 
         {/* Collapsible Hibernating Sessions */}
         {hibernatingSessions.length > 0 && scope !== 'chat' && (
-          <div className="border-t border-border-subtle md:mt-4 md:pt-2.5">
+          <div className="border-t border-border md:mt-[14px] md:pt-[8px]">
             <button
               type="button"
               onClick={() => setShowHibernating((v) => !v)}
-              className={`${quietRowClass} justify-between pl-[8px] pr-[10px] text-[13px] font-medium text-muted transition-colors hover:bg-hover hover:text-primary md:rounded-md md:px-2.5 md:py-1.5`}
+              className={`${quietRowClass} justify-between pl-[8px] pr-[10px] text-[13px] font-medium text-muted transition-colors hover:bg-hover hover:text-primary md:h-[28px] md:text-[12px]`}
             >
-              <span className="flex items-center gap-1.5">
+              <span className="flex items-center gap-[6px]">
                 {showHibernating ? (
-                  <ChevronDownIcon className="h-3.5 w-3.5" />
+                  <ChevronDownIcon className="size-[13px]" />
                 ) : (
-                  <ChevronRightIcon className="h-3.5 w-3.5" />
+                  <ChevronRightIcon className="size-[13px]" />
                 )}
                 <span>休眠会话</span>
               </span>
               <span className="font-mono text-[12px] tabular-nums">{hibernatingSessions.length}</span>
             </button>
             {showHibernating && (
-              <div className="mt-0.5 space-y-0.5">
+              <div className="md:mt-[2px] md:space-y-[2px]">
                 {hibernatingSessions.map((session) => {
                   const active = !selectedChatId && selectedHibernatingSessionId === session.sessionId
                   return (
@@ -866,11 +866,11 @@ export default function AgentSidebar({
                       key={session.sessionId}
                       type="button"
                       onClick={() => onSelectHibernating(session.sessionId)}
-                      className={`${quietRowClass} gap-2 px-2.5 text-[14px] transition-colors md:py-1.5 ${
+                      className={`${quietRowClass} gap-[8px] px-[10px] text-[14px] transition-colors md:h-[32px] md:text-[13px] ${
                         active ? 'bg-sidebar-selected font-medium text-primary' : 'text-secondary hover:bg-hover hover:text-primary'
                       }`}
                     >
-                      <AgentIcon agentType={session.agentType} className="h-3.5 w-3.5 shrink-0 text-muted" />
+                      <AgentIcon agentType={session.agentType} className="size-[14px] shrink-0 text-muted" />
                       <span className="min-w-0 flex-1 truncate">
                         {session.displayName || basename(session.projectPath)}
                       </span>
@@ -885,17 +885,17 @@ export default function AgentSidebar({
         {/* Collapsible Unified History (archived ACP chats + ended tmux sessions) */}
         {((scope !== 'terminal' && archivedChats.length > 0) ||
           (scope !== 'chat' && historySessions.length > 0)) && (
-          <div className="border-t border-border-subtle md:mt-2.5 md:pt-2.5" data-testid="sidebar-history-section">
+          <div className="border-t border-border md:mt-[14px] md:pt-[8px]" data-testid="sidebar-history-section">
             <button
               type="button"
               onClick={() => setShowHistory((v) => !v)}
-              className={`${quietRowClass} justify-between pl-[8px] pr-[10px] text-[13px] font-medium text-muted transition-colors hover:bg-hover hover:text-primary md:rounded-md md:px-2.5 md:py-1.5`}
+              className={`${quietRowClass} justify-between pl-[8px] pr-[10px] text-[13px] font-medium text-muted transition-colors hover:bg-hover hover:text-primary md:h-[28px] md:text-[12px]`}
             >
-              <span className="flex items-center gap-1.5">
+              <span className="flex items-center gap-[6px]">
                 {showHistory ? (
-                  <ChevronDownIcon className="h-3.5 w-3.5" />
+                  <ChevronDownIcon className="size-[13px]" />
                 ) : (
-                  <ChevronRightIcon className="h-3.5 w-3.5" />
+                  <ChevronRightIcon className="size-[13px]" />
                 )}
                 <span>历史记录</span>
               </span>
@@ -905,16 +905,16 @@ export default function AgentSidebar({
               </span>
             </button>
             {showHistory && (
-              <div className="mt-0.5 space-y-0.5">
+              <div className="md:mt-[2px] md:space-y-[2px]">
                 {scope !== 'terminal' &&
                   archivedChats.slice(0, 20).map((chat) => (
                     <button
                       key={`hist-chat-${chat.id}`}
                       type="button"
                       onClick={() => handleRestoreArchivedChat(chat)}
-                      className={`${quietRowClass} gap-2 px-2.5 text-[14px] text-secondary transition-colors hover:bg-hover hover:text-primary md:py-1.5`}
+                      className={`${quietRowClass} gap-[8px] px-[10px] text-[14px] text-secondary transition-colors hover:bg-hover hover:text-primary md:h-[32px] md:text-[13px]`}
                     >
-                      <AgentIcon agentType={chat.agentId as AgentType} className="h-3.5 w-3.5 shrink-0 text-muted" />
+                      <AgentIcon agentType={chat.agentId as AgentType} className="size-[14px] shrink-0 text-muted" />
                       <span className="min-w-0 flex-1 truncate">{chat.title}</span>
                     </button>
                   ))}
@@ -924,9 +924,9 @@ export default function AgentSidebar({
                       key={session.sessionId}
                       type="button"
                       onClick={() => onResumeSession(session.sessionId)}
-                      className={`${quietRowClass} gap-2 px-2.5 text-[14px] text-secondary transition-colors hover:bg-hover hover:text-primary md:py-1.5`}
+                      className={`${quietRowClass} gap-[8px] px-[10px] text-[14px] text-secondary transition-colors hover:bg-hover hover:text-primary md:h-[32px] md:text-[13px]`}
                     >
-                      <AgentIcon agentType={session.agentType} className="h-3.5 w-3.5 shrink-0 text-muted" />
+                      <AgentIcon agentType={session.agentType} className="size-[14px] shrink-0 text-muted" />
                       <span className="min-w-0 flex-1 truncate">
                         {session.displayName || basename(session.projectPath)}
                       </span>

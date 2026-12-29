@@ -869,6 +869,11 @@ body {
   z-index: 40;
 }
 
+/* The tab on show is told apart by weight too. */
+.dockview-theme-agentboard .dv-active-tab .ab-tab-name {
+  font-weight: 500;
+}
+
 .ab-tab-close {
   color: var(--text-primary);
 }

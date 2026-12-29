@@ -31,6 +31,7 @@ import TerminalPane from './TerminalPane'
 import TerminalTab from './TerminalTab'
 import NewTabButton from './NewTabButton'
 import HibernatingSessionView from './HibernatingSessionView'
+import FileActionsSlot from './FileActionsSlot'
 import FilePanel from './FilePanel'
 import FileTab, { fileTabTitle } from './FileTab'
 import { PreviewPanel, PreviewTab } from './PreviewPanel'
@@ -586,6 +587,7 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
           components={COMPONENTS}
           tabComponents={TAB_COMPONENTS}
           leftHeaderActionsComponent={NewTabButton}
+          rightHeaderActionsComponent={FileActionsSlot}
           watermarkComponent={EmptyWorkspacePage}
           defaultRenderer="always"
           dropPositionResolver={compass.resolver}

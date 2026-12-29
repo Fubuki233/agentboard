@@ -25,7 +25,7 @@ import 'monaco-editor/languages/definitions/swift/register.js'
 import 'monaco-editor/languages/definitions/typescript/register.js'
 import 'monaco-editor/languages/definitions/xml/register.js'
 import 'monaco-editor/languages/definitions/yaml/register.js'
-import { useThemeStore } from '../stores/themeStore'
+import { terminalThemes, useThemeStore } from '../stores/themeStore'
 
 type MonacoWorkerScope = typeof self & {
   MonacoEnvironment?: {
@@ -61,6 +61,14 @@ function languageForPath(filePath: string): string | undefined {
 // allows one model per URI, so each preview gets its own instance query.
 let previewInstances = 0
 
+// Dark code sits on the workspace's background; Monaco's light theme is white like it already.
+monaco.editor.defineTheme('agentboard-dark', {
+  base: 'vs-dark',
+  inherit: true,
+  rules: [],
+  colors: { 'editor.background': terminalThemes.dark.background },
+})
+
 export default function MonacoFilePreview({
   value,
   filePath,
@@ -83,7 +91,6 @@ export default function MonacoFilePreview({
     )
     const editor = monaco.editor.create(container, {
       model,
-      theme: theme === 'dark' ? 'vs-dark' : 'vs',
       readOnly: true,
       domReadOnly: true,
       ariaLabel,
@@ -93,11 +100,11 @@ export default function MonacoFilePreview({
       minimap: { enabled: false },
       fontFamily: 'JetBrains Mono Variable, JetBrains Mono, monospace',
       fontSize: 13,
-      lineHeight: 20,
+      lineHeight: 21,
       lineNumbersMinChars: 3,
       renderWhitespace: 'selection',
-      renderLineHighlight: line ? 'all' : 'line',
-      padding: { top: 12, bottom: 12 },
+      renderLineHighlight: line ? 'all' : 'none',
+      padding: { top: 14, bottom: 14 },
     })
     editorRef.current = editor
 
@@ -125,7 +132,7 @@ export default function MonacoFilePreview({
   }, [ariaLabel, column, filePath, line, value])
 
   useEffect(() => {
-    monaco.editor.setTheme(theme === 'dark' ? 'vs-dark' : 'vs')
+    monaco.editor.setTheme(theme === 'dark' ? 'agentboard-dark' : 'vs')
   }, [theme])
 
   return (

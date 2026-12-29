@@ -37,8 +37,8 @@ export default function ChatTab({ params, api, containerApi }: IDockviewPanelHea
 
   return (
     <div
-      className={`group flex h-full max-w-[200px] items-center gap-1.5 px-2 text-xs transition-colors ${
-        isUnread ? 'bg-waiting/15 text-waiting' : 'text-primary'
+      className={`group flex h-full max-w-[200px] items-center gap-[7px] pl-[12px] pr-[6px] text-[12px] transition-colors ${
+        isUnread ? 'bg-waiting/15 text-waiting' : ''
       }`}
       onDoubleClick={() => {
         if (params.preview) pin()
@@ -50,7 +50,7 @@ export default function ChatTab({ params, api, containerApi }: IDockviewPanelHea
       title={chat ? `${title} (${chat.cwd})` : title}
       data-testid={`chat-tab-${params.chatId}`}
     >
-      <AgentIcon agentType={agentType} className="h-3.5 w-3.5 shrink-0 text-secondary" />
+      <AgentIcon agentType={agentType} className="size-[13px] shrink-0" />
       {renameValue !== null ? (
         <input
           autoFocus
@@ -71,7 +71,7 @@ export default function ChatTab({ params, api, containerApi }: IDockviewPanelHea
           className="w-36 rounded border border-border bg-surface px-1 text-xs text-primary outline-none"
         />
       ) : (
-        <span className={`min-w-0 flex-1 truncate ${params.preview ? 'italic' : ''}`}>{title}</span>
+        <span className={`ab-tab-name min-w-0 flex-1 truncate ${params.preview ? 'italic' : ''}`}>{title}</span>
       )}
       <span
         className="inline-flex shrink-0 items-center"
@@ -80,7 +80,7 @@ export default function ChatTab({ params, api, containerApi }: IDockviewPanelHea
         data-testid={`chat-tab-status-${params.chatId}`}
         data-status={column}
       >
-        <StatusGlyph column={column} className="h-3.5 w-3.5" />
+        <StatusGlyph column={column} className="!size-[13px]" />
       </span>
       <button
         type="button"

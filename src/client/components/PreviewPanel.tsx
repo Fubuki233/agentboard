@@ -197,14 +197,14 @@ export function PreviewTab({ api, containerApi, params }: IDockviewPanelHeaderPr
 
   return (
     <div
-      className="ab-tab flex h-full items-center gap-1.5 pl-2.5 pr-1"
+      className="ab-tab flex h-full items-center gap-[7px] pl-[12px] pr-[6px]"
       data-testid={`preview-tab-${params.port}`}
       onAuxClick={(event) => {
         if (event.button === 1) close()
       }}
     >
       <Globe01Icon className="h-[13px] w-[13px] shrink-0 text-accent" aria-hidden="true" />
-      <span className="max-w-[160px] truncate font-mono text-xs font-medium">{title}</span>
+      <span className="max-w-[160px] ab-tab-name truncate font-mono text-[12px]">{title}</span>
       <button
         type="button"
         data-testid={`preview-tab-close-${params.port}`}

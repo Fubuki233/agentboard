@@ -1227,49 +1227,6 @@ export default function ChatPane({
               {chat.title}
             </h2>
           )}
-
-          {waitingPermission ? (
-            <span
-              className="hidden shrink-0 items-center gap-1.5 rounded-full bg-approval/15 px-2 py-0.5 text-[11px] font-medium text-approval md:inline-flex"
-              data-testid="chat-desktop-status-pill"
-              data-status="attention"
-            >
-              <span className="h-1.5 w-1.5 rounded-full bg-approval" />
-              <span>{waitingLabel}</span>
-            </span>
-          ) : running ? (
-            <span
-              className="hidden shrink-0 items-center gap-1.5 rounded-full bg-working/15 px-2 py-0.5 text-[11px] font-medium text-working md:inline-flex"
-              data-testid="chat-desktop-status-pill"
-              data-status="running"
-            >
-              <span className="h-1.5 w-1.5 rounded-full bg-working animate-pulse" />
-              <span>运行中</span>
-            </span>
-          ) : hasActiveBackgroundTasks ? (
-            <span
-              className="hidden shrink-0 items-center gap-1.5 rounded-full bg-working/15 px-2 py-0.5 text-[11px] font-medium text-working md:inline-flex"
-              data-testid="chat-desktop-status-pill"
-              data-status="running"
-            >
-              <span className="h-1.5 w-1.5 rounded-full bg-working animate-pulse" />
-              <span>
-                后台运行中
-                {(chat?.activeBackgroundTaskCount ?? 0) > 0
-                  ? ` (${chat?.activeBackgroundTaskCount})`
-                  : ''}
-              </span>
-            </span>
-          ) : (
-            <span
-              className="hidden shrink-0 items-center gap-1.5 rounded-full bg-surface px-2 py-0.5 text-[11px] font-medium text-muted md:inline-flex"
-              data-testid="chat-desktop-status-pill"
-              data-status="idle"
-            >
-              <span className="h-1.5 w-1.5 rounded-full bg-muted/60" />
-              <span>空闲</span>
-            </span>
-          )}
         </div>
 
         <div className="relative flex shrink-0 items-center md:gap-[10px]">

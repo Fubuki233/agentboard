@@ -5,6 +5,7 @@
 import type { IDockviewPanelProps } from 'dockview-react'
 import { useSessionStore } from '../stores/sessionStore'
 import { useFileViewer } from '../hooks/useFileViewer'
+import { useFileActionsSlot } from './FileActionsSlot'
 import FilePreviewContent from './FilePreviewContent'
 import PaneDim from './PaneDim'
 import { fileTabTitle } from './FileTab'
@@ -13,10 +14,12 @@ import type { FileTabParams } from './workspaceContext'
 export default function FilePanel({ params, api }: IDockviewPanelProps<FileTabParams>) {
   const session = useSessionStore((state) => state.sessions.find((item) => item.id === params.sessionId)) ?? null
   const fileViewer = useFileViewer(session, params.systemUser)
+  const actionsSlot = useFileActionsSlot(api)
   return (
-    <div className="relative flex h-full flex-col overflow-hidden bg-elevated" data-testid="file-panel" data-path={params.path}>
+    <div className="relative flex h-full flex-col overflow-hidden bg-base" data-testid="file-panel" data-path={params.path}>
       <FilePreviewContent
         variant="tab"
+        actionsSlot={actionsSlot}
         sessionId={params.sessionId}
         systemUser={params.systemUser}
         path={params.path}

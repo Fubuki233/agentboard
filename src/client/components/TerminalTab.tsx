@@ -74,7 +74,7 @@ export default function TerminalTab({ api, containerApi, params }: IDockviewPane
   const maximizeLabel = t(isMaximized ? 'workspace.restorePane' : 'workspace.maximizePane')
   return (
     <div
-      className={`ab-tab flex h-full items-center gap-1.5 pl-2.5 pr-1 ${finishedBehind ? 'ab-tab-done' : ''} ${isPulsing ? 'ab-tab-pulse' : ''}`}
+      className={`ab-tab flex h-full items-center gap-[7px] pl-[12px] pr-[6px] ${finishedBehind ? 'ab-tab-done' : ''} ${isPulsing ? 'ab-tab-pulse' : ''}`}
       data-testid="terminal-pane-header"
       data-session-id={params.sessionId}
       data-preview={params.preview ? 'true' : undefined}
@@ -108,7 +108,7 @@ export default function TerminalTab({ api, containerApi, params }: IDockviewPane
           className="w-36 rounded border border-border bg-surface px-1 text-xs text-primary outline-none"
         />
       ) : (
-        <span className={`max-w-[180px] truncate font-medium ${params.preview ? 'italic' : ''}`}>{name}</span>
+        <span className={`max-w-[180px] ab-tab-name truncate ${params.preview ? 'italic' : ''}`}>{name}</span>
       )}
       {project && <ProjectBadge name={project} className="shrink-0" />}
       {live && actions.onMoveToBottom && (

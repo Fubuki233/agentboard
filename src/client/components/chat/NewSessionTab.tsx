@@ -36,9 +36,9 @@ export function EmptyWorkspacePage() {
 
 export function NewSessionTab({ api }: IDockviewPanelHeaderProps<NewSessionTabParams>) {
   return (
-    <div className="group flex h-full items-center gap-1.5 px-2 text-xs text-primary" data-testid="new-session-tab">
-      <PlusIcon className="h-3.5 w-3.5 shrink-0 text-secondary" />
-      <span>新会话</span>
+    <div className="group flex h-full items-center gap-[7px] pl-[12px] pr-[6px] text-[12px]" data-testid="new-session-tab">
+      <PlusIcon className="size-[13px] shrink-0" />
+      <span className="ab-tab-name">新会话</span>
       <button
         type="button"
         aria-label="关闭新会话"
