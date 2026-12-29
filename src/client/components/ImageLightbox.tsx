@@ -363,7 +363,7 @@ export function ZoomableImageCanvas({
 
       {showControls && (
         <div
-          className="pointer-events-auto absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/15 bg-black/75 px-2 py-1 text-white shadow-lg backdrop-blur-md"
+          className="pointer-events-auto absolute bottom-4 left-1/2 z-10 flex -translate-x-1/2 items-center gap-1 rounded-full border border-white/15 bg-black/80 px-2 py-1 text-white shadow-lg"
           data-testid="image-zoom-controls"
           onClick={(e) => e.stopPropagation()}
           onPointerDown={(e) => e.stopPropagation()}
