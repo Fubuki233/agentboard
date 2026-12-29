@@ -3,7 +3,9 @@ import { describe, expect, test } from 'bun:test'
 import TestRenderer, { act } from 'react-test-renderer'
 import ChatWorkingIndicator, { formatElapsed } from '../components/chat/ChatWorkingIndicator'
 
+/** What is read out: the bright copy of a shimmering label is hidden from assistive tech. */
 function text(node: TestRenderer.ReactTestInstance): string {
+  if (node.props['aria-hidden']) return ''
   return node.children.map((child) => (typeof child === 'string' ? child : text(child))).join('')
 }
 
@@ -35,6 +37,20 @@ describe('ChatWorkingIndicator', () => {
     })
     const root = renderer.root.findByProps({ 'data-testid': 'chat-working' })
     expect(text(root)).toBe('工作中')
+    act(() => renderer.unmount())
+  })
+
+  // Any other property is styled and painted on the main thread for every frame of a turn.
+  test('the label sweep animates only transform', () => {
+    let renderer!: TestRenderer.ReactTestRenderer
+    act(() => {
+      renderer = TestRenderer.create(<ChatWorkingIndicator />)
+    })
+    const animated = renderer.root
+      .findAll((node) => Boolean(node.props.animate))
+      .map((node) => Object.keys(node.props.animate))
+    expect(animated.length).toBeGreaterThan(0)
+    expect(new Set(animated.flat())).toEqual(new Set(['transform']))
     act(() => renderer.unmount())
   })
 })
