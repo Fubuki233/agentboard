@@ -19,8 +19,6 @@ import StatusGlyph from './StatusGlyph'
 const FileExplorerPanel = lazy(() => import('./FileExplorerPanel'))
 const MonitorPanel = lazy(() => import('./monitor/MonitorPanel'))
 
-export const ACTIVITY_BAR_WIDTH = 48
-
 function StatusCounts({ counts }: { counts: Record<BoardColumn, number> }) {
   const { t } = useAppTranslation()
   return (
@@ -62,35 +60,56 @@ function FilesPanel({ session, systemUser, visible }: { session: Session | null;
   )
 }
 
-/** Drags the panel's right edge. */
+/**
+ * Drags the right edge of the panel it sits in. The panel follows the pointer directly and
+ * the setting is saved once, on release: saving on every move renders the open panel again
+ * and writes to storage each time. The pointer stays captured, because a page preview
+ * under it would otherwise swallow the moves and the release.
+ */
 function ResizeHandle() {
   const setSidePanelWidth = useSettingsStore((state) => state.setSidePanelWidth)
   const stop = useRef<(() => void) | null>(null)
   useEffect(() => () => stop.current?.(), [])
 
-  const start = (event: React.MouseEvent) => {
-    event.preventDefault()
-    const move = (moved: MouseEvent) =>
-      setSidePanelWidth(Math.max(SIDE_PANEL_MIN_WIDTH, Math.min(SIDE_PANEL_MAX_WIDTH, moved.clientX - ACTIVITY_BAR_WIDTH)))
-    stop.current = () => {
-      stop.current = null
-      document.removeEventListener('mousemove', move)
-      document.removeEventListener('mouseup', end)
-      document.body.style.cursor = ''
-      document.body.style.userSelect = ''
+  const start = (event: React.PointerEvent<HTMLDivElement>) => {
+    const handle = event.currentTarget
+    const panel = handle.parentElement
+    if (event.button !== 0 || !panel) return
+    stop.current?.()
+    const startX = event.clientX
+    const startWidth = panel.offsetWidth
+    let width = startWidth
+    let frame = 0
+    const show = () => {
+      frame = 0
+      panel.style.width = `${width}px`
     }
-    const end = () => stop.current?.()
-    document.addEventListener('mousemove', move)
-    document.addEventListener('mouseup', end)
-    document.body.style.cursor = 'col-resize'
-    document.body.style.userSelect = 'none'
+    const move = (moved: PointerEvent) => {
+      const next = startWidth + moved.clientX - startX
+      width = Math.max(SIDE_PANEL_MIN_WIDTH, Math.min(SIDE_PANEL_MAX_WIDTH, next))
+      // Several moves can arrive within one frame, and each new width lays the whole page out.
+      frame ||= requestAnimationFrame(show)
+    }
+    const end = () => {
+      stop.current = null
+      cancelAnimationFrame(frame)
+      show()
+      handle.removeEventListener('pointermove', move)
+      handle.removeEventListener('lostpointercapture', end)
+      if (width !== startWidth) setSidePanelWidth(width)
+    }
+    stop.current = end
+    handle.addEventListener('pointermove', move)
+    // Comes after a release and after a cancelled pointer.
+    handle.addEventListener('lostpointercapture', end)
+    handle.setPointerCapture(event.pointerId)
   }
 
   return (
     <div
       data-testid="sidebar-resize"
-      className="absolute inset-y-0 -right-[4px] z-10 w-[6px] cursor-col-resize bg-transparent transition-colors hover:bg-border active:bg-border"
-      onMouseDown={start}
+      className="absolute inset-y-0 -right-[4px] z-10 w-[6px] cursor-col-resize touch-none select-none bg-transparent transition-colors hover:bg-border active:bg-border"
+      onPointerDown={start}
     />
   )
 }
