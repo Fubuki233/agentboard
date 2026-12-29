@@ -1,6 +1,6 @@
 /**
  * NewSessionTab.tsx - The new-session page as a workspace tab. Its tab becomes the chat
- * or terminal started from it; as a preview it only fills an otherwise empty workspace.
+ * or terminal started from it. An empty workspace shows the same page without a tab.
  */
 import type { IDockviewPanelHeaderProps, IDockviewPanelProps } from 'dockview-react'
 import { PlusIcon, XCloseIcon } from '@untitledui-icons/react/line'
@@ -11,18 +11,12 @@ import NewSessionPage from './NewSessionPage'
 export function NewSessionPanel({ params, api }: IDockviewPanelProps<NewSessionTabParams>) {
   const { systemUser, newSessionPage } = useWorkspaceActions()
   return (
-    // Typing means the user is staying, so another tab must not take the page's place.
-    <div
-      className="relative h-full"
-      onKeyDownCapture={() => {
-        if (params.preview) api.updateParameters({ preview: false })
-      }}
-    >
+    <div className="relative h-full">
       <NewSessionPage
         {...newSessionPage}
         systemUser={systemUser}
         initialCwd={params.cwd}
-        autoFocus={!params.preview}
+        autoFocus
         onCreated={newSessionPage.onOpenChat}
       />
       <PaneDim api={api} />

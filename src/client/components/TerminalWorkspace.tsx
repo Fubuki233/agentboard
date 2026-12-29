@@ -3,8 +3,7 @@
  * Dockview owns the arrangement and is the one source of order. Clicking a session
  * opens a preview tab in the active group; dragging one onto the compass splits.
  * Each group's tab row ends in a "+" that starts a new session in that group.
- * File previews open here too, as tabs beside the terminals, and the file
- * explorer is a panel that can sit at either edge or among the tabs.
+ * File previews open here too, as tabs beside the terminals.
  */
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import 'dockview-react/dist/styles/dockview.css'
@@ -34,23 +33,18 @@ import NewTabButton from './NewTabButton'
 import HibernatingSessionView from './HibernatingSessionView'
 import FilePanel from './FilePanel'
 import FileTab, { fileTabTitle } from './FileTab'
-import { ExplorerPanel, ExplorerTab } from './ExplorerPanel'
-import { PortsPanel, PortsTab } from './PortsPanel'
 import { PreviewPanel, PreviewTab } from './PreviewPanel'
 import ChatPane from './chat/ChatPane'
 import ChatTab from './chat/ChatTab'
 import { EmptyWorkspacePage, NewSessionPanel, NewSessionTab } from './chat/NewSessionTab'
 import { useChatStore } from '../stores/chatStore'
 import {
-  EXPLORER_PANEL_ID,
   NEW_SESSION_PANEL_ID,
-  PORTS_PANEL_ID,
+  RETIRED_PANEL_IDS,
   chatPanelId,
   filePanelId,
-  isSidebarToolPanelId,
   isToolPanelId,
   parseChatPanelId,
-  pickContentGroup,
   planFileOpen,
   previewPanelId,
   terminalPaneCount,
@@ -138,14 +132,17 @@ function ChatDockPanel({ params, api }: IDockviewPanelProps<ChatTabParams>) {
   )
 }
 
+/** Stands in for a retired panel until handleReady removes it from a restored layout. */
+const RetiredPanel = () => null
+
 const COMPONENTS = {
   terminal: LivePanel,
   hibernating: HibernatingPanel,
   chat: ChatDockPanel,
   'new-session': NewSessionPanel,
   file: FilePanel,
-  explorer: ExplorerPanel,
-  ports: PortsPanel,
+  explorer: RetiredPanel,
+  ports: RetiredPanel,
   preview: PreviewPanel,
 }
 const TAB_COMPONENTS = {
@@ -153,32 +150,22 @@ const TAB_COMPONENTS = {
   chat: ChatTab,
   'new-session': NewSessionTab,
   file: FileTab,
-  explorer: ExplorerTab,
-  ports: PortsTab,
+  explorer: RetiredPanel,
+  ports: RetiredPanel,
   preview: PreviewTab,
 }
-const EXPLORER_WIDTH = 288
 
 const panelParams = (panel: { params?: Record<string, unknown> }) => panel.params as TabParams | undefined
 const terminalCount = (api: DockviewApi) => terminalPaneCount(api.panels.map((panel) => panel.id))
 
 type PanelPosition = Parameters<DockviewApi['addPanel']>[0]['position']
 
-/** Where terminals and files open: never into a group that holds only the explorer. */
-function contentGroup(api: DockviewApi) {
-  const id = pickContentGroup(
-    api.groups.map((group) => ({ id: group.id, panelIds: group.panels.map((panel) => panel.id) })),
-    api.activeGroup?.id ?? null
-  )
-  return id ? api.groups.find((group) => group.id === id) : undefined
-}
+/** The group terminals and files open in. */
+const contentGroup = (api: DockviewApi) => api.activeGroup ?? api.groups[0]
 
 function contentPosition(api: DockviewApi): PanelPosition {
   const group = contentGroup(api)
-  if (group) return { referenceGroup: group, direction: 'within' }
-  if (api.getPanel(EXPLORER_PANEL_ID)) return { referencePanel: EXPLORER_PANEL_ID, direction: 'left' }
-  if (api.getPanel(PORTS_PANEL_ID)) return { referencePanel: PORTS_PANEL_ID, direction: 'left' }
-  return undefined
+  return group ? { referenceGroup: group, direction: 'within' } : undefined
 }
 
 function addNewSessionPanel(api: DockviewApi, params: Omit<NewSessionTabParams, 'kind'>) {
@@ -244,10 +231,6 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
   const newSessionRequest = useWorkspaceStore((state) => state.newSessionRequest)
   const newSessionCloseNonce = useWorkspaceStore((state) => state.newSessionCloseNonce)
   const tabTerminalRequest = useWorkspaceStore((state) => state.tabTerminalRequest)
-  const filePanelOpen = useWorkspaceStore((state) => state.filePanelOpen)
-  const portsPanelOpen = useWorkspaceStore((state) => state.portsPanelOpen)
-  const filePanelFocusRequest = useWorkspaceStore((state) => state.filePanelFocusRequest)
-  const portsFocusNonce = useWorkspaceStore((state) => state.portsFocusNonce)
   const colorScheme = useThemeStore((state) => state.theme)
   const apiRef = useRef<DockviewApi | null>(null)
   const [ready, setReady] = useState(false)
@@ -281,6 +264,11 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
     if (saved) {
       try {
         api.fromJSON(saved)
+        for (const panel of [...api.panels]) {
+          // The page that used to fill the space beside a lone explorer goes with it.
+          const isFillerPage = panel.id === NEW_SESSION_PANEL_ID && panelParams(panel)?.preview
+          if (RETIRED_PANEL_IDS.includes(panel.id) || isFillerPage) api.removePanel(panel)
+        }
       } catch {
         // A layout from an older or corrupted version just starts over.
         api.clear()
@@ -292,19 +280,8 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
     api.onDidAddPanel((panel) => {
       syncPanes()
       if (panel?.group?.element) scrollActiveTabIntoView(panel.group.element)
-      if (panel.id === NEW_SESSION_PANEL_ID || isSidebarToolPanelId(panel.id)) return
-      // The page only filled an empty workspace; it leaves once Dockview has placed the new tab.
-      queueMicrotask(() => {
-        const page = api.getPanel(NEW_SESSION_PANEL_ID)
-        if (page && panelParams(page)?.preview) api.removePanel(page)
-      })
     })
-    api.onDidRemovePanel((panel) => {
-      syncPanes()
-      // Closing the explorer or ports panel from its tab turns the top-bar toggle off.
-      if (panel.id === EXPLORER_PANEL_ID) store().setFilePanelOpen(false)
-      if (panel.id === PORTS_PANEL_ID) store().setPortsPanelOpen(false)
-    })
+    api.onDidRemovePanel(syncPanes)
     // Dockview scrolls a tab row before React has drawn a new tab, so a far
     // tab could stay out of sight; scroll again once it has its real size.
     api.onDidActivePanelChange(({ panel }) => {
@@ -328,8 +305,8 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
       }
       const params = panel.params as unknown as TabParams | undefined
       if (!params) return
-      // File, explorer, ports, and preview tabs leave the selected session alone.
-      if (params.kind === 'file' || params.kind === 'explorer' || params.kind === 'ports' || params.kind === 'preview') return
+      // File and preview tabs leave the selected session alone.
+      if (params.kind === 'file' || params.kind === 'preview') return
       if (params.kind === 'chat') {
         if (sessionStore.selectedSessionId !== null) sessionStore.setSelectedSessionId(null)
         useChatStore.getState().setSelectedChatId(params.chatId)
@@ -345,37 +322,13 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
       else if (sessionStore.selectedSessionId !== sessionId) sessionStore.setSelectedSessionId(sessionId)
     })
     replaying = false
-    // Docking the sidebar tool group (explorer / ports) at an edge would split
-    // the space evenly; keep the width it had before the drag instead.
-    let explorerWidth = EXPLORER_WIDTH
-    const isSidebarGroup = (group: { panels: ReadonlyArray<{ id: string }> }) =>
-      group.panels.length > 0 && group.panels.every((item) => isSidebarToolPanelId(item.id))
-    api.onDidMovePanel(({ panel }) => {
-      if (!isSidebarToolPanelId(panel.id) || !isSidebarGroup(panel.group)) return
-      requestAnimationFrame(() => panel.group.api.setSize({ width: explorerWidth }))
-    })
     api.onWillDragPanel((dragEvent) => {
-      if (isSidebarToolPanelId(dragEvent.panel.id) && isSidebarGroup(dragEvent.panel.group)) {
-        explorerWidth = dragEvent.panel.group.width
-      }
       dragEvent.panel.api.updateParameters({ preview: false })
       const native = dragEvent.nativeEvent
       if ('dataTransfer' in native && native.dataTransfer) {
         setSessionDragImage(native.dataTransfer, dragEvent.panel.title ?? dragEvent.panel.id)
       }
     })
-    // If a previously saved layout had Explorer and Ports in separate sidebar-only
-    // columns, co-locate Ports into Explorer's tab group automatically.
-    const restoredExplorer = api.getPanel(EXPLORER_PANEL_ID)
-    const restoredPorts = api.getPanel(PORTS_PANEL_ID)
-    if (
-      restoredExplorer &&
-      restoredPorts &&
-      restoredExplorer.group.id !== restoredPorts.group.id &&
-      isSidebarGroup(restoredPorts.group)
-    ) {
-      restoredPorts.api.moveTo({ group: restoredExplorer.group, position: 'center' })
-    }
     setReady(true)
   }, [syncCompletionMarks])
 
@@ -444,97 +397,6 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
     panel.api.setActive()
     return playPaneAnimation(panel.group.element, 'ab-pane-flash', PANE_FLASH_MS)
   }, [flashRequest, ready])
-
-  // Always keep Ports docked right next to Explorer in the same tab bar (like
-  // VS Code's built-in Ports tab) so new ports never pop a separate sidebar.
-  useEffect(() => {
-    const api = apiRef.current
-    if (!api || !ready) return
-    const explorerPanel = api.getPanel(EXPLORER_PANEL_ID)
-    if (!filePanelOpen) {
-      if (explorerPanel) api.removePanel(explorerPanel)
-      return
-    }
-    const previous = api.activePanel
-    let explorer = explorerPanel
-    if (!explorer) {
-      const portsPanel = api.getPanel(PORTS_PANEL_ID)
-      explorer = api.addPanel({
-        id: EXPLORER_PANEL_ID,
-        title: EXPLORER_PANEL_ID,
-        component: 'explorer',
-        tabComponent: 'explorer',
-        params: { kind: 'explorer' },
-        position: portsPanel
-          ? { referencePanel: PORTS_PANEL_ID, direction: 'within' }
-          : { direction: 'right' },
-        initialWidth: EXPLORER_WIDTH,
-      })
-    }
-    // Always show the Ports tab beside Explorer in the same tab group.
-    if (!api.getPanel(PORTS_PANEL_ID)) {
-      api.addPanel({
-        id: PORTS_PANEL_ID,
-        title: PORTS_PANEL_ID,
-        component: 'ports',
-        tabComponent: 'ports',
-        params: { kind: 'ports' },
-        position: { referencePanel: EXPLORER_PANEL_ID, direction: 'within' },
-      })
-      useWorkspaceStore.getState().setPortsPanelOpen(true)
-      // Keep Explorer visible as the default tab when opening the file panel.
-      explorer.api.setActive()
-    }
-    if (previous && previous.group.id !== explorer.group.id) {
-      previous.api.setActive()
-    }
-  }, [filePanelOpen, ready])
-
-  useEffect(() => {
-    const api = apiRef.current
-    if (!api || !ready) return
-    const panel = api.getPanel(PORTS_PANEL_ID)
-    if (!portsPanelOpen) {
-      if (panel) api.removePanel(panel)
-      return
-    }
-    if (panel) return
-    const previous = api.activePanel
-    const explorerPanel = api.getPanel(EXPLORER_PANEL_ID)
-    const added = api.addPanel({
-      id: PORTS_PANEL_ID,
-      title: PORTS_PANEL_ID,
-      component: 'ports',
-      tabComponent: 'ports',
-      params: { kind: 'ports' },
-      position: explorerPanel
-        ? { referencePanel: EXPLORER_PANEL_ID, direction: 'within' }
-        : { direction: 'right' },
-      initialWidth: EXPLORER_WIDTH,
-    })
-    added.api.setActive()
-    if (previous && previous.group.id !== added.group.id) {
-      previous.api.setActive()
-    }
-  }, [portsPanelOpen, ready])
-
-  // Clicking the top-bar Ports button focuses the existing Ports tab in place.
-  useEffect(() => {
-    const api = apiRef.current
-    if (!api || !ready || portsFocusNonce === 0) return
-    const panel = api.getPanel(PORTS_PANEL_ID)
-    if (panel) panel.api.setActive()
-  }, [portsFocusNonce, ready])
-
-  useEffect(() => {
-    const api = apiRef.current
-    if (!filePanelFocusRequest || !api || !ready) return
-    useWorkspaceStore.getState().clearFilePanelFocusRequest()
-    const previous = api.activePanel
-    const explorer = api.getPanel(EXPLORER_PANEL_ID)
-    explorer?.api.setActive()
-    if (explorer && previous && previous.group.id !== explorer.group.id) previous.api.setActive()
-  }, [filePanelFocusRequest, ready])
 
   useEffect(() => {
     const api = apiRef.current
@@ -638,10 +500,10 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
     const { cwd } = newSessionRequest
     const existing = api.getPanel(NEW_SESSION_PANEL_ID)
     if (!existing) {
-      addNewSessionPanel(api, { cwd, preview: false })
+      addNewSessionPanel(api, { cwd })
       return
     }
-    existing.api.updateParameters(cwd ? { cwd, preview: false } : { preview: false })
+    if (cwd) existing.api.updateParameters({ cwd })
     const group = contentGroup(api)
     if (group && group.id !== existing.group.id) existing.api.moveTo({ group, position: 'center' })
     existing.api.setActive()
@@ -655,16 +517,6 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
     const page = apiRef.current?.getPanel(NEW_SESSION_PANEL_ID)
     if (page) apiRef.current?.removePanel(page)
   }, [newSessionCloseNonce])
-
-  // The watermark only covers a workspace without any panel; with just the explorer
-  // or ports open, the page takes the content area as a tab instead.
-  useEffect(() => {
-    const api = apiRef.current
-    if (!api || !ready || api.panels.length === 0 || contentGroup(api)) return
-    const sidebar = api.groups[0]
-    addNewSessionPanel(api, { preview: true })
-    sidebar?.api.setSize({ width: EXPLORER_WIDTH })
-  }, [panes, ready])
 
   useEffect(() => {
     const api = apiRef.current

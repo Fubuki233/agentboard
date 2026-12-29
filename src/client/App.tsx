@@ -1,6 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import type { AgentSession, ServerMessage, Session, SessionKillSource } from '@shared/types'
-import Header from './components/Header'
 import Terminal from './components/Terminal'
 import NewSessionModal from './components/NewSessionModal'
 import NewSessionPage from './components/chat/NewSessionPage'
@@ -25,8 +24,6 @@ import {
   useSettingsStore,
   useSettingsHasHydrated,
   resolveSystemUserPathPreferences,
-  SIDEBAR_MAX_WIDTH,
-  SIDEBAR_MIN_WIDTH,
   TERMINAL_PRESET_COMMAND,
 } from './stores/settingsStore'
 import { useThemeStore } from './stores/themeStore'
@@ -40,12 +37,11 @@ import { setClientLogLevel } from './utils/clientLog'
 import { getEffectiveModifier, matchesModifier } from './utils/device'
 import { playPermissionSound, playIdleSound, playFailureSound, primeAudio, needsUserGesture } from './utils/sound'
 import { useWorkspaceStore } from './stores/workspaceStore'
-import { useSystemMetricsStore } from './stores/systemMetricsStore'
 import { LOCAL_HOST_ID, useHostMetricsStore } from './stores/hostMetricsStore'
 import { isIOSDevice } from './utils/device'
 import { useIsMobileLayout } from './hooks/useMobileLayout'
-import WorkspaceTopBar from './components/WorkspaceTopBar'
-import { SidebarFooter, SidebarNav } from './components/SidebarNav'
+import DesktopSidebar from './components/DesktopSidebar'
+import StatusBar from './components/StatusBar'
 import UploadTray from './components/UploadTray'
 import DownloadTray from './components/DownloadTray'
 import TerminalWorkspace, { CLOSE_ACTIVE_TAB_EVENT } from './components/TerminalWorkspace'
@@ -86,8 +82,6 @@ interface AppProps {
   slotName?: string
   onSwitchSlot?: () => void
 }
-
-const COLLAPSED_SIDEBAR_WIDTH = 64
 
 /** 'new-session' opens as a tab in place of the new-session page it was started from. */
 type TerminalPlacement = 'auto' | 'bottom' | 'tab' | 'new-session'
@@ -193,8 +187,6 @@ export default function App({
   const defaultProjectDir = systemUserPathPreferences.defaultProjectDir
   const lastProjectPath = systemUserPathPreferences.lastProjectPath
   const shortcutModifier = useSettingsStore((state) => state.shortcutModifier)
-  const sidebarWidth = useSettingsStore((state) => state.sidebarWidth)
-  const setSidebarWidth = useSettingsStore((state) => state.setSidebarWidth)
   const projectFilters = useSettingsStore((state) => state.projectFilters)
   const hostFilters = useSettingsStore((state) => state.hostFilters)
   const soundOnPermission = useSettingsStore((state) => state.soundOnPermission)
@@ -272,46 +264,6 @@ export default function App({
     document.addEventListener('visibilitychange', markSelectedRead)
     return () => document.removeEventListener('visibilitychange', markSelectedRead)
   }, [])
-
-  // Sidebar resize handling
-  const isResizing = useRef(false)
-  const handleResizeStart = useCallback((e: React.MouseEvent) => {
-    e.preventDefault()
-    isResizing.current = true
-    document.body.style.cursor = 'col-resize'
-    document.body.style.userSelect = 'none'
-  }, [])
-
-  useEffect(() => {
-    // Guard for SSR/test environments where document.addEventListener may not exist
-    if (typeof document === 'undefined' || typeof document.addEventListener !== 'function') {
-      return
-    }
-
-    const handleMouseMove = (e: MouseEvent) => {
-      if (!isResizing.current) return
-      const newWidth = e.clientX
-      setSidebarWidth(
-        Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, newWidth))
-      )
-    }
-
-    const handleMouseUp = () => {
-      if (isResizing.current) {
-        isResizing.current = false
-        document.body.style.cursor = ''
-        document.body.style.userSelect = ''
-      }
-    }
-
-    document.addEventListener('mousemove', handleMouseMove)
-    document.addEventListener('mouseup', handleMouseUp)
-
-    return () => {
-      document.removeEventListener('mousemove', handleMouseMove)
-      document.removeEventListener('mouseup', handleMouseUp)
-    }
-  }, [setSidebarWidth])
 
   const pendingTerminalPlacementRef = useRef<TerminalPlacement | null>(null)
 
@@ -535,7 +487,6 @@ export default function App({
       }
       if (message.type === 'system-metrics') {
         useHostMetricsStore.getState().apply(LOCAL_HOST_ID, message.metrics)
-        useSystemMetricsStore.getState().apply(message.metrics)
       }
       if (message.type === 'port-forwards') {
         usePortForwardStore.getState().setSnapshot(message.ports, message.config)
@@ -1180,7 +1131,7 @@ export default function App({
   }, [])
 
   const isMobile = useIsMobileLayout()
-  const sidebarCollapsed = useWorkspaceStore((state) => state.sidebarCollapsed)
+  const isSessionListVisible = useWorkspaceStore((state) => !state.sidebarCollapsed && state.sidebarView === 'sessions')
   // iPads keep the classic terminal for its touch key strip.
   const usesClassicTerminal = isMobile || isIOSDevice()
   const chats = useChatStore((state) => state.chats)
@@ -1385,12 +1336,11 @@ export default function App({
       setIsModalFromNewSession(true)
       setIsModalOpen(true)
     },
-    // An expanded sidebar already lists every session.
     onShowAllChats: isMobile
       ? () => setMobileChatDrawerOpen(true)
-      : sidebarCollapsed
-        ? () => useWorkspaceStore.getState().toggleSidebar()
-        : undefined,
+      : isSessionListVisible
+        ? undefined
+        : () => useWorkspaceStore.getState().showSidebarView('sessions'),
   }
 
   // An ended (archived) chat leaves the workspace, wherever it was ended from.
@@ -1529,187 +1479,177 @@ export default function App({
   )
 
   return (
-    <div className="flex h-full min-w-0 overflow-hidden">
-      {/* Left column: header + sidebar - always hidden on mobile (drawer handles it) */}
-      <div
-        className="hidden h-full flex-col border-r border-border bg-sidebar md:flex md:shrink-0"
-        style={{ width: sidebarCollapsed ? COLLAPSED_SIDEBAR_WIDTH : sidebarWidth }}
-      >
-        {!sidebarCollapsed && <Header
-          connectionStatus={connectionStatus}
-          onNewSession={handleNewSession}
-          onOpenSettings={handleOpenSettings}
-          tailscaleIp={serverInfo?.tailscaleIp ?? null}
-          authUsername={authUsername}
-          slotName={slotName}
-          onSwitchSlot={onSwitchSlot}
-          onSignOut={onSignOut}
-          hideNewSession
-          hideSettings
-        />}
-        <SidebarNav
-          shortcutsEnabled={!isMobile && !isModalOpen && !isSettingsOpen}
-          onNewChat={openNewSession}
-        />
-        {sidebarCollapsed ? <div className="flex-1" /> : <AgentSidebar
-          systemUser={systemUser || ''}
-          slot={currentSlotId}
-          selectedChatId={selectedChatId}
-          onSelectChat={openChat}
-          onNewChat={openNewSession}
-          hideNewChat
-          onSwitchChatToTmux={(id) => void handleSwitchChatToTmux(id)}
-          onSwitchSessionToAcp={(id) => void handleSwitchTmuxToAcp(id)}
-          onSwitchAllToTmux={() => void handleSwitchAllToTmux()}
-          onSwitchAllToAcp={() => void handleSwitchAllToAcp()}
-          sessions={sessions}
-          activeAgentSessions={activeAgentSessions}
-          hibernatingSessions={hibernatingAgentSessions}
-          historySessions={historyAgentSessions}
-          selectedSessionId={selectedSessionId}
-          selectedHibernatingSessionId={selectedHibernatingSessionId}
-          onSelectSession={openSession}
-          onOpenSessionInBottom={handleMoveTerminalToBottom}
-          onOpenSessionInTab={handleMoveTerminalToTab}
-          onSelectHibernating={openHibernatingSession}
-          onRenameSession={handleRenameSession}
-          onResumeSession={handleResumeSession}
-          onHibernateSession={handleHibernateSession}
-          onKillSession={handleKillSession}
-          onDuplicateSession={handleDuplicateSession}
-          onMoveToSlot={systemUser ? handleMoveToSlot : undefined}
-          onMoveToHistory={handleMoveToHistory}
-          onNewSession={handleNewSession}
-          loading={!hasLoaded}
-          error={connectionError || serverError}
-        />}
-        <SidebarFooter
-          onOpenSettings={handleOpenSettings}
-          onNewSession={handleNewSession}
-          onNewChat={openNewSession}
-          hideNewSession={!sidebarCollapsed}
-        />
-      </div>
-
-      {/* Sidebar resize handle */}
-      <div
-        className={`${sidebarCollapsed ? 'hidden' : 'hidden md:block'} w-1 shrink-0 cursor-col-resize bg-transparent transition-colors hover:bg-white/10 active:bg-white/20`}
-        onMouseDown={handleResizeStart}
-      />
-
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-        <WorkspaceTopBar
-          sessions={filteredSortedSessions}
-          selectedSessionId={selectedSessionId}
-          onOpen={openSession}
-          onOpenChat={openChat}
-          onToggleBottomTerminal={handleToggleBottomTerminal}
-        />
-        <div className="flex min-h-0 min-w-0 flex-1">
-          {/* Mobile full-screen ChatPane when a Chat session is selected */}
-          {isMobile && selectedChatId && (
-            // Hidden rather than unmounted under the new-session page, to keep its draft.
-            <div className={newSessionScreen ? 'hidden' : 'min-h-0 min-w-0 flex-1'}>
-              <ChatPane
-                chatId={selectedChatId}
-                systemUser={systemUser || ''}
-                onDeleted={() => setSelectedChatId(null)}
-                onForked={(newId) => openChat(newId)}
-                onSwitchToTmux={(id) => void handleSwitchChatToTmux(id)}
-                onToggleBottomTerminal={handleToggleBottomTerminal}
-                mobileHeaderLeft={mobileMenuButton}
-                appMenu={{ onOpenSettings: handleOpenSettings, onSwitchSlot, onSignOut, slotName, authUsername: authUsername ?? undefined }}
-              />
-            </div>
-          )}
-          {newSessionScreen && usesClassicTerminal && (
-            <div className="min-h-0 min-w-0 flex-1">
-              <NewSessionPage
-                {...newSessionPage}
-                systemUser={systemUser || ''}
-                initialCwd={newSessionScreen.cwd}
-                onCreated={newSessionPage.onOpenChat}
-                headerLeft={isMobile ? mobileMenuButton : undefined}
-                onClose={() => setNewSessionScreen(null)}
-              />
-            </div>
-          )}
-          {/* Desktop board and grid replace the terminal; its socket must detach
-              so one tmux window is never resized by two clients. */}
-          {!newSessionScreen && ((isMobile && !selectedChatId) || (!isMobile && usesClassicTerminal)) && (
-          <Terminal
-            session={selectedSession}
+    <div className="flex h-full min-w-0 flex-col overflow-hidden">
+      <div className="flex min-h-0 min-w-0 flex-1">
+        {/* Phones reach the same things from the session drawer. */}
+        {!isMobile && (
+          <DesktopSidebar
             sessions={filteredSortedSessions}
-            hibernatingSession={selectedHibernatingSession}
-            activeAgentSessions={activeAgentSessions}
-            hibernatingSessions={hibernatingAgentSessions}
-            connectionStatus={connectionStatus}
-            connectionEpoch={connectionEpoch}
-            sendMessage={sendMessage}
-            subscribe={subscribe}
-            onClose={() => setSelectedSessionId(null)}
-            onSelectSession={setSelectedSessionId}
-            onSelectHibernatingSession={setSelectedHibernatingSessionId}
-            onNewSession={handleNewSession}
-            onKillSession={handleKillSession}
-            onRenameSession={handleRenameSession}
+            selectedSessionId={selectedSessionId}
+            explorerSession={explorerSession}
+            systemUser={systemUser || ''}
+            canEmbedPreview={!usesClassicTerminal}
+            onSelectSession={openSession}
+            onToggleTerminal={usesClassicTerminal ? undefined : handleToggleBottomTerminal}
             onOpenSettings={handleOpenSettings}
-            onOpenPorts={() => setIsPortsModalOpen(true)}
-            authUsername={authUsername}
-            systemUser={systemUser}
-            onSignOut={onSignOut}
-            slotName={slotName}
-            onSwitchSlot={onSwitchSlot}
-            onMoveToSlot={systemUser ? handleMoveToSlot : undefined}
-            onResumeSession={handleResumeSession}
-            onDuplicateSession={handleDuplicateSession}
-            onHibernateSession={handleHibernateSession}
-            onMoveToHistory={handleMoveToHistory}
-            onSwitchToAcp={(id) => void handleSwitchTmuxToAcp(id)}
-            historySessions={historyAgentSessions}
-            loading={!hasLoaded}
-            error={connectionError || serverError}
-          />
-          )}
-          {!usesClassicTerminal && (
-            <TerminalWorkspace
-              sessions={filteredSortedSessions}
-              hibernatingSessions={hibernatingAgentSessions}
-              selectedSessionId={selectedSessionId}
-              selectedHibernatingSessionId={selectedHibernatingSessionId}
-              explorerSession={explorerSession}
+            account={{
+              connectionStatus,
+              userName: authUsername || slotName || systemUser || 'Agentboard',
+              slotName,
+              onSwitchSlot,
+              tailscaleIp: serverInfo?.tailscaleIp ?? null,
+              onSignOut,
+            }}
+            sessionList={
+              <AgentSidebar
               systemUser={systemUser || ''}
-              onRename={handleRenameSession}
-              onHibernate={handleHibernateSession}
-              onDuplicate={handleDuplicateSession}
-              onMoveToSlot={systemUser ? handleMoveToSlot : undefined}
-              onKill={handleKillSession}
-              onResume={handleResumeSession}
-              onMoveToHistory={handleMoveToHistory}
-              onNewSession={openNewSession}
-              newSessionPage={newSessionPage}
-              onSelectSession={openSession}
-              onOpenChat={openChat}
-              onChatDeleted={(deletedId) => {
-                if (selectedChatId === deletedId) setSelectedChatId(null)
-              }}
+              slot={currentSlotId}
+              selectedChatId={selectedChatId}
+              onSelectChat={openChat}
+              onNewChat={openNewSession}
               onSwitchChatToTmux={(id) => void handleSwitchChatToTmux(id)}
               onSwitchSessionToAcp={(id) => void handleSwitchTmuxToAcp(id)}
-              onMoveToBottom={handleMoveTerminalToBottom}
+              onSwitchAllToTmux={() => void handleSwitchAllToTmux()}
+              onSwitchAllToAcp={() => void handleSwitchAllToAcp()}
+              sessions={sessions}
+              activeAgentSessions={activeAgentSessions}
+              hibernatingSessions={hibernatingAgentSessions}
+              historySessions={historyAgentSessions}
+              selectedSessionId={selectedSessionId}
+              selectedHibernatingSessionId={selectedHibernatingSessionId}
+              onSelectSession={openSession}
+              onOpenSessionInBottom={handleMoveTerminalToBottom}
+              onOpenSessionInTab={handleMoveTerminalToTab}
+              onSelectHibernating={openHibernatingSession}
+              onRenameSession={handleRenameSession}
+              onResumeSession={handleResumeSession}
+              onHibernateSession={handleHibernateSession}
+              onKillSession={handleKillSession}
+              onDuplicateSession={handleDuplicateSession}
+              onMoveToSlot={systemUser ? handleMoveToSlot : undefined}
+              onMoveToHistory={handleMoveToHistory}
+              onNewSession={handleNewSession}
+              loading={!hasLoaded}
+              error={connectionError || serverError}
+              />
+            }
+          />
+        )}
+
+        <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+          <div className="flex min-h-0 min-w-0 flex-1">
+            {/* Mobile full-screen ChatPane when a Chat session is selected */}
+            {isMobile && selectedChatId && (
+              // Hidden rather than unmounted under the new-session page, to keep its draft.
+              <div className={newSessionScreen ? 'hidden' : 'min-h-0 min-w-0 flex-1'}>
+                <ChatPane
+                  chatId={selectedChatId}
+                  systemUser={systemUser || ''}
+                  onDeleted={() => setSelectedChatId(null)}
+                  onForked={(newId) => openChat(newId)}
+                  onSwitchToTmux={(id) => void handleSwitchChatToTmux(id)}
+                  onToggleBottomTerminal={handleToggleBottomTerminal}
+                  mobileHeaderLeft={mobileMenuButton}
+                  appMenu={{ onOpenSettings: handleOpenSettings, onSwitchSlot, onSignOut, slotName, authUsername: authUsername ?? undefined }}
+                />
+              </div>
+            )}
+            {newSessionScreen && usesClassicTerminal && (
+              <div className="min-h-0 min-w-0 flex-1">
+                <NewSessionPage
+                  {...newSessionPage}
+                  systemUser={systemUser || ''}
+                  initialCwd={newSessionScreen.cwd}
+                  onCreated={newSessionPage.onOpenChat}
+                  headerLeft={isMobile ? mobileMenuButton : undefined}
+                  onClose={() => setNewSessionScreen(null)}
+                />
+              </div>
+            )}
+            {/* Desktop board and grid replace the terminal; its socket must detach
+                so one tmux window is never resized by two clients. */}
+            {!newSessionScreen && ((isMobile && !selectedChatId) || (!isMobile && usesClassicTerminal)) && (
+            <Terminal
+              session={selectedSession}
+              sessions={filteredSortedSessions}
+              hibernatingSession={selectedHibernatingSession}
+              activeAgentSessions={activeAgentSessions}
+              hibernatingSessions={hibernatingAgentSessions}
+              connectionStatus={connectionStatus}
+              connectionEpoch={connectionEpoch}
+              sendMessage={sendMessage}
+              subscribe={subscribe}
+              onClose={() => setSelectedSessionId(null)}
+              onSelectSession={setSelectedSessionId}
+              onSelectHibernatingSession={setSelectedHibernatingSessionId}
+              onNewSession={handleNewSession}
+              onKillSession={handleKillSession}
+              onRenameSession={handleRenameSession}
+              onOpenSettings={handleOpenSettings}
+              onOpenPorts={() => setIsPortsModalOpen(true)}
+              authUsername={authUsername}
+              systemUser={systemUser}
+              onSignOut={onSignOut}
+              slotName={slotName}
+              onSwitchSlot={onSwitchSlot}
+              onMoveToSlot={systemUser ? handleMoveToSlot : undefined}
+              onResumeSession={handleResumeSession}
+              onDuplicateSession={handleDuplicateSession}
+              onHibernateSession={handleHibernateSession}
+              onMoveToHistory={handleMoveToHistory}
+              onSwitchToAcp={(id) => void handleSwitchTmuxToAcp(id)}
+              historySessions={historyAgentSessions}
+              loading={!hasLoaded}
+              error={connectionError || serverError}
+            />
+            )}
+            {!usesClassicTerminal && (
+              <TerminalWorkspace
+                sessions={filteredSortedSessions}
+                hibernatingSessions={hibernatingAgentSessions}
+                selectedSessionId={selectedSessionId}
+                selectedHibernatingSessionId={selectedHibernatingSessionId}
+                systemUser={systemUser || ''}
+                onRename={handleRenameSession}
+                onHibernate={handleHibernateSession}
+                onDuplicate={handleDuplicateSession}
+                onMoveToSlot={systemUser ? handleMoveToSlot : undefined}
+                onKill={handleKillSession}
+                onResume={handleResumeSession}
+                onMoveToHistory={handleMoveToHistory}
+                onNewSession={openNewSession}
+                newSessionPage={newSessionPage}
+                onOpenChat={openChat}
+                onChatDeleted={(deletedId) => {
+                  if (selectedChatId === deletedId) setSelectedChatId(null)
+                }}
+                onSwitchChatToTmux={(id) => void handleSwitchChatToTmux(id)}
+                onSwitchSessionToAcp={(id) => void handleSwitchTmuxToAcp(id)}
+                onMoveToBottom={handleMoveTerminalToBottom}
+              />
+            )}
+          </div>
+          {(!usesClassicTerminal || (isMobile && Boolean(selectedChatId) && !newSessionScreen)) && (
+            <BottomTerminalPanel
+              sessions={filteredSortedSessions}
+              systemUser={systemUser || ''}
+              canMoveToTab={!usesClassicTerminal}
+              onNewTerminal={handleCreateBottomTerminal}
+              onMoveToTab={handleMoveTerminalToTab}
+              onKillSession={handleKillSession}
             />
           )}
         </div>
-        {(!usesClassicTerminal || (isMobile && Boolean(selectedChatId) && !newSessionScreen)) && (
-          <BottomTerminalPanel
-            sessions={filteredSortedSessions}
-            systemUser={systemUser || ''}
-            canMoveToTab={!usesClassicTerminal}
-            onNewTerminal={handleCreateBottomTerminal}
-            onMoveToTab={handleMoveTerminalToTab}
-            onKillSession={handleKillSession}
-          />
-        )}
       </div>
+
+      {!isMobile && (
+        <StatusBar
+          sessions={filteredSortedSessions}
+          selectedSessionId={selectedSessionId}
+          onOpenSession={openSession}
+          onOpenChat={openChat}
+        />
+      )}
 
       {isMobile && (selectedChatId || newSessionScreen) && (
         <SessionDrawer
@@ -1817,7 +1757,7 @@ export default function App({
         onClose={() => setIsPortsModalOpen(false)}
       />
 
-      <div className="pointer-events-none fixed bottom-4 right-4 z-[95] flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2">
+      <div className="pointer-events-none fixed bottom-4 right-4 z-[95] md:bottom-9 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2">
         <DownloadTray />
         <UploadTray />
       </div>

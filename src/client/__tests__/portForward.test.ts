@@ -1,17 +1,13 @@
 import { describe, expect, test } from 'bun:test'
 import { parseLocalhostPortUrl, type PortForwardConfig } from '@shared/portForward'
 import {
-  EXPLORER_PANEL_ID,
   MAX_PANES,
-  PORTS_PANEL_ID,
   capTerminalPanes,
   filePanelId,
   isPreviewPanelId,
-  isSidebarToolPanelId,
   isToolPanelId,
   keepPanes,
   parsePreviewPanelId,
-  pickContentGroup,
   previewPanelId,
   terminalPaneCount,
 } from '../lib/filePanels'
@@ -20,9 +16,8 @@ import { usePortForwardStore } from '../stores/portForwardStore'
 
 const terminals = (count: number) => Array.from({ length: count }, (_, i) => `term-${i}`)
 
-describe('AC7: tool panel bookkeeping for PORTS_PANEL_ID and preview:<port>', () => {
-  test('treats PORTS_PANEL_ID and preview:<port> as tool panels, excludes them from MAX_PANES, and preserves them on prune', () => {
-    expect(PORTS_PANEL_ID).toBe('ports')
+describe('AC7: tool panel bookkeeping for preview:<port>', () => {
+  test('treats preview:<port> as a tool panel, excludes it from MAX_PANES, and preserves it on prune', () => {
     const p3000 = previewPanelId(3000)
     const p5173 = previewPanelId(5173)
     expect(p3000).toBe('preview:3000')
@@ -33,44 +28,23 @@ describe('AC7: tool panel bookkeeping for PORTS_PANEL_ID and preview:<port>', ()
     expect(parsePreviewPanelId('preview:abc')).toBeNull()
     expect(isPreviewPanelId('file:["s1","/a"]')).toBe(false)
 
-    expect(isToolPanelId(PORTS_PANEL_ID)).toBe(true)
     expect(isToolPanelId(p3000)).toBe(true)
-    expect(isSidebarToolPanelId(PORTS_PANEL_ID)).toBe(true)
-    expect(isSidebarToolPanelId(EXPLORER_PANEL_ID)).toBe(true)
-    expect(isSidebarToolPanelId(p3000)).toBe(false)
 
     const fullTerminals = terminals(MAX_PANES)
-    const mixed = [PORTS_PANEL_ID, EXPLORER_PANEL_ID, p3000, p5173, ...fullTerminals]
-    expect(terminalPaneCount(mixed)).toBe(MAX_PANES)
+    expect(terminalPaneCount([p3000, p5173, ...fullTerminals])).toBe(MAX_PANES)
 
-    // keepPanes preserves PORTS_PANEL_ID and preview:<port> even when all terminal sessions disappear
+    // keepPanes preserves preview:<port> even when terminal sessions disappear
     const liveFile = filePanelId('term-0', '/README.md')
     const deadFile = filePanelId('gone', '/README.md')
     expect(
-      keepPanes([PORTS_PANEL_ID, p3000, liveFile, deadFile, 'term-0', 'gone'], new Set(['term-0']))
-    ).toEqual([PORTS_PANEL_ID, p3000, liveFile, 'term-0'])
+      keepPanes([p3000, liveFile, deadFile, 'term-0', 'gone'], new Set(['term-0']))
+    ).toEqual([p3000, liveFile, 'term-0'])
 
     // capTerminalPanes keeps tool panels while capping terminal panes at MAX_PANES
-    const overCap = [PORTS_PANEL_ID, p3000, ...terminals(MAX_PANES + 3), p5173]
-    const capped = capTerminalPanes(overCap)
-    expect(capped).toContain(PORTS_PANEL_ID)
+    const capped = capTerminalPanes([p3000, ...terminals(MAX_PANES + 3), p5173])
     expect(capped).toContain(p3000)
     expect(capped).toContain(p5173)
     expect(terminalPaneCount(capped)).toBe(MAX_PANES)
-
-    // pickContentGroup avoids sidebar-only groups containing explorer/ports
-    expect(
-      pickContentGroup(
-        [
-          { id: 'sidebar', panelIds: [EXPLORER_PANEL_ID, PORTS_PANEL_ID] },
-          { id: 'main', panelIds: ['term-0'] },
-        ],
-        'sidebar'
-      )
-    ).toBe('main')
-    expect(
-      pickContentGroup([{ id: 'sidebar', panelIds: [PORTS_PANEL_ID] }], 'sidebar')
-    ).toBeNull()
   })
 })
 

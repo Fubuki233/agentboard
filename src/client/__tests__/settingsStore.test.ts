@@ -462,9 +462,21 @@ describe('settings persistence migration', () => {
       .toBe('exec "${SHELL:-/bin/sh}" -i')
   })
 
+  test('v15 to v16 keeps a changed sidebar width under its new name and drops the old default', async () => {
+    const { migrate } = useSettingsStore.persist.getOptions()
+    const presets = DEFAULT_PRESETS.map((preset) => ({ ...preset }))
+    const run = async (sidebarWidth: number) =>
+      (await Promise.resolve(migrate!({ sidebarWidth, commandPresets: presets }, 15))) as unknown as Record<string, unknown>
+
+    expect(await run(330)).toMatchObject({ sidePanelWidth: 330 })
+    const untouched = await run(240)
+    expect(untouched).not.toHaveProperty('sidePanelWidth')
+    expect(untouched).not.toHaveProperty('sidebarWidth')
+  })
+
   test('runs the hibernating/history expansion rename for v5 persisted state', async () => {
     const options = useSettingsStore.persist.getOptions()
-    expect(options.version).toBe(15)
+    expect(options.version).toBe(16)
     if (!options.migrate) {
       throw new Error('Expected settings migration to be configured')
     }

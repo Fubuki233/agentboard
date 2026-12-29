@@ -233,10 +233,12 @@ export function resolveDefaultPresetId(
   return presets.find((preset) => preset.id === 'claude')?.id || presets[0]?.id || 'claude'
 }
 
-// Sidebar width constraints
-const SIDEBAR_MIN_WIDTH = 180
-const SIDEBAR_MAX_WIDTH = 400
-const SIDEBAR_DEFAULT_WIDTH = 240
+// Width constraints of the sidebar panel beside the activity bar
+const SIDE_PANEL_MIN_WIDTH = 220
+const SIDE_PANEL_MAX_WIDTH = 400
+const SIDE_PANEL_DEFAULT_WIDTH = 288
+/** What `sidebarWidth` was before v16 unless the user had changed it. */
+const OLD_SIDEBAR_DEFAULT_WIDTH = 240
 
 interface SettingsState {
   selectedSystemUser: string | null
@@ -292,8 +294,8 @@ interface SettingsState {
   setHistorySessionsExpanded: (expanded: boolean) => void
   hibernatingSessionsExpanded: boolean
   setHibernatingSessionsExpanded: (expanded: boolean) => void
-  sidebarWidth: number
-  setSidebarWidth: (width: number) => void
+  sidePanelWidth: number
+  setSidePanelWidth: (width: number) => void
   projectFilters: string[]
   setProjectFilters: (filters: string[]) => void
   hostFilters: string[]
@@ -449,10 +451,10 @@ export const useSettingsStore = create<SettingsState>()(
       setHistorySessionsExpanded: (expanded) => set({ historySessionsExpanded: expanded }),
       hibernatingSessionsExpanded: true,
       setHibernatingSessionsExpanded: (expanded) => set({ hibernatingSessionsExpanded: expanded }),
-      sidebarWidth: SIDEBAR_DEFAULT_WIDTH,
-      setSidebarWidth: (width) =>
+      sidePanelWidth: SIDE_PANEL_DEFAULT_WIDTH,
+      setSidePanelWidth: (width) =>
         set({
-          sidebarWidth: Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, width)),
+          sidePanelWidth: Math.max(SIDE_PANEL_MIN_WIDTH, Math.min(SIDE_PANEL_MAX_WIDTH, width)),
         }),
       projectFilters: [],
       setProjectFilters: (filters) => set({ projectFilters: filters }),
@@ -512,7 +514,7 @@ export const useSettingsStore = create<SettingsState>()(
     {
       name: 'agentboard-settings',
       storage: createJSONStorage(() => safeStorage),
-      version: 15,
+      version: 16,
       migrate: (persistedState: unknown, version: number) => {
         const state = persistedState as Record<string, unknown>
         delete state.codexSessionMode
@@ -649,8 +651,13 @@ export const useSettingsStore = create<SettingsState>()(
           state.notifyOnCompletion = true
         }
 
-        if (version < 15) {
-          console.info(`[agentboard:settings] Migrated from v${version} to v15`)
+        if (version < 16) {
+          // Renamed, so an old width kept in the cloud settings cannot come back either.
+          if (typeof state.sidebarWidth === 'number' && state.sidebarWidth !== OLD_SIDEBAR_DEFAULT_WIDTH) {
+            state.sidePanelWidth = Math.max(SIDE_PANEL_MIN_WIDTH, state.sidebarWidth)
+          }
+          delete state.sidebarWidth
+          console.info(`[agentboard:settings] Migrated from v${version} to v16`)
         }
 
         return {
@@ -671,9 +678,9 @@ export {
   DEFAULT_SYSTEM_USER_PROJECT_DIR,
   DEFAULT_COMMAND,
   MAX_PRESETS,
-  SIDEBAR_MIN_WIDTH,
-  SIDEBAR_MAX_WIDTH,
-  SIDEBAR_DEFAULT_WIDTH,
+  SIDE_PANEL_MIN_WIDTH,
+  SIDE_PANEL_MAX_WIDTH,
+  SIDE_PANEL_DEFAULT_WIDTH,
 }
 
 /**

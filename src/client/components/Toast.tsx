@@ -89,7 +89,7 @@ export function ToastViewport() {
   return (
     <BaseToast.Provider timeout={DEFAULT_TIMEOUT} toastManager={toastManager}>
       <BaseToast.Portal>
-        <BaseToast.Viewport className="fixed bottom-4 right-4 z-[100] flex flex-col gap-2">
+        <BaseToast.Viewport className="fixed bottom-4 right-4 z-[100] md:bottom-9 flex flex-col gap-2">
           <ToastList />
         </BaseToast.Viewport>
       </BaseToast.Portal>

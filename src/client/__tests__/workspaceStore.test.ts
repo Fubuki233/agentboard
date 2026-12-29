@@ -8,7 +8,7 @@ beforeEach(() => {
     view: 'terminal',
     panes: [],
     sidebarCollapsed: false,
-    filePanelOpen: false,
+    sidebarView: 'sessions',
     dockLayout: null,
     mobileBoardOpen: false,
     pinRequest: null,
@@ -29,7 +29,7 @@ describe('workspaceStore defaults', () => {
     expect(initial.view).toBe('terminal')
     expect(initial.panes).toEqual([])
     expect(initial.sidebarCollapsed).toBe(false)
-    expect(initial.filePanelOpen).toBe(false)
+    expect(initial.sidebarView).toBe('sessions')
     expect(initial.dockLayout).toBeNull()
     expect(initial.pinRequest).toBeNull()
     expect(initial.flashRequest).toBeNull()
@@ -162,11 +162,21 @@ describe('view and sidebar state', () => {
     expect(useWorkspaceStore.getState().view).toBe('terminal')
   })
 
-  test('toggleSidebar flips the collapsed flag each time', () => {
-    useWorkspaceStore.getState().toggleSidebar()
-    expect(useWorkspaceStore.getState().sidebarCollapsed).toBe(true)
-    useWorkspaceStore.getState().toggleSidebar()
-    expect(useWorkspaceStore.getState().sidebarCollapsed).toBe(false)
+  test('selectSidebarView opens another view, collapses the shown one and reopens it', () => {
+    const select = (view: 'files') => useWorkspaceStore.getState().selectSidebarView(view)
+    select('files')
+    expect(useWorkspaceStore.getState()).toMatchObject({ sidebarView: 'files', sidebarCollapsed: false })
+    select('files')
+    expect(useWorkspaceStore.getState()).toMatchObject({ sidebarView: 'files', sidebarCollapsed: true })
+    select('files')
+    expect(useWorkspaceStore.getState()).toMatchObject({ sidebarView: 'files', sidebarCollapsed: false })
+  })
+
+  test('showFilePanel shows files even when collapsed, and keeps them open', () => {
+    useWorkspaceStore.setState({ sidebarCollapsed: true })
+    useWorkspaceStore.getState().showFilePanel()
+    useWorkspaceStore.getState().showFilePanel()
+    expect(useWorkspaceStore.getState()).toMatchObject({ sidebarView: 'files', sidebarCollapsed: false })
   })
 })
 
@@ -199,8 +209,16 @@ describe('persisted state migration', () => {
     version: number
   ) => Record<string, unknown>
 
-  test('persist version is 3', () => {
-    expect(persistOptions.version).toBe(3)
+  test('persist version is 4', () => {
+    expect(persistOptions.version).toBe(4)
+  })
+
+  test('version 3 gains the sessions view and keeps the collapse and terminal height', () => {
+    const migrated = migrate(
+      { view: 'terminal', sidebarCollapsed: true, filePanelOpen: true, bottomTerminalHeight: 420 },
+      3
+    )
+    expect(migrated).toMatchObject({ sidebarView: 'sessions', sidebarCollapsed: true, bottomTerminalHeight: 420 })
   })
 
   test('version 0 slots become a compact panes list with no dock layout', () => {

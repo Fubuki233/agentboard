@@ -1,12 +1,12 @@
 /**
- * monitorHosts.ts - Which hosts the top bar shows, and the HTTP calls that
+ * monitorHosts.ts - Which hosts the status bar shows, and the HTTP calls that
  * manage the monitored host list.
  */
 import type { MonitorHost, MonitorHostState, Session } from '@shared/types'
 import { appPath } from './basePath'
 
 export const LOCAL_HOST_ID = 'local'
-export const MAX_TOPBAR_HOSTS = 3
+export const MAX_STATUS_HOSTS = 3
 
 const hostPart = (target: string) => target.slice(target.indexOf('@') + 1)
 
@@ -36,7 +36,7 @@ export function visibleHostIds(input: VisibleHostsInput): string[] {
   for (const id of [first, ...rest]) {
     if (!known.has(id) && id !== LOCAL_HOST_ID) continue
     if (!ids.includes(id)) ids.push(id)
-    if (ids.length >= MAX_TOPBAR_HOSTS) break
+    if (ids.length >= MAX_STATUS_HOSTS) break
   }
   return ids
 }

@@ -1,11 +1,10 @@
 import { beforeEach, describe, expect, test } from 'bun:test'
-import type { GpuReading, MonitorHostState, SystemMetrics } from '@shared/types'
-import { useHostMetricsStore } from '../stores/hostMetricsStore'
+import type { MonitorHostState, SystemMetrics } from '@shared/types'
+import { MAX_SAMPLES, useHostMetricsStore } from '../stores/hostMetricsStore'
 
-const HISTORY_LENGTH = 300
 const GB = 1024 ** 3
 
-function metrics(cpuPercent: number, gpus?: GpuReading[]): SystemMetrics {
+function metrics(cpuPercent: number): SystemMetrics {
   return {
     sampledAt: cpuPercent,
     cpu: { percent: cpuPercent, cores: 4, load: [1, 1, 1] },
@@ -18,27 +17,11 @@ function metrics(cpuPercent: number, gpus?: GpuReading[]): SystemMetrics {
       swapUsedBytes: 0,
     },
     disks: [{ mount: '/', totalBytes: 100 * GB, usedBytes: 25 * GB }],
-    ...(gpus ? { gpus } : {}),
   }
 }
 
-const gpu = (utilPercent: number): GpuReading => ({
-  index: 0,
-  name: 'GPU',
-  utilPercent,
-  memUsedBytes: 2 * GB,
-  memTotalBytes: 8 * GB,
-  temperatureC: 60,
-  powerW: 100,
-  powerLimitW: 200,
-  coreClockMhz: 1000,
-  coreClockMaxMhz: 2000,
-  memClockMhz: 5000,
-  memClockMaxMhz: 10000,
-})
-
 beforeEach(() => {
-  useHostMetricsStore.setState({ hosts: [], metrics: {}, history: {} })
+  useHostMetricsStore.setState({ hosts: [], metrics: {}, samples: {} })
 })
 
 describe('hostMetricsStore setHosts', () => {
@@ -58,46 +41,22 @@ describe('hostMetricsStore apply', () => {
     expect(useHostMetricsStore.getState().metrics.local).toEqual(sample)
   })
 
-  test('appends one history value per metric key', () => {
-    useHostMetricsStore.getState().apply('local', metrics(10))
-    useHostMetricsStore.getState().apply('local', metrics(20))
-    useHostMetricsStore.getState().apply('local', metrics(30))
-    const history = useHostMetricsStore.getState().history.local
-    expect(history?.cpu).toEqual([10, 20, 30])
-    expect(history?.ram).toEqual([50, 50, 50])
-    expect(history?.disk).toEqual([25, 25, 25])
-  })
-
-  test('skips keys whose percent is null', () => {
-    useHostMetricsStore.getState().apply('local', metrics(10))
-    const history = useHostMetricsStore.getState().history.local
-    expect(history?.gpu).toBeUndefined()
-    expect(history?.vram).toBeUndefined()
-  })
-
-  test('records GPU keys using the avg mode when gpus are present', () => {
-    useHostMetricsStore.getState().apply('gpu-box', metrics(10, [gpu(20)]))
-    useHostMetricsStore.getState().apply('gpu-box', metrics(10, [gpu(40)]))
-    expect(useHostMetricsStore.getState().history['gpu-box']?.gpu).toEqual([20, 40])
-  })
-
-  test('keeps each host history separate', () => {
+  test('keeps each host samples separate, oldest first', () => {
     useHostMetricsStore.getState().apply('a', metrics(10))
     useHostMetricsStore.getState().apply('b', metrics(90))
-    const { history } = useHostMetricsStore.getState()
-    expect(history.a?.cpu).toEqual([10])
-    expect(history.b?.cpu).toEqual([90])
+    useHostMetricsStore.getState().apply('a', metrics(20))
+    const { samples, metrics: latest } = useHostMetricsStore.getState()
+    expect(samples.a?.map((sample) => sample.cpu?.percent)).toEqual([10, 20])
+    expect(samples.b?.map((sample) => sample.cpu?.percent)).toEqual([90])
+    expect(latest.a?.cpu?.percent).toBe(20)
   })
 
-  test(`caps each key history at ${HISTORY_LENGTH} samples, dropping the oldest`, () => {
+  test('caps the samples at MAX_SAMPLES, dropping the oldest', () => {
     const { apply } = useHostMetricsStore.getState()
-    for (let i = 0; i < HISTORY_LENGTH + 50; i++) {
-      apply('local', metrics(i % 100))
-    }
-    const cpu = useHostMetricsStore.getState().history.local?.cpu ?? []
-    expect(cpu).toHaveLength(HISTORY_LENGTH)
-    // The first 50 samples (0..49) were dropped, so the oldest kept is sample 50.
-    expect(cpu[0]).toBe(50)
-    expect(cpu[cpu.length - 1]).toBe((HISTORY_LENGTH + 49) % 100)
+    for (let i = 0; i < MAX_SAMPLES + 50; i++) apply('local', metrics(i))
+    const kept = useHostMetricsStore.getState().samples.local ?? []
+    expect(kept).toHaveLength(MAX_SAMPLES)
+    expect(kept[0]?.sampledAt).toBe(50)
+    expect(kept[kept.length - 1]?.sampledAt).toBe(MAX_SAMPLES + 49)
   })
 })

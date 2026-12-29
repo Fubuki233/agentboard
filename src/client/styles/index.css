@@ -688,6 +688,14 @@ body {
   padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 
+/* Tablets have the status bar below the terminal; only an open keyboard covers it. */
+@media (min-width: 768px) {
+  .ios:not(.keyboard-visible) .terminal-mobile-overlay {
+    height: 100%;
+    padding-bottom: 0;
+  }
+}
+
 /* Project badge - theme-aware colors using --badge-hue custom property */
 .project-badge {
   background-color: hsl(var(--badge-hue) 60% 50% / 0.2);
@@ -1004,4 +1012,9 @@ body {
 
 .markdown-content .katex-display > .katex {
   white-space: nowrap;
+}
+
+/* Monitor charts: a plain cursor line in the text colour. */
+.ab-trend-chart .u-hz .u-cursor-x {
+  border-right: 1px solid var(--text-secondary);
 }

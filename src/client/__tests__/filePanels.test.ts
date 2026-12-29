@@ -90,3 +90,11 @@ describe('new session panel', () => {
 beforeEach(() => {
   useWorkspaceStore.setState({ panes: [], fileRequest: null, fileTabsAvailable: false })
 })
+
+describe('retired panels', () => {
+  test('capping and pruning a saved layout drop the explorer and ports panels', () => {
+    const saved = ['explorer', 's1', 'ports']
+    expect(capTerminalPanes(saved)).toEqual(['s1'])
+    expect(keepPanes(saved, new Set(['s1']))).toEqual(['s1'])
+  })
+})

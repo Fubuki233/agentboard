@@ -1,15 +1,16 @@
 /**
- * FileExplorerPanel.tsx - Docked VS Code-style explorer beside the terminals.
+ * FileExplorerPanel.tsx - The sidebar's file panel: the selected session's project as a tree.
  * Folders load as they expand; files preview on click; rows drag their path
  * into a terminal or move within the tree; desktop files dropped here upload.
  */
-import { useMemo, type DragEvent } from 'react'
+import { useMemo, useState, type DragEvent } from 'react'
 import {
+  ChevronDownIcon,
+  ChevronRightIcon,
   FilePlus02Icon,
   FolderPlusIcon,
   MinusSquareIcon,
   RefreshCw01Icon,
-  XCloseIcon,
 } from '@untitledui-icons/react/line'
 import type { Session } from '@shared/types'
 import type { FileApiContext } from '../lib/fileManagerApi'
@@ -21,43 +22,30 @@ import { DeleteConfirmDialog } from './explorer/DeleteConfirmDialog'
 import { hasOsFiles, osFileDropEffect } from './explorer/ExplorerRow'
 import { ExplorerTreeView } from './explorer/ExplorerTreeView'
 import { useExplorerTree } from './explorer/useExplorerTree'
+import { PanelHeader, PanelIconButton } from './PanelHeader'
 
 interface FileExplorerPanelProps {
   session: Session
   systemUser: string
-  /** Shown as a close button; the docked panel closes from its tab instead. */
-  onClose?: () => void
-}
-
-function HeaderButton({ icon: Icon, label, onClick }: {
-  icon: typeof XCloseIcon
-  label: string
-  onClick: () => void
-}) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-label={label}
-      title={label}
-      className="rounded p-1 text-muted hover:bg-hover hover:text-primary"
-    >
-      <Icon width={14} height={14} />
-    </button>
-  )
 }
 
 function droppedHere(event: DragEvent): boolean {
   return hasOsFiles(event) && event.currentTarget.contains(event.target as Node)
 }
 
-function Explorer({ session, systemUser, onClose }: FileExplorerPanelProps) {
+function Explorer({ session, systemUser }: FileExplorerPanelProps) {
   const { t } = useAppTranslation()
+  const [folded, setFolded] = useState(false)
   const context = useMemo<FileApiContext>(() => ({ sessionId: session.id, systemUser }), [session.id, systemUser])
   const fileViewer = useFileViewer(session, systemUser)
   const root = session.projectPath
   const explorer = useExplorerTree(context, root, fileViewer.openPreview)
   const pendingDelete = explorer.pendingDelete
+  const Chevron = folded ? ChevronRightIcon : ChevronDownIcon
+  const create = (kind: 'file' | 'directory') => {
+    setFolded(false)
+    explorer.startCreate(kind)
+  }
 
   return (
     <aside
@@ -76,25 +64,31 @@ function Explorer({ session, systemUser, onClose }: FileExplorerPanelProps) {
         explorer.uploadDrop(captureDataTransfer(event.dataTransfer), root)
       }}
     >
-      <header className="flex h-10 shrink-0 items-center gap-0.5 border-b border-border py-1.5 pl-3 pr-1.5">
-        <h2 className="min-w-0 flex-1 truncate text-xs font-medium text-primary" title={root}>
-          {getPathLeaf(root) ?? root}
-        </h2>
-        <HeaderButton icon={FilePlus02Icon} label={t('workspace.explorer.newFile')} onClick={() => explorer.startCreate('file')} />
-        <HeaderButton icon={FolderPlusIcon} label={t('workspace.explorer.newFolder')} onClick={() => explorer.startCreate('directory')} />
-        <HeaderButton icon={RefreshCw01Icon} label={t('workspace.refreshFiles')} onClick={explorer.refresh} />
-        <HeaderButton icon={MinusSquareIcon} label={t('workspace.explorer.collapseAll')} onClick={explorer.collapseAll} />
+      <PanelHeader title={t('workspace.activity.files')}>
+        <PanelIconButton icon={FilePlus02Icon} label={t('workspace.explorer.newFile')} onClick={() => create('file')} />
+        <PanelIconButton icon={FolderPlusIcon} label={t('workspace.explorer.newFolder')} onClick={() => create('directory')} />
+        <PanelIconButton icon={RefreshCw01Icon} label={t('workspace.refreshFiles')} onClick={explorer.refresh} />
+        <PanelIconButton icon={MinusSquareIcon} label={t('workspace.explorer.collapseAll')} onClick={explorer.collapseAll} />
         <button
           type="button"
           onClick={fileViewer.openManager}
-          className="rounded px-1.5 py-0.5 text-[11px] text-secondary hover:bg-hover hover:text-primary"
+          className="h-[26px] shrink-0 rounded-[6px] px-[8px] text-[12px] text-secondary transition-colors hover:bg-hover hover:text-primary"
         >
           {t('workspace.manageFiles')}
         </button>
-        {onClose && <HeaderButton icon={XCloseIcon} label={t('workspace.closeFiles')} onClick={onClose} />}
-      </header>
-      {explorer.error && <p className="shrink-0 px-3 py-2 text-xs text-danger" role="alert">{explorer.error}</p>}
-      <ExplorerTreeView explorer={explorer} />
+      </PanelHeader>
+      <button
+        type="button"
+        aria-expanded={!folded}
+        onClick={() => setFolded((value) => !value)}
+        title={root}
+        className="flex h-[30px] shrink-0 items-center gap-[6px] pl-[10px] pr-[12px] text-left"
+      >
+        <Chevron width={13} height={13} className="shrink-0 text-muted" />
+        <span className="truncate text-[12px] font-medium text-primary">{getPathLeaf(root) ?? root}</span>
+      </button>
+      {explorer.error && <p className="shrink-0 px-[12px] py-[8px] text-[12px] text-danger" role="alert">{explorer.error}</p>}
+      {!folded && <ExplorerTreeView explorer={explorer} />}
       {pendingDelete && (
         <DeleteConfirmDialog
           names={pendingDelete.map((path) => explorer.cache.entry(path).name)}

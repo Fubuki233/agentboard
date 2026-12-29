@@ -3,7 +3,7 @@
  * Dockview renders them through portals, which keep this React context.
  */
 import { createContext, useContext } from 'react'
-import type { AgentSession, Session, SessionKillSource } from '@shared/types'
+import type { AgentSession, SessionKillSource } from '@shared/types'
 
 /** What the new-session page needs from the app shell, wherever it is shown. */
 export interface NewSessionPageActions {
@@ -21,8 +21,6 @@ export interface NewSessionPageActions {
 export interface WorkspaceActions {
   selectedSessionId: string | null
   systemUser: string
-  /** Session whose project the explorer panel shows (the selected one). */
-  explorerSession: Session | null
   hibernatingSessions: AgentSession[]
   onRename: (sessionId: string, name: string) => void
   onHibernate: (agentSessionId: string) => void
@@ -33,8 +31,6 @@ export interface WorkspaceActions {
   onMoveToHistory: (sessionId: string) => void
   /** Opens the new-session tab in the active group. */
   onNewSession: () => boolean | void
-  /** Focuses an existing session tab from a tool panel (e.g. Ports). */
-  onSelectSession?: (sessionId: string) => void
   /** Opens or focuses an ACP chat tab. */
   onOpenChat?: (chatId: string) => void
   /** Connects the new-session page to the app shell. */
@@ -76,18 +72,6 @@ export interface FileTabParams {
   preview: boolean
 }
 
-/** The explorer panel carries no data; it follows the selected session. */
-export interface ExplorerTabParams {
-  kind: 'explorer'
-  preview?: false
-}
-
-/** The ports panel lists forwarded and auto-detected local ports. */
-export interface PortsTabParams {
-  kind: 'ports'
-  preview?: false
-}
-
 /** An embedded frontend preview tab for a forwarded local port. */
 export interface PreviewTabParams {
   kind: 'preview'
@@ -103,18 +87,16 @@ export interface ChatTabParams {
   preview: boolean
 }
 
-/** The new-session page. As a preview it only fills an empty workspace and gives way to any other tab. */
+/** The new-session page. */
 export interface NewSessionTabParams {
   kind: 'new-session'
   cwd?: string
-  preview: boolean
+  preview?: false
 }
 
 export type TabParams =
   | TerminalTabParams
   | FileTabParams
-  | ExplorerTabParams
-  | PortsTabParams
   | PreviewTabParams
   | ChatTabParams
   | NewSessionTabParams

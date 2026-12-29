@@ -49,10 +49,10 @@ const DEFAULT_METRICS = ['cpu', 'ram', 'disk'] as const
 beforeEach(() => {
   storage.clear()
   useMonitorPrefsStore.setState({
-    density: 'compact',
-    placement: 'topbar',
-    histogramWindowSec: 30,
-    gpuMode: 'cards',
+    gpuMode: 'avg',
+    layout: 'list',
+    chartHostId: null,
+    foldedHostIds: [],
     pinnedHostIds: [],
     metricsByHost: {},
     followTerminalHost: true,
@@ -62,10 +62,10 @@ beforeEach(() => {
 
 describe('monitorPrefsStore defaults', () => {
   test('the initial store state uses the documented defaults', () => {
-    expect(INITIAL_STATE.density).toBe('compact')
-    expect(INITIAL_STATE.placement).toBe('topbar')
-    expect(INITIAL_STATE.histogramWindowSec).toBe(30)
-    expect(INITIAL_STATE.gpuMode).toBe('cards')
+    expect(INITIAL_STATE.layout).toBe('list')
+    expect(INITIAL_STATE.chartHostId).toBeNull()
+    expect(INITIAL_STATE.foldedHostIds).toEqual([])
+    expect(INITIAL_STATE.gpuMode).toBe('avg')
     expect(INITIAL_STATE.followTerminalHost).toBe(true)
     expect(INITIAL_STATE.pinnedHostIds).toEqual([])
     expect(INITIAL_STATE.metricsByHost).toEqual({})
@@ -157,13 +157,54 @@ describe('moveMetric', () => {
   })
 })
 
+describe('machine views', () => {
+  test('toggleFold folds and unfolds one machine', () => {
+    useMonitorPrefsStore.getState().toggleFold('a')
+    useMonitorPrefsStore.getState().toggleFold('b')
+    useMonitorPrefsStore.getState().toggleFold('a')
+    expect(useMonitorPrefsStore.getState().foldedHostIds).toEqual(['b'])
+  })
+
+  test('showChart shows the large charts of one machine', () => {
+    useMonitorPrefsStore.getState().showChart('h1')
+    expect(useMonitorPrefsStore.getState()).toMatchObject({ layout: 'chart', chartHostId: 'h1' })
+  })
+})
+
+describe('migration', () => {
+  test('an old unversioned state turns cards into avg and keeps pins and metrics', () => {
+    const migrate = useMonitorPrefsStore.persist.getOptions().migrate as unknown as (
+      persisted: unknown,
+      version: number
+    ) => Record<string, unknown>
+    const migrated = migrate(
+      {
+        density: 'standard',
+        gpuMode: 'cards',
+        pinnedHostIds: ['a'],
+        pinsCustomized: true,
+        metricsByHost: { a: ['cpu', 'net'] },
+      },
+      0
+    )
+    expect(migrated).toMatchObject({
+      gpuMode: 'avg',
+      pinnedHostIds: ['a'],
+      pinsCustomized: true,
+      metricsByHost: { a: ['cpu', 'net'] },
+      layout: 'list',
+    })
+    expect('density' in migrated).toBe(false)
+  })
+})
+
 describe('set and persistence', () => {
   test('set() merges partial state', () => {
-    useMonitorPrefsStore.getState().set({ density: 'standard', histogramWindowSec: 120 })
+    useMonitorPrefsStore.getState().set({ gpuMode: 'max', followTerminalHost: false })
     const state = useMonitorPrefsStore.getState()
-    expect(state.density).toBe('standard')
-    expect(state.histogramWindowSec).toBe(120)
-    expect(state.gpuMode).toBe('cards')
+    expect(state.gpuMode).toBe('max')
+    expect(state.followTerminalHost).toBe(false)
+    expect(state.layout).toBe('list')
   })
 
   test('changes are written to localStorage under agentboard-monitor-prefs', async () => {
@@ -172,10 +213,10 @@ describe('set and persistence', () => {
     const freshPath = '../stores/monitorPrefsStore?persist-test'
     const { useMonitorPrefsStore: fresh } = (await import(freshPath)) as typeof import('../stores/monitorPrefsStore')
     storage.clear()
-    fresh.getState().set({ density: 'standard' })
+    fresh.getState().set({ gpuMode: 'max' })
     const raw = storage.getItem('agentboard-monitor-prefs')
     expect(raw).not.toBeNull()
-    const parsed = JSON.parse(raw!) as { state: { density: string } }
-    expect(parsed.state.density).toBe('standard')
+    const parsed = JSON.parse(raw!) as { state: { gpuMode: string } }
+    expect(parsed.state.gpuMode).toBe('max')
   })
 })

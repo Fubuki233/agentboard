@@ -6,38 +6,9 @@ beforeEach(() => {
     view: 'terminal',
     panes: [],
     sidebarCollapsed: false,
-    filePanelOpen: false,
-    filePanelFocusRequest: false,
-    filePanelCovered: false,
+    sidebarView: 'sessions',
     dockLayout: null,
     mobileBoardOpen: false,
-  })
-})
-
-describe('file panel state', () => {
-  test('filePanelOpen defaults to false', () => {
-    expect(useWorkspaceStore.getInitialState().filePanelOpen).toBe(false)
-  })
-
-  test('toggleFilePanel flips the flag each time', () => {
-    useWorkspaceStore.getState().toggleFilePanel()
-    expect(useWorkspaceStore.getState().filePanelOpen).toBe(true)
-    useWorkspaceStore.getState().toggleFilePanel()
-    expect(useWorkspaceStore.getState().filePanelOpen).toBe(false)
-  })
-
-  test('toggleFilePanel brings a covered explorer forward instead of closing it', () => {
-    useWorkspaceStore.setState({ filePanelOpen: true, filePanelCovered: true })
-    useWorkspaceStore.getState().toggleFilePanel()
-    expect(useWorkspaceStore.getState()).toMatchObject({ filePanelOpen: true, filePanelFocusRequest: true })
-  })
-
-  test('showFilePanel asks for focus even when the explorer is already open', () => {
-    useWorkspaceStore.setState({ filePanelOpen: true })
-    useWorkspaceStore.getState().showFilePanel()
-    expect(useWorkspaceStore.getState()).toMatchObject({ filePanelOpen: true, filePanelFocusRequest: true })
-    useWorkspaceStore.getState().clearFilePanelFocusRequest()
-    expect(useWorkspaceStore.getState().filePanelFocusRequest).toBe(false)
   })
 })
 
@@ -64,21 +35,19 @@ describe('persistence', () => {
     state: ReturnType<typeof useWorkspaceStore.getState>
   ) => Record<string, unknown>
 
-  test('persists view, sidebar and file panel; panes and dock layout are saved per identity', () => {
+  test('persists view and sidebar; panes and dock layout are saved per identity', () => {
     const persisted = partialize({
       ...useWorkspaceStore.getInitialState(),
       view: 'board',
       panes: ['a'],
       sidebarCollapsed: true,
-      filePanelOpen: true,
-      portsPanelOpen: true,
+      sidebarView: 'files',
       dockLayout: { panels: ['a'] },
     })
     expect(persisted).toEqual({
       view: 'board',
       sidebarCollapsed: true,
-      filePanelOpen: true,
-      portsPanelOpen: true,
+      sidebarView: 'files',
       bottomTerminalOpen: false,
       bottomTerminalHeight: 280,
     })
@@ -105,10 +74,10 @@ describe('version 0 migration', () => {
     expect(panes[0]).toBe('s1')
   })
 
-  test('migrated state has no dock layout and the file panel closed', () => {
+  test('migrated state has no dock layout and the sessions view', () => {
     const migrated = migrate({ view: 'single', slots: ['a'] }, 0)
     expect(migrated.dockLayout).toBeNull()
-    expect(migrated.filePanelOpen).toBe(false)
+    expect(migrated.sidebarView).toBe('sessions')
   })
 })
 

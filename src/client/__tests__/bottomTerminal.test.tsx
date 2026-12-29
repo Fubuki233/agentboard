@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test'
-import TestRenderer, { act, type ReactTestInstance } from 'react-test-renderer'
-import type { Session } from '@shared/types'
+import TestRenderer, { act } from 'react-test-renderer'
+import i18n from 'i18next'
+import '../i18n/index'
 import { useChatStore } from '../stores/chatStore'
 import {
   DEFAULT_BOTTOM_TERMINAL_HEIGHT,
@@ -8,7 +9,7 @@ import {
   MIN_BOTTOM_TERMINAL_HEIGHT,
   useWorkspaceStore,
 } from '../stores/workspaceStore'
-import WorkspaceTopBar from '../components/WorkspaceTopBar'
+import ActivityBar from '../components/ActivityBar'
 
 const globalAny = globalThis as typeof globalThis & {
   window?: Window & typeof globalThis
@@ -17,25 +18,6 @@ const globalAny = globalThis as typeof globalThis & {
 
 const originalWindow = globalAny.window
 const originalDocument = globalAny.document
-
-function instanceText(node: ReactTestInstance): string {
-  return node.children
-    .map((child) => (typeof child === 'string' ? child : instanceText(child)))
-    .join('')
-}
-
-function makeSession(id: string, name = id): Session {
-  return {
-    id,
-    name,
-    tmuxWindow: `agentboard:${id}`,
-    projectPath: '/shared/agentboard',
-    status: 'waiting',
-    lastActivity: '2026-12-18T10:00:00.000Z',
-    createdAt: '2026-12-18T09:00:00.000Z',
-    source: 'managed',
-  }
-}
 
 beforeAll(() => {
   globalAny.window = {
@@ -73,8 +55,6 @@ beforeEach(() => {
     bottomTerminalIds: [],
     activeBottomTerminalId: null,
     tabTerminalRequest: null,
-    filePanelOpen: false,
-    portsPanelOpen: false,
   })
   useChatStore.setState({
     agents: [
@@ -156,8 +136,8 @@ describe('workspaceStore VS Code-style bottom terminal state', () => {
   })
 })
 
-describe('WorkspaceTopBar bottom terminal toggle', () => {
-  test('renders terminal toggle button with docked count and invokes callback', () => {
+describe('ActivityBar bottom terminal toggle', () => {
+  test('renders the terminal toggle as pressed while open and invokes the callback', () => {
     useWorkspaceStore.setState({
       view: 'terminal',
       bottomTerminalOpen: true,
@@ -168,20 +148,21 @@ describe('WorkspaceTopBar bottom terminal toggle', () => {
     let renderer!: TestRenderer.ReactTestRenderer
     act(() => {
       renderer = TestRenderer.create(
-        <WorkspaceTopBar
-          sessions={[makeSession('t1'), makeSession('t2')]}
-          selectedSessionId={null}
-          onOpen={() => {}}
-          onToggleBottomTerminal={onToggle}
+        <ActivityBar
+          attentionCount={0}
+          onToggleTerminal={onToggle}
+          onOpenSettings={() => {}}
+          account={{ connectionStatus: 'connected', userName: 'operator', tailscaleIp: null }}
         />
       )
     })
     mounted.push(renderer)
 
-    const btn = renderer.root.findByProps({ 'data-testid': 'toggle-bottom-terminal' })
+    const btn = renderer.root.findAll(
+      (node) => node.type === 'button' && node.props['data-testid'] === 'toggle-bottom-terminal'
+    )[0]!
     expect(btn.props['aria-pressed']).toBe(true)
-    expect(instanceText(btn)).toContain('终端')
-    expect(instanceText(btn)).toContain('2')
+    expect(btn.props['aria-label']).toBe(i18n.t('workspace.activity.terminal'))
 
     act(() => {
       btn.props.onClick()

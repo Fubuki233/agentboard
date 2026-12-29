@@ -15,7 +15,8 @@ import { useWorkspaceStore } from '../stores/workspaceStore'
 
 await import('../i18n/index')
 const { default: i18n } = await import('i18next')
-const { default: WorkspaceTopBar } = await import('../components/WorkspaceTopBar')
+const { default: StatusBar } = await import('../components/StatusBar')
+const { useBoardSummary } = await import('../hooks/useBoardSummary')
 
 function makeChat(overrides: Partial<AcpChatSummary> & { id: string }): AcpChatSummary {
   return {
@@ -118,7 +119,7 @@ describe('unified 4-state ACP chat status', () => {
     expect(useChatStore.getState().unreadChatIds).toContain('c2')
   })
 
-  test('WorkspaceTopBar counts ACP chats alongside tmux sessions and jumps to attention ACP chats', () => {
+  test('the board summary counts ACP chats alongside tmux sessions and the status bar jumps to attention ACP chats', () => {
     useChatStore.setState({
       chats: [
         makeChat({ id: 'c-att', title: 'Approve Deploy', liveStatus: 'waiting' }),
@@ -131,23 +132,27 @@ describe('unified 4-state ACP chat status', () => {
       unreadChatIds: ['c-rev'],
     })
     const onOpenChat = mock((_id: string) => {})
+    let counts: Record<string, number> = {}
+    function Probe() {
+      counts = useBoardSummary([], null).counts
+      return null
+    }
     let renderer!: TestRenderer.ReactTestRenderer
     act(() => {
       renderer = TestRenderer.create(
-        <WorkspaceTopBar
-          sessions={[]}
-          selectedSessionId={null}
-          onOpen={() => {}}
-          onOpenChat={onOpenChat}
-        />
+        <>
+          <Probe />
+          <StatusBar
+            sessions={[]}
+            selectedSessionId={null}
+            onOpenSession={() => {}}
+            onOpenChat={onOpenChat}
+          />
+        </>
       )
     })
 
-    const barText = textOf(renderer.root)
-    expect(barText).toContain('Needs you 1')
-    expect(barText).toContain('Running 2')
-    expect(barText).toContain('To review 1')
-    expect(barText).toContain('Idle 1')
+    expect(counts).toEqual({ attention: 1, running: 2, review: 1, idle: 1 })
 
     const jumpBtn = renderer.root
       .findAllByType('button')

@@ -23,7 +23,7 @@ export function formatGb(bytes: number, digits = 1): string {
   return (bytes / BYTES_PER_GB).toFixed(digits)
 }
 
-/** The top bar shows the system disk, which is what fills up and hurts. */
+/** A single disk reading means the system disk, which is what fills up and hurts. */
 export function primaryDisk(disks: DiskUsage[] | null): DiskUsage | null {
   if (!disks || disks.length === 0) return null
   return disks.find((disk) => disk.mount === '/') ?? disks[0] ?? null

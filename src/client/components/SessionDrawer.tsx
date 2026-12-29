@@ -20,7 +20,7 @@ import {
 } from '@untitledui-icons/react/line'
 import type { AcpChatSummary } from '@shared/acp'
 import type { AgentSession, AgentType, Session } from '@shared/types'
-import { ResourceLine } from './ResourceMeters'
+import { ResourceLine } from './ResourceLine'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import { useChatStore } from '../stores/chatStore'
 import { useSessionStore } from '../stores/sessionStore'

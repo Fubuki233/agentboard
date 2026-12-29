@@ -10,6 +10,10 @@ import { MAX_PANES, keepPanes, terminalPaneCount } from '../lib/filePanels'
 
 export type WorkspaceView = 'board' | 'terminal'
 
+/** What the sidebar beside the activity bar shows. */
+export const SIDEBAR_VIEWS = ['sessions', 'files', 'ports', 'monitor'] as const
+export type SidebarView = (typeof SIDEBAR_VIEWS)[number]
+
 export { MAX_PANES }
 
 /** A file to show as a workspace tab; the nonce lets the same file be asked for again. */
@@ -68,8 +72,7 @@ interface WorkspaceState {
   view: WorkspaceView
   panes: string[]
   sidebarCollapsed: boolean
-  filePanelOpen: boolean
-  portsPanelOpen: boolean
+  sidebarView: SidebarView
   /** VS Code-style integrated bottom terminal panel state. */
   bottomTerminalOpen: boolean
   bottomTerminalHeight: number
@@ -91,24 +94,14 @@ interface WorkspaceState {
   /** Nonce incremented when the new-session tab has done its job and should close. */
   newSessionCloseNonce: number
   tabTerminalRequest: TerminalTabRequest | null
-  /** Nonce incremented when the user clicks the top-bar Ports button to focus the Ports tab. */
-  portsFocusNonce: number
-  /** The explorer tab should come to the front of its group. */
-  filePanelFocusRequest: boolean
-  /** The explorer is open but another tab of its group (Ports) is in front of it. */
-  filePanelCovered: boolean
   /** True while the desktop workspace is mounted and can show file/preview tabs. */
   fileTabsAvailable: boolean
   setView: (view: WorkspaceView) => void
-  toggleSidebar: () => void
-  toggleFilePanel: () => void
-  setFilePanelOpen: (open: boolean) => void
+  /** Activity bar click: opens a view, or collapses the sidebar when that view is already open. */
+  selectSidebarView: (view: SidebarView) => void
+  /** Opens a view and leaves it open when it already is. */
+  showSidebarView: (view: SidebarView) => void
   showFilePanel: () => void
-  clearFilePanelFocusRequest: () => void
-  setFilePanelCovered: (covered: boolean) => void
-  togglePortsPanel: () => void
-  setPortsPanelOpen: (open: boolean) => void
-  focusPortsPanel: () => void
   setBottomTerminalOpen: (open: boolean) => void
   toggleBottomTerminal: () => void
   setBottomTerminalHeight: (height: number) => void
@@ -146,8 +139,7 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       view: 'terminal',
       panes: [],
       sidebarCollapsed: false,
-      filePanelOpen: false,
-      portsPanelOpen: false,
+      sidebarView: 'sessions',
       bottomTerminalOpen: false,
       bottomTerminalHeight: DEFAULT_BOTTOM_TERMINAL_HEIGHT,
       bottomTerminalMaximized: false,
@@ -163,32 +155,16 @@ export const useWorkspaceStore = create<WorkspaceState>()(
       newSessionRequest: null,
       newSessionCloseNonce: 0,
       tabTerminalRequest: null,
-      portsFocusNonce: 0,
-      filePanelFocusRequest: false,
-      filePanelCovered: false,
       fileTabsAvailable: false,
       setView: (view) => set({ view }),
-      toggleSidebar: () => set((state) => ({ sidebarCollapsed: !state.sidebarCollapsed })),
-      // A covered explorer looks closed, so the toggle brings it forward instead of removing it.
-      toggleFilePanel: () =>
+      selectSidebarView: (view) =>
         set((state) =>
-          state.filePanelOpen && !state.filePanelCovered
-            ? { filePanelOpen: false }
-            : { filePanelOpen: true, filePanelFocusRequest: true }
+          state.sidebarView === view && !state.sidebarCollapsed
+            ? { sidebarCollapsed: true }
+            : { sidebarView: view, sidebarCollapsed: false }
         ),
-      showFilePanel: () => set({ filePanelOpen: true, filePanelFocusRequest: true }),
-      clearFilePanelFocusRequest: () => set({ filePanelFocusRequest: false }),
-      setFilePanelCovered: (filePanelCovered) => set({ filePanelCovered }),
-      setFilePanelOpen: (filePanelOpen) => set((state) => state.filePanelOpen === filePanelOpen ? state : { filePanelOpen }),
-      togglePortsPanel: () => set((state) => ({ portsPanelOpen: !state.portsPanelOpen })),
-      setPortsPanelOpen: (portsPanelOpen) => set((state) => state.portsPanelOpen === portsPanelOpen ? state : { portsPanelOpen }),
-      focusPortsPanel: () =>
-        set((state) => ({
-          view: 'terminal',
-          filePanelOpen: true,
-          portsPanelOpen: true,
-          portsFocusNonce: state.portsFocusNonce + 1,
-        })),
+      showSidebarView: (sidebarView) => set({ sidebarView, sidebarCollapsed: false }),
+      showFilePanel: () => get().showSidebarView('files'),
       setBottomTerminalOpen: (bottomTerminalOpen) =>
         set((state) => ({
           bottomTerminalOpen,
@@ -340,31 +316,29 @@ export const useWorkspaceStore = create<WorkspaceState>()(
     }),
     {
       name: 'agentboard-workspace',
-      version: 3,
+      version: 4,
       storage: createJSONStorage(() => safeStorage),
       // Panes and the dock layout belong to one identity; workspaceLayoutScope saves them.
-      partialize: ({ view, sidebarCollapsed, filePanelOpen, portsPanelOpen, bottomTerminalOpen, bottomTerminalHeight }) => ({
+      partialize: ({ view, sidebarCollapsed, sidebarView, bottomTerminalOpen, bottomTerminalHeight }) => ({
         view,
         sidebarCollapsed,
-        filePanelOpen,
-        portsPanelOpen,
+        sidebarView,
         bottomTerminalOpen,
         bottomTerminalHeight,
       }),
-      // v0 stored fixed slots with nulls; v0 and v1 had separate multi and single views.
+      // v0 stored fixed slots with nulls; v0 and v1 had separate multi and single views;
+      // before v4 files and ports were workspace panels with their own open flags.
       migrate: (persisted, version) => {
         const old = (persisted ?? {}) as Partial<WorkspaceState> & {
           view?: string
           slots?: Array<string | null>
         }
         return {
-          ...old,
           view: old.view === 'board' ? 'board' : 'terminal',
           panes: version >= 1 ? old.panes ?? [] : (old.slots ?? []).filter((id): id is string => Boolean(id)).slice(0, MAX_PANES),
           dockLayout: version >= 1 ? old.dockLayout ?? null : null,
           sidebarCollapsed: old.sidebarCollapsed ?? false,
-          filePanelOpen: old.filePanelOpen ?? false,
-          portsPanelOpen: old.portsPanelOpen ?? false,
+          sidebarView: old.sidebarView ?? 'sessions',
           bottomTerminalOpen: version >= 3 ? Boolean(old.bottomTerminalOpen) : false,
           bottomTerminalHeight: clampBottomTerminalHeight(old.bottomTerminalHeight ?? DEFAULT_BOTTOM_TERMINAL_HEIGHT),
         } as Partial<WorkspaceState>

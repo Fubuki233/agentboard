@@ -2,9 +2,8 @@ import { describe, expect, test } from 'bun:test'
 import type { GpuReading, SystemMetrics } from '@shared/types'
 import {
   availableMetrics,
-  bucketHistory,
   defaultMetrics,
-  metricTone,
+  formatRateWithUnit,
   readMetric,
   type GpuMode,
   type MetricKey,
@@ -16,7 +15,7 @@ const MIB = 1024 ** 2
 const ALL_KEYS: MetricKey[] = ['cpu', 'ram', 'swap', 'disk', 'net', 'load', 'gpu', 'vram', 'gpuTemp', 'gpuPower', 'gpuClock', 'memClock']
 const SYSTEM_KEYS: MetricKey[] = ['cpu', 'ram', 'swap', 'disk', 'net', 'load']
 const GPU_KEYS: MetricKey[] = ['gpu', 'vram', 'gpuTemp', 'gpuPower', 'gpuClock', 'memClock']
-const GPU_MODES: GpuMode[] = ['avg', 'max', 'cards']
+const GPU_MODES: GpuMode[] = ['avg', 'max']
 
 function gpu(index: number, overrides: Partial<GpuReading> = {}): GpuReading {
   return {
@@ -119,17 +118,6 @@ describe('readMetric gpu keys', () => {
     expect(readMetric(trio, 'gpu', 'max')).toMatchObject({ percent: 90, label: '90%' })
   })
 
-  test('gpu cards mode reports the average and one value per GPU', () => {
-    const cards = readMetric(trio, 'gpu', 'cards')
-    expect(cards).toMatchObject({ percent: 50, label: '50%' })
-    expect(cards.perGpu).toEqual([10, 50, 90])
-  })
-
-  test('null utilization is 0 in perGpu', () => {
-    const m = withGpus([gpu(0, { utilPercent: null }), gpu(1, { utilPercent: 40 })])
-    expect(readMetric(m, 'gpu', 'cards').perGpu).toEqual([0, 40])
-  })
-
   test('vram avg and max of memory used over total', () => {
     // GPU memory: 25% and 75%
     const m = withGpus([
@@ -146,10 +134,6 @@ describe('readMetric gpu keys', () => {
     expect(readMetric(trio, 'gpuTemp', 'avg')).toMatchObject({ percent: 74, label: '70°' })
     const hot = withGpus([gpu(0, { temperatureC: 120 })])
     expect(readMetric(hot, 'gpuTemp', 'max').percent).toBe(100)
-  })
-
-  test('gpuTemp cards mode uses the maximum temperature', () => {
-    expect(readMetric(trio, 'gpuTemp', 'cards')).toMatchObject({ percent: 84, label: '80°' })
   })
 
   test('gpuPower is draw over limit with a W label (single GPU)', () => {
@@ -219,58 +203,19 @@ describe('availableMetrics', () => {
 })
 
 describe('defaultMetrics', () => {
-  test('gpu hosts default to gpu, vram and gpuTemp', () => {
-    expect(defaultMetrics(withGpus([gpu(0)]))).toEqual(['gpu', 'vram', 'gpuTemp'])
-  })
-
-  test('hosts without gpus default to cpu, ram and disk', () => {
-    expect(defaultMetrics(system())).toEqual(['cpu', 'ram', 'disk'])
-    expect(defaultMetrics(null)).toEqual(['cpu', 'ram', 'disk'])
+  test('every host defaults to cpu and ram', () => {
+    expect(defaultMetrics()).toEqual(['cpu', 'ram'])
   })
 })
 
-describe('metricTone', () => {
-  test('null is empty', () => {
-    expect(metricTone(null)).toBe('empty')
-  })
-
-  test('below 80 is normal', () => {
-    expect(metricTone(0)).toBe('normal')
-    expect(metricTone(79)).toBe('normal')
-  })
-
-  test('80 up to 94 is warn', () => {
-    expect(metricTone(80)).toBe('warn')
-    expect(metricTone(94)).toBe('warn')
-  })
-
-  test('95 and above is danger', () => {
-    expect(metricTone(95)).toBe('danger')
-    expect(metricTone(100)).toBe('danger')
-  })
-})
-
-describe('bucketHistory', () => {
-  // Fixtures use integer bucket means so the assertions do not depend on rounding.
-  const even = [2, 4, 6, 8, 10, 12, 14, 16, 18, 20]
-
-  test('averages the samples into equal buckets, oldest first', () => {
-    expect(bucketHistory(even, 5, 10)).toEqual([3, 7, 11, 15, 19])
-  })
-
-  test('only the last windowSamples samples are used', () => {
-    expect(bucketHistory(even, 2, 4)).toEqual([15, 19])
-  })
-
-  test('a window larger than the history uses all samples', () => {
-    expect(bucketHistory(even, 5, 100)).toEqual([3, 7, 11, 15, 19])
-  })
-
-  test('fewer samples than bars returns the samples unchanged', () => {
-    expect(bucketHistory([1, 2, 3], 5, 10)).toEqual([1, 2, 3])
-  })
-
-  test('empty history returns an empty list', () => {
-    expect(bucketHistory([], 5, 10)).toEqual([])
+describe('formatRateWithUnit', () => {
+  test.each([
+    [512, '512 B/s'],
+    [2048, '2 KB/s'],
+    [MIB, '1 MB/s'],
+    [1.5 * MIB, '1.5 MB/s'],
+    [2.5 * GB, '2.5 GB/s'],
+  ])('%d bytes/s is %s', (rate, label) => {
+    expect(formatRateWithUnit(rate)).toBe(label)
   })
 })

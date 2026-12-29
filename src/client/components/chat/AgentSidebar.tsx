@@ -56,7 +56,6 @@ export interface AgentSidebarProps {
   selectedChatId: string | null
   onSelectChat: (chatId: string) => void
   onNewChat: () => void
-  hideNewChat?: boolean
   onSwitchChatToTmux?: (chatId: string) => void
   onSwitchSessionToAcp?: (sessionId: string) => void
   onSwitchAllToTmux?: () => void
@@ -490,7 +489,6 @@ export default function AgentSidebar({
   selectedChatId,
   onSelectChat,
   onNewChat,
-  hideNewChat = false,
   onSwitchChatToTmux,
   onSwitchSessionToAcp,
   sessions,
@@ -663,18 +661,16 @@ export default function AgentSidebar({
   return (
     <div className="flex min-h-0 flex-1 flex-col overflow-hidden" data-testid="agent-sidebar">
       {/* Top quick action (matches mobile: single New Chat button opening NewChatModal) + quiet search + inline scope strip */}
-      <div className="shrink-0 space-y-2 px-3 pt-1.5 pb-2">
-        {!hideNewChat && (
-          <button
-            type="button"
-            onClick={onNewChat}
-            data-testid="sidebar-new-chat"
-            className="flex h-11 w-full items-center justify-start gap-2.5 rounded-lg border border-border bg-surface px-3 text-sm font-normal text-primary transition-colors hover:bg-hover md:h-9 md:text-[15px]"
-          >
-            <PlusIcon className="h-4 w-4 shrink-0 text-secondary" />
-            <span>新建聊天</span>
-          </button>
-        )}
+      <div className="shrink-0 space-y-2 px-3 pb-2 pt-1.5 md:pt-[10px]">
+        <button
+          type="button"
+          onClick={onNewChat}
+          data-testid="sidebar-new-chat"
+          className="flex h-11 w-full items-center justify-start gap-2.5 rounded-lg border border-border bg-surface px-3 text-sm font-normal text-primary transition-colors hover:bg-hover md:h-[34px] md:text-[14px]"
+        >
+          <PlusIcon className="h-4 w-4 shrink-0 text-secondary" />
+          <span>新建聊天</span>
+        </button>
 
         <div className="flex items-center gap-1">
           <div className="relative min-w-0 flex-1">

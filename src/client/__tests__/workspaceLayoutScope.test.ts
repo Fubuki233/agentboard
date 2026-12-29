@@ -54,7 +54,7 @@ function storeLayout() {
 beforeEach(() => {
   data.clear()
   resetWorkspaceLayoutScopeForTests()
-  useWorkspaceStore.setState({ panes: [], dockLayout: null, view: 'terminal', sidebarCollapsed: false, filePanelOpen: false })
+  useWorkspaceStore.setState({ panes: [], dockLayout: null, view: 'terminal', sidebarCollapsed: false, sidebarView: 'sessions' })
 })
 
 describe('workspaceLayoutKey', () => {
@@ -178,28 +178,27 @@ describe('writing layout changes to the active identity only', () => {
     enterWorkspaceLayout(A.user, A.slot)
     useWorkspaceStore.getState().setPanes(['a1'])
     const before = data.get(workspaceLayoutKey(A.user, A.slot))
-    useWorkspaceStore.getState().toggleSidebar()
+    useWorkspaceStore.getState().selectSidebarView('sessions')
     useWorkspaceStore.getState().setView('board')
     expect(data.get(workspaceLayoutKey(A.user, A.slot))).toBe(before)
   })
 })
 
 describe('the persisted workspace store keeps no layout', () => {
-  test('partialize persists view, sidebar, file/ports panels and bottom terminal prefs only', () => {
+  test('partialize persists view, sidebar, the open sidebar view and bottom terminal prefs only', () => {
     enterWorkspaceLayout(A.user, A.slot)
     useWorkspaceStore.getState().setPanes(['s1'])
     useWorkspaceStore.getState().setDockLayout({ x: 1 })
     useWorkspaceStore.getState().openBottomTerminal('b1')
-    useWorkspaceStore.getState().toggleSidebar()
+    useWorkspaceStore.getState().selectSidebarView('sessions')
     const persisted = data.get('agentboard-workspace')
     if (persisted === undefined) throw new Error('expected the workspace store to persist its UI fields')
     const state = (JSON.parse(persisted) as { state: Record<string, unknown> }).state
     expect(Object.keys(state).sort()).toEqual([
       'bottomTerminalHeight',
       'bottomTerminalOpen',
-      'filePanelOpen',
-      'portsPanelOpen',
       'sidebarCollapsed',
+      'sidebarView',
       'view',
     ])
   })

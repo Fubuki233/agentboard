@@ -206,11 +206,10 @@ mock.module('../hooks/useWebSocket', () => ({
   }),
 }))
 
-const [{ default: App }, { default: AuthGate }, { default: Header }, { default: SessionList }, { default: Terminal }, { default: TerminalControls }, { default: NewSessionModal }, { default: SettingsModal }, { default: BackendAddressSettings }, { default: DPad }, { default: NumPad }, { useSessionStore }, { useSettingsStore }] =
+const [{ default: App }, { default: AuthGate }, { default: SessionList }, { default: Terminal }, { default: TerminalControls }, { default: NewSessionModal }, { default: SettingsModal }, { default: BackendAddressSettings }, { default: DPad }, { default: NumPad }, { useSessionStore }, { useSettingsStore }] =
   await Promise.all([
     import('../App'),
     import('../components/AuthGate'),
-    import('../components/Header'),
     import('../components/SessionList'),
     import('../components/Terminal'),
     import('../components/TerminalControls'),
@@ -316,14 +315,8 @@ describe('component rendering', () => {
 
   test('renders app shell', () => {
     const html = renderMarkup(<App />)
-    expect(html).toContain('AGENTBOARD')
-  })
-
-  test('renders header', () => {
-    const html = renderMarkup(
-      <Header connectionStatus="connected" onNewSession={() => {}} onOpenSettings={() => {}} tailscaleIp={null} />
-    )
-    expect(html).toContain('AGENTBOARD')
+    expect(html).toContain('activity-bar')
+    expect(html).toContain('status-bar')
   })
 
   test('renders session list', () => {
