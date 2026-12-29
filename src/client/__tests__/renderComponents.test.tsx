@@ -206,7 +206,7 @@ mock.module('../hooks/useWebSocket', () => ({
   }),
 }))
 
-const [{ default: App }, { default: AuthGate }, { default: Header }, { default: SessionList }, { default: Terminal }, { default: TerminalControls }, { default: NewSessionModal }, { default: SettingsModal }, { default: BackendAddressSettings }, { default: DPad }, { default: NumPad }, { useSessionStore }] =
+const [{ default: App }, { default: AuthGate }, { default: Header }, { default: SessionList }, { default: Terminal }, { default: TerminalControls }, { default: NewSessionModal }, { default: SettingsModal }, { default: BackendAddressSettings }, { default: DPad }, { default: NumPad }, { useSessionStore }, { useSettingsStore }] =
   await Promise.all([
     import('../App'),
     import('../components/AuthGate'),
@@ -220,6 +220,7 @@ const [{ default: App }, { default: AuthGate }, { default: Header }, { default: 
     import('../components/DPad'),
     import('../components/NumPad'),
     import('../stores/sessionStore'),
+    import('../stores/settingsStore'),
   ])
 
 // Initialize sessionStore with empty exitingSessions for tests
@@ -267,6 +268,38 @@ describe('component rendering', () => {
     expect(html).toContain('border-t')
     expect(html).toContain('bg-approval')
     expect(html).toContain('Settings')
+  })
+
+  test('signs in without a server-user choice and drops one stored earlier', async () => {
+    const originalFetch = globalThis.fetch
+    globalThis.fetch = (async () => new Response(JSON.stringify({
+      required: true,
+      authenticated: false,
+      systemUsers: ['zyh', 'sr'],
+      defaultSystemUser: 'zyh',
+    }), {
+      status: 200,
+      headers: { 'content-type': 'application/json' },
+    })) as unknown as typeof fetch
+    useSettingsStore.setState({ selectedSystemUser: 'sr' })
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    try {
+      await act(async () => {
+        renderer = TestRenderer.create(<AuthGate />)
+        await new Promise((resolve) => setTimeout(resolve, 0))
+      })
+
+      const form = renderer.root.findByType('form')
+      expect(form.findAllByType('select')).toHaveLength(0)
+      expect(form.findAllByType('input').map((input) => input.props.name))
+        .toEqual(['username', 'password', 'rememberPassword'])
+      expect(useSettingsStore.getState().selectedSystemUser).toBe('zyh')
+    } finally {
+      act(() => renderer?.unmount())
+      useSettingsStore.setState({ selectedSystemUser: null })
+      globalThis.fetch = originalFetch
+    }
   })
 
   test('renders two read-only backend choices without exposing their URLs', () => {

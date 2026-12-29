@@ -295,7 +295,7 @@ describe('App', () => {
     let renderer!: TestRenderer.ReactTestRenderer
     act(() => {
       renderer = TestRenderer.create(
-        <App systemUsers={['zyh', 'sr']} systemUser="sr" />
+        <App systemUser="sr" />
       )
     })
     activeRenderer = renderer

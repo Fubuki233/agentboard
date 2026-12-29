@@ -29,25 +29,17 @@ import {
   watchCompletionNotificationPermission,
   type CompletionNotificationPermissionState,
 } from '../utils/completionNotification'
-import {
-  saveCloudSettingsNow,
-  type CloudSettingsStatus,
-} from '../hooks/useCloudSettings'
+import type { CloudSettingsStatus } from '../hooks/useCloudSettings'
 
 interface SettingsChangeFlags {
   webglChanged: boolean
 }
 
-const EMPTY_SYSTEM_USERS: string[] = []
-
 interface SettingsModalProps {
   isOpen: boolean
   onClose: (flags?: SettingsChangeFlags) => void
-  authUsername?: string
   cloudSettingsStatus?: CloudSettingsStatus
-  systemUsers?: string[]
   systemUser?: string
-  onSystemUserChange?: (username: string) => void
   slotName?: string
   onSwitchSlot?: () => void
   onEditSlotProfile?: () => void
@@ -56,18 +48,15 @@ interface SettingsModalProps {
 export default function SettingsModal({
   isOpen,
   onClose,
-  authUsername,
   cloudSettingsStatus = 'loading',
-  systemUsers = EMPTY_SYSTEM_USERS,
   systemUser,
-  onSystemUserChange,
   slotName,
   onSwitchSlot,
   onEditSlotProfile,
 }: SettingsModalProps) {
   const { t, i18n } = useAppTranslation()
   const selectedSystemUser = useSettingsStore((state) => state.selectedSystemUser)
-  const setSelectedSystemUser = useSettingsStore((state) => state.setSelectedSystemUser)
+  const activeSystemUser = selectedSystemUser ?? systemUser
   const legacyDefaultProjectDir = useSettingsStore((state) => state.defaultProjectDir)
   const legacyLastProjectPath = useSettingsStore((state) => state.lastProjectPath)
   const legacyRecentPaths = useSettingsStore((state) => state.recentPaths)
@@ -80,7 +69,7 @@ export default function SettingsModal({
   )
   const defaultProjectDir = resolveSystemUserPathPreferences(
     systemUserPaths,
-    selectedSystemUser ?? systemUser,
+    activeSystemUser,
     {
       defaultProjectDir: legacyDefaultProjectDir,
       lastProjectPath: legacyLastProjectPath,
@@ -179,9 +168,6 @@ export default function SettingsModal({
     useState<CompletionNotificationPermissionState>(() =>
       getCompletionNotificationPermissionState()
     )
-  const [draftSystemUser, setDraftSystemUser] = useState(
-    selectedSystemUser ?? systemUser ?? ''
-  )
 
   // Server-side settings (fetched from API)
   const [tmuxMouseMode, setTmuxMouseMode] = useState(true)
@@ -211,7 +197,6 @@ export default function SettingsModal({
     const terminalColorsLoadId = ++terminalColorsLoadIdRef.current
 
     if (isOpen) {
-      setDraftSystemUser(selectedSystemUser ?? systemUser ?? systemUsers[0] ?? '')
       setDraftDir(defaultProjectDir)
       setDraftPresets(commandPresets)
       setDraftDefaultPresetId(defaultPresetId)
@@ -286,9 +271,6 @@ export default function SettingsModal({
     soundOnPermission,
     soundOnIdle,
     notifyOnCompletion,
-    selectedSystemUser,
-    systemUser,
-    systemUsers,
     isOpen,
   ])
 
@@ -311,17 +293,13 @@ export default function SettingsModal({
     return null
   }
 
-  const handleSubmit = async (event: React.FormEvent) => {
+  const handleSubmit = (event: React.FormEvent) => {
     event.preventDefault()
     const trimmedDir = draftDir.trim()
     const webglChanged = draftUseWebGL !== useWebGL
-    const systemUserChanged = Boolean(
-      draftSystemUser && draftSystemUser !== selectedSystemUser
-    )
-    if (draftSystemUser) {
-      setSelectedSystemUser(draftSystemUser)
+    if (activeSystemUser) {
       setSystemUserDefaultProjectDir(
-        draftSystemUser,
+        activeSystemUser,
         trimmedDir || DEFAULT_SYSTEM_USER_PROJECT_DIR
       )
     } else {
@@ -344,16 +322,7 @@ export default function SettingsModal({
     setSoundOnPermission(draftSoundOnPermission)
     setSoundOnIdle(draftSoundOnIdle)
     setNotifyOnCompletion(draftNotifyOnCompletion)
-    if (systemUserChanged) {
-      try {
-        await saveCloudSettingsNow(draftSystemUser, authUsername)
-      } catch {
-        // The scoped pending snapshot remains in local storage and is retried
-        // before the target profile reads an older cloud copy after reload.
-      }
-    }
     onClose({ webglChanged })
-    if (systemUserChanged) onSystemUserChange?.(draftSystemUser)
   }
 
   const handleUpdatePreset = (presetId: string, updates: Partial<CommandPreset>) => {
@@ -551,33 +520,6 @@ export default function SettingsModal({
           <div className="border-b border-border pb-4">
             <BackendAddressSettings enabled={isOpen} />
           </div>
-          {systemUsers.length > 0 && (
-            <div className="border-b border-border pb-4">
-              <label className="mb-1.5 block text-xs text-secondary">
-                {t('settings.serverUser')}
-              </label>
-              <select
-                value={draftSystemUser}
-                onChange={(event) => {
-                  const nextSystemUser = event.target.value
-                  setDraftSystemUser(nextSystemUser)
-                  setDraftDir(resolveSystemUserPathPreferences(
-                    systemUserPaths,
-                    nextSystemUser
-                  ).defaultProjectDir)
-                }}
-                className="input h-[40px]"
-                aria-label={t('auth.serverUser')}
-              >
-                {systemUsers.map((username) => (
-                  <option key={username} value={username}>{username}</option>
-                ))}
-              </select>
-              <p className="mt-1.5 text-[10px] leading-4 text-muted">
-                {t('settings.serverUserHelp')}
-              </p>
-            </div>
-          )}
           {slotName && onSwitchSlot && (
             <div className="flex items-center justify-between gap-3 border-b border-border pb-4">
               <div className="min-w-0">
@@ -604,7 +546,7 @@ export default function SettingsModal({
               value={draftDir}
               onChange={(event) => setDraftDir(event.target.value)}
               placeholder={
-                draftSystemUser
+                activeSystemUser
                   ? DEFAULT_SYSTEM_USER_PROJECT_DIR
                   : DEFAULT_PROJECT_DIR
               }

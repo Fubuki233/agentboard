@@ -15,8 +15,8 @@ Agentboard is a web workspace for `tmux`, optimized for Claude Code, Codex, Pi, 
 - **Pure command-line windows** — choose the built-in Terminal session when you need your default shell without Agent-specific status parsing.
 - **Useful session titles** — reuse Codex CLI generated titles and explicit `/rename` names.
 - **Reliable live updates** — verify healthy sockets before reconnecting and repair missed revisions after a suspended phone or tab.
-- **Shared login, isolated Unix users** — one Agentboard web account can serve several people while each browser selects its own non-root server user. Home directories, tmux servers, sessions, directory browsing, and new-session paths stay isolated.
-- **Persistent organization** — pin active sessions or move running work into a collapsible Hidden section. The choice survives refresh and sign-in and is stored per selected Unix user in that browser.
+- **Shared login, separate slots** — one Agentboard web account can serve several people. After signing in, each person picks a workspace slot with its own sessions, history, and terminal layout.
+- **Persistent organization** — pin active sessions or move running work into a collapsible Hidden section. The choice survives refresh and sign-in and is stored in that browser.
 - **Completion notifications** — send a native Windows taskbar notification from WSL with browser/PWA fallbacks, plus an Android foreground listener that remains active while the WebView is backgrounded; browser permission is requested only from the explicit Settings action so the prompt is not silently blocked.
 - **Desktop and mobile controls** — keyboard shortcuts, touch-friendly terminal keys, image paste, Android file upload, terminal mouse mode, touchpad/wheel forwarding, and a mobile session drawer without a duplicate top session bar.
 - **Session file manager** — open the terminal's three-dot menu to upload, download, browse, rename, or delete files without leaving the current session.
@@ -27,7 +27,7 @@ Agentboard is a web workspace for `tmux`, optimized for Claude Code, Codex, Pi, 
 
 | Clean login and automatic backend selection | Explicit notification permission and fallback |
 | --- | --- |
-| <img src="assets/agentboard-login.png" alt="Clean Agentboard login with language and server user selectors" /> | <img src="assets/agentboard-notifications.png" alt="Agentboard browser notification permission and fallback status" /> |
+| <img src="assets/agentboard-login.png" alt="Clean Agentboard login with language selector" /> | <img src="assets/agentboard-notifications.png" alt="Agentboard browser notification permission and fallback status" /> |
 
 ## Install
 
@@ -80,21 +80,21 @@ AGENTBOARD_ALLOWED_HOSTS=console.example.com,100.64.0.4
 
 Tailscale is the recommended direct-access path. Use HTTPS, a strong unique password, and restricted inbound traffic for any public deployment.
 
-## Shared login with separate Unix users
+## Run sessions as another Unix user
 
-Configure an allowlist of regular users. `root` is always rejected.
+Name the regular user that sessions run as. `root` is always rejected.
 
 ```dotenv
-AGENTBOARD_SYSTEM_USERS=alice,bob
+AGENTBOARD_SYSTEM_USERS=alice
 AGENTBOARD_SYSTEM_USER_SSH_HOST=127.0.0.1
 AGENTBOARD_SYSTEM_USER_SSH_PORT=22
 ```
 
-The Agentboard service account needs passwordless localhost SSH access to each listed user. The Login and Settings screens then expose a server-user selector. Each browser stores its own selection, and switching it reloads that Unix user's isolated workspace and home-based path picker.
+The Agentboard service account needs passwordless localhost SSH access to that user. The web UI always works as the first user listed and has no user selector; people sharing the login use workspace slots instead.
 
 ## File management
 
-Open an active session, select the three-dot menu in the terminal header, then choose **File manager**. The manager opens as a dialog over the terminal and starts in that session's project directory. It supports drag-and-drop uploads of any size (streamed to disk), downloads, folders, rename, and delete. File access follows the selected Unix user and cannot leave the session directory.
+Open an active session, select the three-dot menu in the terminal header, then choose **File manager**. The manager opens as a dialog over the terminal and starts in that session's project directory. It supports drag-and-drop uploads of any size (streamed to disk), downloads, folders, rename, and delete. File access follows that session's Unix user and cannot leave the session directory.
 
 ## Android APK
 
@@ -114,7 +114,7 @@ The debug APK is written to `app/build/outputs/apk/debug/app-debug.apk`. GitHub 
 | --- | --- |
 | `PORT`, `HOSTNAME` | HTTP port and bind address; defaults to `4040` and localhost |
 | `TMUX_SESSION` | Managed tmux session name; defaults to `agentboard` |
-| `AGENTBOARD_SYSTEM_USERS` | Comma-separated non-root Unix user allowlist |
+| `AGENTBOARD_SYSTEM_USERS` | Non-root Unix user the web UI works as; the first entry is used |
 | `AGENTBOARD_SERVER_URLS` | Up to two fixed backend addresses shown and tested by the web UI |
 | `DISCOVER_PREFIXES` | Limit discovered external tmux sessions by prefix |
 | `ALLOW_KILL_EXTERNAL_PREFIXES` | Allow ending matching external local sessions from the UI |

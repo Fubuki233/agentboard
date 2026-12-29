@@ -13,8 +13,8 @@ Agentboard は Claude Code、Codex、Pi などの Agent TUI に最適化され�
 - **純粋なコマンドラインウィンドウ**：新規セッションで組み込みの Terminal を選ぶと、Agent 固有の状態解析を行わない既定のシェルを開けます。
 - **分かりやすいセッション名**：Codex CLI の自動タイトルと明示的な `/rename` 名を再利用します。
 - **信頼性の高いライブ更新**：再接続前に既存ソケットを確認し、スマートフォンやタブの休止中に欠けた revision を修復します。
-- **共有 Web ログインと Unix ユーザー分離**：1 つの Agentboard アカウントを共有しながら、各ブラウザーで root 以外のサーバーユーザーを選択できます。Home、tmux、セッション、ディレクトリ選択、新規セッションのパスはユーザーごとに分離されます。
-- **固定・非表示設定の永続化**：実行中のセッションを上部に固定したり、折りたたみ可能な Hidden 欄へ移動したりできます。設定はブラウザー内で Unix ユーザー別に保存されます。
+- **共有 Web ログインとスロット分離**：1 つの Agentboard アカウントを複数人で共有し、ログイン後に各自のスロットを選びます。スロットごとにセッション、履歴、ターミナル配置が分かれます。
+- **固定・非表示設定の永続化**：実行中のセッションを上部に固定したり、折りたたみ可能な Hidden 欄へ移動したりできます。設定はブラウザー内に保存されます。
 - **作業完了通知**：WSL の Windows ネイティブ通知を優先し、ブラウザー／PWA と Android にフォールバックします。ブラウザー権限は Settings の明示操作からのみ要求します。
 - **デスクトップ・モバイル操作**：ショートカット、タッチ用ターミナルキー、画像貼り付け、Android ファイルアップロード、tmux マウスモード、ホイール／タッチパッド転送、重複する上部バーのないモバイルドロワーに対応します。
 - **セッションファイル管理**：ターミナルの三点メニューから、現在のセッションを離れずにアップロード、ダウンロード、閲覧、名前変更、削除ができます。
@@ -24,7 +24,7 @@ Agentboard は Claude Code、Codex、Pi などの Agent TUI に最適化され�
 
 | 簡潔なログインとバックエンド自動選択 | 明示的な通知権限とフォールバック |
 | --- | --- |
-| <img src="assets/agentboard-login.png" alt="簡潔なログイン、言語、サーバーユーザー選択" /> | <img src="assets/agentboard-notifications.png" alt="ブラウザー通知権限と Windows フォールバック状態" /> |
+| <img src="assets/agentboard-login.png" alt="簡潔なログインと言語選択" /> | <img src="assets/agentboard-notifications.png" alt="ブラウザー通知権限と Windows フォールバック状態" /> |
 
 ## インストール
 
@@ -77,21 +77,21 @@ AGENTBOARD_ALLOWED_HOSTS=console.example.com,100.64.0.4
 
 公開環境では HTTPS、強力な専用パスワード、受信トラフィック制限を使用してください。
 
-## 共有ログインと Unix ユーザー分離
+## 別の Unix ユーザーでセッションを実行する
 
-通常ユーザーの許可リストを設定します。`root` は常に拒否されます。
+セッションを実行する通常ユーザーを指定します。`root` は常に拒否されます。
 
 ```dotenv
-AGENTBOARD_SYSTEM_USERS=alice,bob
+AGENTBOARD_SYSTEM_USERS=alice
 AGENTBOARD_SYSTEM_USER_SSH_HOST=127.0.0.1
 AGENTBOARD_SYSTEM_USER_SSH_PORT=22
 ```
 
-Agentboard のサービスアカウントから各ユーザーへ、localhost のパスワードなし SSH 接続が必要です。ログイン画面と設定画面でユーザーを選択でき、選択内容はブラウザーごとに保存されます。切り替えると、そのユーザー専用の tmux ワークスペースと Home 起点のパス選択へ再接続します。
+Agentboard のサービスアカウントからそのユーザーへ、localhost のパスワードなし SSH 接続が必要です。Web 画面は常に先頭のユーザーで動作し、ユーザー選択はありません。ログインを共有する人はスロットで区別します。
 
 ## ファイル管理
 
-実行中のセッションを開き、ターミナル見出しの三点メニューから **File manager** を選びます。画面遷移せず、ターミナル上にダイアログが開いてセッションのプロジェクトディレクトリを表示します。サイズ無制限のドラッグ＆ドロップアップロード（ディスクへストリーミング）、ダウンロード、フォルダー作成、名前変更、削除に対応します。アクセス権は選択中の Unix ユーザーに従い、セッションディレクトリの外には移動できません。
+実行中のセッションを開き、ターミナル見出しの三点メニューから **File manager** を選びます。画面遷移せず、ターミナル上にダイアログが開いてセッションのプロジェクトディレクトリを表示します。サイズ無制限のドラッグ＆ドロップアップロード（ディスクへストリーミング）、ダウンロード、フォルダー作成、名前変更、削除に対応します。アクセス権はそのセッションの Unix ユーザーに従い、セッションディレクトリの外には移動できません。
 
 ## Android APK
 
@@ -111,7 +111,7 @@ AGENTBOARD_DEFAULT_URLS='http://lan-host:4040,https://agentboard.example.com' \
 | --- | --- |
 | `PORT`、`HOSTNAME` | HTTP ポートと bind アドレス。既定値は `4040` と localhost |
 | `TMUX_SESSION` | Agentboard が管理する tmux セッション名 |
-| `AGENTBOARD_SYSTEM_USERS` | 選択を許可する root 以外の Unix ユーザー |
+| `AGENTBOARD_SYSTEM_USERS` | Web 画面が使う root 以外の Unix ユーザー（先頭のものを使用） |
 | `AGENTBOARD_SERVER_URLS` | Web 設定で表示・測定する最大 2 件の固定バックエンドアドレス |
 | `DISCOVER_PREFIXES` | 外部 tmux セッションを接頭辞で絞り込み |
 | `ALLOW_KILL_EXTERNAL_PREFIXES` | 一致するローカル外部セッションの終了を UI で許可 |

@@ -11,8 +11,8 @@ Agentboard 是面向 Claude Code、Codex、Pi 等 Agent TUI 的 `tmux` 网页工
 - **纯命令行窗口**：新建会话时选择内置 Terminal，直接打开当前用户默认 Shell，不进行 Agent 专属状态解析。
 - **有意义的会话标题**：复用 Codex CLI 自动标题和明确的 `/rename` 名称。
 - **可靠的实时同步**：重连前先验证现有连接，手机或标签页挂起漏掉版本时自动修复。
-- **共享网页登录、隔离 Unix 用户**：多人可共用一个 Agentboard 网页账号，每个浏览器独立选择非 root 服务器用户；Home、tmux、会话、目录选择和新建路径均按 Unix 用户隔离。
-- **持久化置顶与隐藏**：可把运行中的会话置顶，或放进可折叠的隐藏栏；刷新及重新登录后仍保留，并按所选 Unix 用户分别存储。
+- **共享网页登录、按席位分开**：多人可共用一个 Agentboard 网页账号，登录后各自选择席位；每个席位有独立的会话、历史记录和终端布局。
+- **持久化置顶与隐藏**：可把运行中的会话置顶，或放进可折叠的隐藏栏；刷新及重新登录后仍保留在该浏览器中。
 - **工作完成通知**：优先从 WSL 发送 Windows 原生任务栏通知，并支持浏览器/PWA 降级；Android 使用前台监听服务，WebView 进入后台后仍能接收通知。浏览器权限只由设置页中的明确操作申请，避免无提示地被自动拦截。
 - **桌面与移动端控制**：支持快捷键、触屏终端按键、图片粘贴、Android 文件上传、tmux 鼠标模式、滚轮/触摸板转发，以及不再重复显示顶部会话栏的移动端抽屉。
 - **会话文件管理**：从终端三点菜单直接上传、下载、浏览、重命名或删除文件，无需离开当前会话。
@@ -23,7 +23,7 @@ Agentboard 是面向 Claude Code、Codex、Pi 等 Agent TUI 的 `tmux` 网页工
 
 | 精简登录页与自动后端选择 | 显式通知授权与降级结果 |
 | --- | --- |
-| <img src="assets/agentboard-login.png" alt="精简的登录页、语言和服务器用户选择" /> | <img src="assets/agentboard-notifications.png" alt="浏览器通知授权和 Windows 降级状态" /> |
+| <img src="assets/agentboard-login.png" alt="精简的登录页与语言选择" /> | <img src="assets/agentboard-notifications.png" alt="浏览器通知授权和 Windows 降级状态" /> |
 
 ## 安装
 
@@ -76,21 +76,21 @@ AGENTBOARD_ALLOWED_HOSTS=console.example.com,100.64.0.4
 
 推荐通过 Tailscale 直接访问。若部署到公网，请使用 HTTPS、强独立密码并限制入站流量。
 
-## 共享登录与 Unix 用户隔离
+## 以其他 Unix 用户运行会话
 
-配置允许使用的普通 Unix 用户；`root` 始终被拒绝。
+填写运行会话的普通 Unix 用户；`root` 始终被拒绝。
 
 ```dotenv
-AGENTBOARD_SYSTEM_USERS=alice,bob
+AGENTBOARD_SYSTEM_USERS=alice
 AGENTBOARD_SYSTEM_USER_SSH_HOST=127.0.0.1
 AGENTBOARD_SYSTEM_USER_SSH_PORT=22
 ```
 
-运行 Agentboard 的服务账号需要能够免密 SSH 到这些本机用户。随后登录页和设置页会显示服务器用户选择器。每个浏览器独立保存选择；切换后会重新载入对应用户的 tmux 工作区，并把目录选择器切换到该用户的 Home。
+运行 Agentboard 的服务账号需要能够免密 SSH 到该本机用户。网页始终使用列表中的第一个用户，不提供用户选择；共用登录的多人用席位区分。
 
 ## 文件管理
 
-打开一个运行中的会话，在终端标题栏点击三点菜单，再选择“文件管理”。管理器会以弹窗覆盖在终端上，并从该会话的项目目录开始浏览。支持拖放上传（不限文件大小，流式写入磁盘）、下载、新建文件夹、重命名和删除；文件访问跟随当前选择的 Unix 用户，且不能离开会话目录。
+打开一个运行中的会话，在终端标题栏点击三点菜单，再选择“文件管理”。管理器会以弹窗覆盖在终端上，并从该会话的项目目录开始浏览。支持拖放上传（不限文件大小，流式写入磁盘）、下载、新建文件夹、重命名和删除；文件访问跟随该会话的 Unix 用户，且不能离开会话目录。
 
 ## Android APK
 
@@ -110,7 +110,7 @@ AGENTBOARD_DEFAULT_URLS='http://lan-host:4040,https://agentboard.example.com' \
 | --- | --- |
 | `PORT`、`HOSTNAME` | HTTP 端口和监听地址；默认 `4040` 和本机 |
 | `TMUX_SESSION` | Agentboard 管理的 tmux 会话名；默认 `agentboard` |
-| `AGENTBOARD_SYSTEM_USERS` | 允许选择的非 root Unix 用户列表 |
+| `AGENTBOARD_SYSTEM_USERS` | 网页使用的非 root Unix 用户，取第一个 |
 | `AGENTBOARD_SERVER_URLS` | 网页设置中展示并测速的最多两个固定后端地址 |
 | `DISCOVER_PREFIXES` | 按前缀限制发现的外部 tmux 会话 |
 | `ALLOW_KILL_EXTERNAL_PREFIXES` | 允许在网页中结束匹配前缀的本机外部会话 |

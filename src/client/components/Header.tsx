@@ -16,7 +16,6 @@ interface HeaderProps {
   onOpenSettings: () => void
   tailscaleIp: string | null
   authUsername?: string
-  systemUser?: string
   slotName?: string
   onSwitchSlot?: () => void
   onSignOut?: () => void
@@ -39,7 +38,6 @@ export default function Header({
   onOpenSettings,
   tailscaleIp,
   authUsername,
-  systemUser,
   slotName,
   onSwitchSlot,
   onSignOut,
@@ -73,11 +71,6 @@ export default function Header({
         </h1>
         <div className="flex min-w-0 items-center gap-1.5 text-xs text-muted">
           <span className={`h-2 w-2 shrink-0 rounded-full ${statusDot[connectionStatus]}`} />
-          {systemUser && (
-            <span className="truncate font-mono text-[11px] text-secondary" title={t('header.serverUser')}>
-              {systemUser}
-            </span>
-          )}
           {slotName && (
             <button
               type="button"

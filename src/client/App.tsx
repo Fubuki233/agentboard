@@ -81,9 +81,7 @@ function filterAgentSessions(
 interface AppProps {
   authUsername?: string
   onSignOut?: () => void
-  systemUsers?: string[]
   systemUser?: string
-  onSystemUserChange?: (username: string) => void
   /** Display name of the workspace slot this tab works in. */
   slotName?: string
   onSwitchSlot?: () => void
@@ -97,9 +95,7 @@ type TerminalPlacement = 'auto' | 'bottom' | 'tab' | 'new-session'
 export default function App({
   authUsername,
   onSignOut,
-  systemUsers = [],
   systemUser,
-  onSystemUserChange,
   slotName,
   onSwitchSlot,
 }: AppProps = {}) {
@@ -1545,7 +1541,6 @@ export default function App({
           onOpenSettings={handleOpenSettings}
           tailscaleIp={serverInfo?.tailscaleIp ?? null}
           authUsername={authUsername}
-          systemUser={systemUser}
           slotName={slotName}
           onSwitchSlot={onSwitchSlot}
           onSignOut={onSignOut}
@@ -1785,11 +1780,8 @@ export default function App({
       <SettingsModal
         isOpen={isSettingsOpen}
         onClose={() => setIsSettingsOpen(false)}
-        authUsername={authUsername}
         cloudSettingsStatus={cloudSettingsStatus}
-        systemUsers={systemUsers}
         systemUser={systemUser}
-        onSystemUserChange={onSystemUserChange}
         slotName={slotName}
         onSwitchSlot={onSwitchSlot}
         onEditSlotProfile={systemUser ? () => {

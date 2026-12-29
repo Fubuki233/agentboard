@@ -70,26 +70,20 @@ export default function AuthGate() {
   const autoRetryTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const [autoRetryTick, setAutoRetryTick] = useState(0)
   const [slotState, setSlotState] = useState<SlotState>({ kind: 'checking' })
-  const selectedSystemUser = useSettingsStore((state) => state.selectedSystemUser)
-  const setSelectedSystemUser = useSettingsStore((state) => state.setSelectedSystemUser)
-  const activeSystemUser = selectedSystemUser ?? status?.defaultSystemUser ?? ''
+  const activeSystemUser = status?.defaultSystemUser ?? ''
 
-  const applyAvailableSystemUser = useCallback((nextStatus: AuthStatusResponse) => {
-    const current = useSettingsStore.getState().selectedSystemUser
-    const availableUsers = nextStatus.systemUsers ?? []
-    const nextUser = availableUsers.includes(current ?? '')
-      ? current
-      : nextStatus.defaultSystemUser ?? availableUsers[0] ?? null
-    setSelectedSystemUser(nextUser)
-  }, [setSelectedSystemUser])
+  // The server decides which user it works as; people are told apart by slot.
+  const applyStatus = useCallback((nextStatus: AuthStatusResponse) => {
+    useSettingsStore.getState().setSelectedSystemUser(nextStatus.defaultSystemUser ?? null)
+    setStatus(nextStatus)
+  }, [])
 
   const refresh = useCallback(async () => {
     setError(null)
     setGateState('loading')
     try {
       const nextStatus = await getAuthStatus()
-      applyAvailableSystemUser(nextStatus)
-      setStatus(nextStatus)
+      applyStatus(nextStatus)
       setGateState(nextStatus.authenticated ? 'authenticated' : 'unauthenticated')
       if (!nextStatus.authenticated && typeof window !== 'undefined') {
         const loginError = new URLSearchParams(window.location.search).get('loginError')
@@ -112,7 +106,7 @@ export default function AuthGate() {
       setError(cause instanceof Error ? cause.message : translationRef.current('auth.unreachable'))
       setGateState('error')
     }
-  }, [applyAvailableSystemUser])
+  }, [applyStatus])
 
   useEffect(() => {
     void refresh()
@@ -191,8 +185,7 @@ export default function AuthGate() {
       const nextStatus = await login(credentials)
       if (remember) await saveLogin(credentials)
       else await disableAutomaticLogin()
-      applyAvailableSystemUser(nextStatus)
-      setStatus(nextStatus)
+      applyStatus(nextStatus)
       setPassword('')
       autoRetryAttemptRef.current = 0
       if (automatic) {
@@ -226,7 +219,7 @@ export default function AuthGate() {
       setAutomaticLogin(false)
       setSubmitting(false)
     }
-  }, [applyAvailableSystemUser, t])
+  }, [applyStatus, t])
 
   useEffect(() => {
     if (
@@ -268,7 +261,6 @@ export default function AuthGate() {
       setStatus((current) => ({
         required: true,
         authenticated: false,
-        systemUsers: current?.systemUsers,
         defaultSystemUser: current?.defaultSystemUser,
       }))
       setPassword('')
@@ -307,13 +299,7 @@ export default function AuthGate() {
         <App
           authUsername={status?.required ? status.username : undefined}
           onSignOut={status?.required ? handleSignOut : undefined}
-          systemUsers={status?.systemUsers ?? []}
           systemUser={activeSystemUser || undefined}
-          onSystemUserChange={() => {
-            // Slots belong to a server user, so a new user starts at the picker.
-            clearSelectedSlot()
-            reloadApp()
-          }}
           slotName={slotDisplayName(slotState.slot, t('slots.defaultName'))}
           onSwitchSlot={() => {
             clearSelectedSlot()
@@ -376,21 +362,6 @@ export default function AuthGate() {
 
           {gateState === 'unauthenticated' && (
             <form className="mt-7 space-y-4" onSubmit={handleSubmit}>
-              <label className="block">
-                <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.1em] text-secondary">{t('auth.serverUser')}</span>
-                <select
-                  className="input h-[44px]"
-                  name="systemUser"
-                  value={selectedSystemUser ?? status?.defaultSystemUser ?? ''}
-                  onChange={(event) => setSelectedSystemUser(event.target.value)}
-                  disabled={submitting || !(status?.systemUsers?.length ?? 0)}
-                  required
-                >
-                  {(status?.systemUsers ?? []).map((systemUser) => (
-                    <option key={systemUser} value={systemUser}>{systemUser}</option>
-                  ))}
-                </select>
-              </label>
               <label className="block">
                 <span className="mb-1.5 block text-[11px] font-medium uppercase tracking-[0.1em] text-secondary">{t('auth.username')}</span>
                 <input

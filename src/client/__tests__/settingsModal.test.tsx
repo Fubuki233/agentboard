@@ -189,7 +189,7 @@ describe('SettingsModal', () => {
     }
   })
 
-  test('switches the cloud-scoped server user only after saving settings', async () => {
+  test('saves the project directory for the current server user without offering a choice', async () => {
     const originalFetch = globalThis.fetch
     globalThis.fetch = (async (input: RequestInfo | URL) => {
       const payload = String(input).includes('history-max-age-hours')
@@ -215,8 +215,6 @@ describe('SettingsModal', () => {
         },
       },
     })
-    const changed: string[] = []
-
     let renderer!: TestRenderer.ReactTestRenderer
     try {
       await act(async () => {
@@ -224,30 +222,27 @@ describe('SettingsModal', () => {
           <SettingsModal
             isOpen
             onClose={() => {}}
-            systemUsers={['zyh', 'sr']}
             systemUser="zyh"
-            onSystemUserChange={(username) => changed.push(username)}
           />
         )
         await Promise.resolve()
       })
 
-      const select = renderer.root.findByProps({ 'aria-label': 'Server user' })
+      expect(JSON.stringify(renderer.toJSON())).not.toMatch(/server user/i)
+      const directory = renderer.root.findAllByType('input')[0]
+      expect(directory.props.value).toBe('/home/zyh/code')
       await act(async () => {
-        select.props.onChange({ target: { value: 'sr' } })
+        directory.props.onChange({ target: { value: '/home/zyh/next' } })
       })
-      expect(useSettingsStore.getState().selectedSystemUser).toBe('zyh')
-      expect(renderer.root.findAllByType('input')[0].props.value).toBe('/home/sr/work')
 
       const form = renderer.root.findByType('form')
       await act(async () => {
         form.props.onSubmit({ preventDefault: () => {} })
       })
 
-      expect(useSettingsStore.getState().selectedSystemUser).toBe('sr')
+      expect(useSettingsStore.getState().selectedSystemUser).toBe('zyh')
+      expect(useSettingsStore.getState().systemUserPaths.zyh.defaultProjectDir).toBe('/home/zyh/next')
       expect(useSettingsStore.getState().systemUserPaths.sr.defaultProjectDir).toBe('/home/sr/work')
-      expect(useSettingsStore.getState().systemUserPaths.zyh.defaultProjectDir).toBe('/home/zyh/code')
-      expect(changed).toEqual(['sr'])
     } finally {
       renderer?.unmount()
       globalThis.fetch = originalFetch
