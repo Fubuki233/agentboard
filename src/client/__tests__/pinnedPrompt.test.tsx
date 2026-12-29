@@ -192,6 +192,41 @@ describe('PinnedPrompt', () => {
     expect(text(byId('chat-pinned-prompt')[0]!)).toContain('first prompt')
   })
 
+  test('an earlier prompt that is not mounted counts as scrolled out above and is pinned', async () => {
+    const all = [
+      msg('u1', 'user', 'unmounted prompt'),
+      msg('a1', 'assistant', 'answer'),
+      msg('u2', 'user', 'mounted prompt'),
+      msg('a2', 'assistant', 'second answer'),
+    ]
+    // Only the messages from a1 on are in the DOM; u1 sits above the window.
+    const mountedIds = ['a1', 'u2', 'a2']
+    FakeIntersectionObserver.instances = []
+    gl.IntersectionObserver = FakeIntersectionObserver
+    const scrollRef = {
+      current: {
+        querySelectorAll: (selector: string) =>
+          selector.includes('data-chat-message-id') ? mountedIds.map((id) => fakeEl(id)) : [],
+      },
+    }
+    await act(async () => {
+      renderer = TestRenderer.create(<PinnedPrompt scrollRef={scrollRef as never} messages={all} />)
+      await new Promise((r) => originalSetTimeout(r, 20))
+    })
+    // u2 is on screen: nothing is pinned.
+    await act(async () => {
+      deliver(COLLAPSE_MARGIN, ['u2'])
+      deliver(VISIBLE_MARGIN, ['u2'])
+    })
+    expect(byId('chat-pinned-prompt')).toHaveLength(0)
+    // u2 is below the screen, so the prompt above the window is the one being answered.
+    await act(async () => {
+      deliver(COLLAPSE_MARGIN, ['u2'])
+      deliver(VISIBLE_MARGIN, [])
+    })
+    expect(text(byId('chat-pinned-prompt')[0]!)).toContain('unmounted prompt')
+  })
+
   test('renders nothing and does not throw without IntersectionObserver', async () => {
     delete gl.IntersectionObserver
     const scrollRef = { current: { querySelectorAll: () => messages.map((m) => fakeEl(m.id)) } }

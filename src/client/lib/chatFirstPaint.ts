@@ -1,7 +1,6 @@
 /**
- * chatFirstPaint.ts - How much of a chat to mount in the first paint after it is
- * opened: enough newest messages to fill the screen. The rest mount right after,
- * so a switch shows the chat before its whole history has rendered.
+ * chatFirstPaint.ts - How many messages of a chat to mount at a time: enough to fill
+ * the screen, starting from the newest when the chat is opened (see useMessageWindow).
  */
 import type { ChatMessage } from '@shared/acp'
 
@@ -23,4 +22,16 @@ export function firstPaintStart(messages: ChatMessage[]): number {
     if (taken >= MAX_MESSAGES || (taken >= MIN_MESSAGES && weight >= ENOUGH_WEIGHT)) break
   }
   return start
+}
+
+/** Index after about a screenful of messages, counted downwards from `start`. */
+export function screenfulEnd(messages: ChatMessage[], start: number): number {
+  let end = start
+  let weight = 0
+  while (end < messages.length && (end - start < MIN_MESSAGES || weight < ENOUGH_WEIGHT)) {
+    const message = messages[end]!
+    weight += PART_WEIGHT * (1 + message.parts.length) + message.content.length
+    end += 1
+  }
+  return end
 }

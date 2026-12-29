@@ -15,7 +15,11 @@ import { usePinnedPromptStore } from '../../stores/pinnedPromptStore'
 const ABOVE_MARGIN = '-40px 0px 1000000px 0px'
 const VISIBLE_MARGIN = '-40px 0px 0px 0px'
 
-function usePinnedPromptId(scrollRef: RefObject<HTMLElement | null>, order: string[]): string | null {
+function usePinnedPromptId(
+  scrollRef: RefObject<HTMLElement | null>,
+  order: string[],
+  mountedStart: number
+): string | null {
   const [pinnedId, setPinnedId] = useState<string | null>(null)
   const orderKey = order.join('\n')
 
@@ -26,8 +30,19 @@ function usePinnedPromptId(scrollRef: RefObject<HTMLElement | null>, order: stri
       return
     }
     const ids = orderKey.split('\n')
-    const wanted = new Set(ids)
-    const places = new Map<string, PromptPlace>()
+    const elements = new Map<string, Element>()
+    for (const element of root.querySelectorAll('[data-chat-message-id]')) {
+      elements.set(element.getAttribute('data-chat-message-id') ?? '', element)
+    }
+    const prompts = ids.flatMap((id) => elements.get(id) ?? [])
+    // A prompt without an element is an earlier one that is not mounted yet.
+    const places = new Map<string, PromptPlace>(
+      ids.filter((id) => !elements.has(id)).map((id) => [id, { above: true, visible: false }])
+    )
+    if (prompts.length === 0) {
+      setPinnedId(pinnedPromptId(ids, places))
+      return
+    }
     const watch = (rootMargin: string, place: (inside: boolean) => Partial<PromptPlace>) => {
       const observer = new IntersectionObserver(
         (entries) => {
@@ -40,9 +55,7 @@ function usePinnedPromptId(scrollRef: RefObject<HTMLElement | null>, order: stri
         },
         { root, rootMargin }
       )
-      for (const element of root.querySelectorAll('[data-chat-message-id]')) {
-        if (wanted.has(element.getAttribute('data-chat-message-id') ?? '')) observer.observe(element)
-      }
+      for (const element of prompts) observer.observe(element)
       return observer
     }
     const observers = [
@@ -50,7 +63,7 @@ function usePinnedPromptId(scrollRef: RefObject<HTMLElement | null>, order: stri
       watch(VISIBLE_MARGIN, (inside) => ({ visible: inside })),
     ]
     return () => observers.forEach((observer) => observer.disconnect())
-  }, [orderKey, scrollRef])
+  }, [orderKey, mountedStart, scrollRef])
 
   return pinnedId
 }
@@ -58,15 +71,23 @@ function usePinnedPromptId(scrollRef: RefObject<HTMLElement | null>, order: stri
 export default function PinnedPrompt({
   scrollRef,
   messages,
+  mountedStart = 0,
+  mountedEnd = messages.length,
 }: {
   scrollRef: RefObject<HTMLElement | null>
   messages: ChatMessage[]
+  /** The messages from `mountedStart` up to `mountedEnd` are in the list. */
+  mountedStart?: number
+  mountedEnd?: number
 }) {
   const collapsed = usePinnedPromptStore((state) => state.collapsed)
   const setCollapsed = usePinnedPromptStore((state) => state.setCollapsed)
-  const prompts = useMemo(() => messages.filter((message) => message.role === 'user'), [messages])
+  const prompts = useMemo(
+    () => messages.slice(0, mountedEnd).filter((message) => message.role === 'user'),
+    [messages, mountedEnd]
+  )
   const order = useMemo(() => prompts.map((message) => message.id), [prompts])
-  const pinnedId = usePinnedPromptId(scrollRef, order)
+  const pinnedId = usePinnedPromptId(scrollRef, order, mountedStart)
   const pinned = prompts.find((message) => message.id === pinnedId)
   const text = pinned ? promptText(pinned) : ''
   if (!text) return null

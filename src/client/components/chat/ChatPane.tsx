@@ -5,7 +5,6 @@
  */
 import {
   memo,
-  startTransition,
   useCallback,
   useEffect,
   useLayoutEffect,
@@ -47,7 +46,7 @@ import { previewUrl } from '../../lib/fileManagerApi'
 import { formatFullTimestamp, formatMessageTime, formatRelativeTime } from '../../utils/time'
 import { uploadNodesFromFiles, uploadToUserUploads } from '../../lib/uploadEntries'
 import { LOCAL_CLI_COMMANDS } from '../../lib/localChatCommands'
-import { firstPaintStart } from '../../lib/chatFirstPaint'
+import { useMessageWindow } from '../../hooks/useMessageWindow'
 import { clearComposerSeed, getComposerSeed, seedComposer } from '../../lib/newSessionDraft'
 import { appMenuActions, chatMenuActions, type AppMenu } from '../../lib/sessionMenu'
 import AgentIcon from '../AgentIcon'
@@ -451,17 +450,15 @@ export default function ChatPane({
       ),
     [rawMessages]
   )
-  // Opening a chat mounts its newest messages first and the older ones in a later,
-  // interruptible update, so switching chats is not held up by the whole history.
-  const [wholeHistoryChatId, setWholeHistoryChatId] = useState<string | null>(null)
-  const hasMessages = messages.length > 0
-  const mountedMessages =
-    wholeHistoryChatId === chatId ? messages : messages.slice(firstPaintStart(messages))
-  useEffect(() => {
-    if (!hasMessages || wholeHistoryChatId === chatId) return
-    const timer = setTimeout(() => startTransition(() => setWholeHistoryChatId(chatId)), 0)
-    return () => clearTimeout(timer)
-  }, [chatId, hasMessages, wholeHistoryChatId])
+  const {
+    mounted: mountedMessages,
+    start: mountedStart,
+    end: mountedEnd,
+    atEnd: newestMounted,
+    extend: extendMounted,
+    showNewest,
+    trim: trimMounted,
+  } = useMessageWindow({ chatId, messages, scrollRef })
   const queuedMessages = detail?.queuedMessages ?? []
   const backgroundTasks = detail?.backgroundTasks ?? []
   const hasActiveBackgroundTasks =
@@ -556,11 +553,14 @@ export default function ChatPane({
     }
   }, [activeSubagentId, messages.length, liveTurn?.parts])
 
-  // The older messages mount above the newest ones; a view that follows the newest stays there.
+  // Following the newest messages: stay there when the mounted ones change, and drop old ones.
+  const firstMountedId = mountedMessages[0]?.id
+  const lastMessageId = messages[messages.length - 1]?.id
   useLayoutEffect(() => {
-    if (wholeHistoryChatId !== chatId || activeSubagentId || !pinnedToBottomRef.current) return
+    if (activeSubagentId || !pinnedToBottomRef.current) return
+    trimMounted()
     scrollToBottom('auto')
-  }, [wholeHistoryChatId, chatId])
+  }, [chatId, firstMountedId, newestMounted, lastMessageId])
 
   // A message can reach the chat through the stream before its own request returns.
   const outgoing = useMemo(() => {
@@ -603,17 +603,23 @@ export default function ChatPane({
   const handleScroll = () => {
     const el = scrollRef.current
     if (!el) return
+    extendMounted()
     const currentTop = el.scrollTop
-    const distanceFromBottom = el.scrollHeight - currentTop - el.clientHeight
+    // With newer messages still to mount, the end of the list is not the end of the chat.
+    const distanceFromBottom = newestMounted
+      ? el.scrollHeight - currentTop - el.clientHeight
+      : Number.POSITIVE_INFINITY
     const nearBottom = distanceFromBottom < 80
     pinnedToBottomRef.current = nearBottom
     setShowScrollBottom(!nearBottom)
+    if (nearBottom) trimMounted()
 
     const prevTop = lastScrollTopRef.current
     lastScrollTopRef.current = currentTop
     const scrollingUp = prevTop === null ? !nearBottom : currentTop < prevTop
     if (
       detail?.hasMoreMessages &&
+      mountedStart === 0 &&
       !loadingOlder &&
       !loadingOlderInFlightRef.current &&
       currentTop <= LOAD_OLDER_TOP_THRESHOLD_PX &&
@@ -629,6 +635,7 @@ export default function ChatPane({
     if (!el || el.scrollTop > 0) return
     if (
       detail?.hasMoreMessages &&
+      mountedStart === 0 &&
       !loadingOlder &&
       !loadingOlderInFlightRef.current
     ) {
@@ -779,6 +786,7 @@ export default function ChatPane({
   const handleSend = async (text: string, attachments: ChatAttachment[]) => {
     onMarkPermanent?.()
     pinnedToBottomRef.current = true
+    if (!newestMounted) showNewest()
     setCliNotice(null)
 
     const trimmed = text.trim()
@@ -1119,10 +1127,11 @@ export default function ChatPane({
 
   const isLoadingInitialMessages = !detail && loading && Boolean(summary?.lastMessagePreview)
   const isEmpty = !isLoadingInitialMessages && messages.length === 0 && !liveTurn && outgoing.length === 0
-  const remainingOlderCount =
-    detail?.totalMessages !== undefined
-      ? Math.max(0, detail.totalMessages - messages.length)
-      : undefined
+  // Older messages not in the list: still on the server, or loaded but not mounted.
+  const olderCount =
+    detail?.totalMessages === undefined
+      ? 0
+      : mountedStart + Math.max(0, detail.totalMessages - messages.length)
 
   const activeSubagentTask = activeSubagentId
     ? backgroundTasks.find((t) => t.id === activeSubagentId) ?? null
@@ -1370,14 +1379,22 @@ export default function ChatPane({
           isEmpty ? 'md:justify-center md:pb-12' : ''
         }`}
       >
-      {!isEmpty && <PinnedPrompt key={`prompt-${chatId}`} scrollRef={scrollRef} messages={mountedMessages} />}
+      {!isEmpty && (
+        <PinnedPrompt
+          key={`prompt-${chatId}`}
+          scrollRef={scrollRef}
+          messages={messages}
+          mountedStart={mountedStart}
+          mountedEnd={mountedEnd}
+        />
+      )}
 
       {/* Messages */}
       <div
         ref={scrollRef}
         onScroll={handleScroll}
         onWheel={handleWheel}
-        className={`relative min-h-0 overflow-y-auto overscroll-y-contain px-4 py-5 md:px-10 ${
+        className={`relative min-h-0 overflow-y-auto overscroll-y-contain [overflow-anchor:none] px-4 py-5 md:px-10 ${
           isEmpty ? 'flex-1 md:flex-none md:overflow-visible md:py-0 md:pb-3' : 'flex-1 md:py-6'
         }`}
       >
@@ -1394,7 +1411,7 @@ export default function ChatPane({
             </div>
           )}
 
-          {detail?.hasMoreMessages && (
+          {(detail?.hasMoreMessages || mountedStart > 0) && (
             <div className="flex justify-center" data-testid="chat-load-older-messages">
               {loadingOlder ? (
                 <div className="inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs text-muted">
@@ -1404,11 +1421,11 @@ export default function ChatPane({
               ) : (
                 <button
                   type="button"
-                  onClick={() => void handleLoadOlderMessages()}
+                  onClick={() => (mountedStart > 0 ? extendMounted() : void handleLoadOlderMessages())}
                   className="inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-xs text-muted transition-colors hover:bg-hover hover:text-secondary"
                 >
-                  {remainingOlderCount && remainingOlderCount > 0
-                    ? `上滑加载更早消息（还有 ${remainingOlderCount} 条）`
+                  {olderCount > 0
+                    ? `上滑加载更早消息（还有 ${olderCount} 条）`
                     : '上滑加载更早消息'}
                 </button>
               )}
@@ -1485,7 +1502,7 @@ export default function ChatPane({
             )
           })}
 
-          {liveTurn && (
+          {newestMounted && liveTurn && (
             <div className="min-w-0 space-y-2" data-testid="chat-live-turn">
               <div className="flex items-center gap-2 text-sm text-secondary">
                 <AgentIcon agentType={chat.agentId as AgentType} className="h-4 w-4" />
@@ -1511,7 +1528,7 @@ export default function ChatPane({
             </div>
           )}
 
-          {outgoing.map((item) => (
+          {newestMounted && outgoing.map((item) => (
             <UserMessageBubble
               key={item.id}
               message={{
@@ -1532,7 +1549,7 @@ export default function ChatPane({
           ))}
 
           {/* Stays at the bottom for the whole turn, so long tool runs never look stalled. */}
-          {running && !waitingPermission && (
+          {newestMounted && running && !waitingPermission && (
             <ChatWorkingIndicator startedAt={liveTurn?.startedAt} />
           )}
         </div>
@@ -1541,7 +1558,10 @@ export default function ChatPane({
       {showScrollBottom && !isEmpty && (
         <button
           type="button"
-          onClick={() => scrollToBottom('smooth')}
+          onClick={() => {
+            if (!newestMounted) showNewest()
+            scrollToBottom(newestMounted ? 'smooth' : 'auto')
+          }}
           aria-label="滚动到底部"
           className="absolute bottom-28 right-5 z-10 flex size-[44px] items-center justify-center rounded-full border border-border bg-elevated text-secondary shadow-md hover:bg-hover hover:text-primary md:bottom-32 md:right-6 md:size-9"
         >

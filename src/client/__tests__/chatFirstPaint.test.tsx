@@ -167,7 +167,7 @@ describe('firstPaintStart', () => {
 })
 
 describe('ChatPane first paint', () => {
-  test('first commit mounts only the tail, then every message', async () => {
+  test('first commit mounts only the tail, and it stays that way until the reader nears an edge', async () => {
     const chat = makeChat({ id: 'ca' })
     const messages = many('ca', 30)
     setChats([chat, messages])
@@ -176,10 +176,11 @@ describe('ChatPane first paint', () => {
     const r = createSync('ca')
     expect(ids(r)).toEqual(messages.slice(start).map((m) => m.id))
     await settle()
-    expect(ids(r)).toEqual(messages.map((m) => m.id))
+    // No scroller measured, so the window does not grow: the rest is not mounted.
+    expect(ids(r)).toEqual(messages.slice(start).map((m) => m.id))
   })
 
-  test('a reused pane switching chats paints the new chat tail first; later appends mount all at once', async () => {
+  test('a reused pane switching chats paints the new chat tail; later appends mount after it', async () => {
     const a = makeChat({ id: 'ca' })
     const b = makeChat({ id: 'cb' })
     const ma = many('ca', 30)
@@ -187,20 +188,20 @@ describe('ChatPane first paint', () => {
     setChats([a, ma], [b, mb])
     const r = createSync('ca')
     await settle()
-    expect(ids(r)).toHaveLength(30)
+    expect(ids(r)).toEqual(ma.slice(firstPaintStart(ma)).map((m) => m.id))
     act(() => {
       r.update(<ChatPane chatId="cb" systemUser="zyh" />)
     })
     expect(ids(r)).toEqual(mb.slice(firstPaintStart(mb)).map((m) => m.id))
     await settle()
-    expect(ids(r)).toEqual(mb.map((m) => m.id))
-    // A new reply in the same chat: everything stays mounted, nothing is trimmed.
+    expect(ids(r)).toEqual(mb.slice(firstPaintStart(mb)).map((m) => m.id))
+    // A new reply in the same chat is mounted after the window; nothing is trimmed below 40.
     const next = [...mb, msg(30, 'cb')]
     act(() => {
       useChatStore.setState({
         detailsById: { ...useChatStore.getState().detailsById, cb: { ...b, messages: next, activeTurn: null } } as never,
       })
     })
-    expect(ids(r)).toEqual(next.map((m) => m.id))
+    expect(ids(r)).toEqual(next.slice(firstPaintStart(mb)).map((m) => m.id))
   })
 })
