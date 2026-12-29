@@ -3,12 +3,16 @@
 // tasks. Summaries go to the server log as client_frame_jank so "rendering
 // is laggy" reports can be traced to the code holding the main thread.
 import { clientLog } from '../utils/clientLog'
+import { probeJank } from './jankProbe'
 
 export interface JankEntry {
   duration: number
   blockingDuration?: number
   startTime?: number
   renderStart?: number
+  styleAndLayoutStart?: number
+  paintTime?: number
+  presentationTime?: number
   scripts?: Array<{ invoker?: string; sourceURL?: string; sourceFunctionName?: string; duration?: number }>
 }
 
@@ -20,6 +24,10 @@ export interface JankSummary {
   /** Median time a frame waited to be drawn with no script running: high means the
       browser's compositor or GPU is the bottleneck, not our code. */
   p50WaitMs: number
+  /** Median time to style, lay out and paint a frame on the main thread. */
+  p50LayoutMs?: number
+  /** Median time from there until it was on screen: the compositor and the GPU. */
+  p50PresentMs?: number
   topScripts: Array<{ script: string; ms: number }>
 }
 
@@ -33,6 +41,17 @@ function waitBeforeRender({ startTime, renderStart, scripts }: JankEntry): numbe
   const scripted = (scripts ?? []).reduce((sum, script) => sum + (script.duration ?? 0), 0)
   return Math.max(0, renderStart - startTime - scripted)
 }
+
+/** Median of the frames that have the reading, or undefined when the browser gives none. */
+function medianOf(entries: JankEntry[], read: (entry: JankEntry) => number | undefined): number | undefined {
+  const values = entries.map(read).filter((value) => value !== undefined)
+  return values.length > 0 ? Math.round(median(values)) : undefined
+}
+
+const layoutTime = ({ styleAndLayoutStart, paintTime }: JankEntry) =>
+  styleAndLayoutStart && paintTime ? paintTime - styleAndLayoutStart : undefined
+const presentTime = ({ paintTime, presentationTime }: JankEntry) =>
+  paintTime && presentationTime ? presentationTime - paintTime : undefined
 
 export function summarizeJank(entries: JankEntry[], topN = 5): JankSummary | null {
   if (entries.length === 0) return null
@@ -51,6 +70,8 @@ export function summarizeJank(entries: JankEntry[], topN = 5): JankSummary | nul
     maxMs: Math.round(Math.max(...durations)),
     p50Ms: Math.round(median(durations)),
     p50WaitMs: Math.round(median(entries.map(waitBeforeRender))),
+    p50LayoutMs: medianOf(entries, layoutTime),
+    p50PresentMs: medianOf(entries, presentTime),
     topScripts: [...byScript.entries()]
       .sort((a, b) => b[1] - a[1])
       .slice(0, topN)
@@ -70,6 +91,9 @@ function describeView() {
 
 const REPORT_INTERVAL_MS = 30_000
 const REPORT_BURST = 20
+/** A burst that fills up this fast means every frame is slow, not a few of them. */
+const SUSTAINED_MS = 6_000
+const PROBE_INTERVAL_MS = 60_000
 
 export function installFrameJankMonitor(): void {
   if (typeof PerformanceObserver === 'undefined') return
@@ -81,11 +105,18 @@ export function installFrameJankMonitor(): void {
 
   let pending: JankEntry[] = []
   let lastReportAt = performance.now()
+  let lastProbeAt = -PROBE_INTERVAL_MS
   const report = () => {
     const summary = summarizeJank(pending)
+    const now = performance.now()
+    const sustained = pending.length >= REPORT_BURST && now - (pending[0]?.startTime ?? 0) < SUSTAINED_MS
     pending = []
-    lastReportAt = performance.now()
+    lastReportAt = now
     if (summary) clientLog('frame_jank', { type, visible: document.visibilityState === 'visible', ...summary, view: describeView() }, 'info')
+    if (sustained && now - lastProbeAt >= PROBE_INTERVAL_MS) {
+      lastProbeAt = now
+      void probeJank().then((probe) => clientLog('frame_jank_probe', { ...probe }, 'info')).catch(() => {})
+    }
   }
 
   try {

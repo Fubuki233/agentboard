@@ -29,6 +29,14 @@ describe('summarizeJank', () => {
     expect(summary?.p50WaitMs).toBe(390)
   })
 
+  test('splits a frame into page work and time to reach the screen, where the browser tells', () => {
+    const frame = (layoutMs: number, presentMs: number) => ({
+      duration: 90, startTime: 1000, renderStart: 1010, styleAndLayoutStart: 1020, paintTime: 1020 + layoutMs, presentationTime: 1020 + layoutMs + presentMs,
+    })
+    expect(summarizeJank([frame(5, 60), frame(7, 80), frame(9, 70)])).toMatchObject({ p50LayoutMs: 7, p50PresentMs: 70 })
+    expect(summarizeJank([{ duration: 90 }])?.p50PresentMs).toBeUndefined()
+  })
+
   test('returns null without entries', () => {
     expect(summarizeJank([])).toBeNull()
   })
