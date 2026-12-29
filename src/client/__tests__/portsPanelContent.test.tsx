@@ -13,11 +13,11 @@ beforeAll(async () => {
 })
 afterAll(() => usePortForwardStore.getState().reset())
 
-describe('PortsPanelContent withHeader', () => {
-  test.each([true, false])('has exactly one refresh button when withHeader is %p', (withHeader) => {
+describe('PortsPanelContent', () => {
+  test('has exactly one refresh button', () => {
     let renderer!: TestRenderer.ReactTestRenderer
     act(() => {
-      renderer = TestRenderer.create(<PortsPanelContent canEmbedPreview={false} withHeader={withHeader} />)
+      renderer = TestRenderer.create(<PortsPanelContent canEmbedPreview={false} />)
     })
     const refresh = renderer.root.findAll(
       (node) => node.type === 'button' && node.props['aria-label'] === i18n.t('ports.refresh')

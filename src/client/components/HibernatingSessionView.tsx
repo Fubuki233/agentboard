@@ -61,7 +61,7 @@ export default function HibernatingSessionView({ session, onResume, onMoveToHist
               <button
                 type="button"
                 onClick={() => onResume(session.sessionId)}
-                className="btn btn-primary hidden md:inline-flex"
+                className="btn btn-primary"
               >
                 {t('common.wake')}
               </button>

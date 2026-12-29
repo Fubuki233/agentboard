@@ -11,7 +11,6 @@ const GROUPS = [
   ['closeTab', 'closeOthers', 'pinTab', 'openInTab', 'moveToBottom'],
   ['rename', 'togglePin', 'toAcp', 'toTmux', 'duplicate', 'fork', 'resume', 'exportMarkdown', 'hibernate', 'moveToSlot'],
   ['end'],
-  ['settings', 'switchSlot', 'signOut'],
 ] as const
 
 export type SessionMenuId = (typeof GROUPS)[number][number]
@@ -37,9 +36,6 @@ const LABELS: Record<SessionMenuId, ParseKeys> = {
   hibernate: 'session.hibernate',
   moveToSlot: 'sessionMenu.moveToSlot',
   end: 'terminal.killConfirmTitle',
-  settings: 'terminal.settings',
-  switchSlot: 'settings.switchSlot',
-  signOut: 'terminal.signOut',
 }
 
 export interface SessionMenuItem {
@@ -56,7 +52,7 @@ export function buildSessionMenu(actions: SessionMenuActions, isPinned = false):
       const run = actions[id]
       if (!run) return []
       const labelKey = id === 'togglePin' && isPinned ? 'session.unpin' : LABELS[id]
-      return [{ id, labelKey, danger: id === 'end' || id === 'signOut', run }]
+      return [{ id, labelKey, danger: id === 'end', run }]
     })
   ).filter((group) => group.length > 0)
 }
@@ -106,17 +102,4 @@ export function chatMenuActions(chat: AcpChatSummary, handlers: ChatMenuHandlers
     fork: handlers.onFork,
     end: handlers.onEnd,
   }
-}
-
-/** App-wide entries, shown where a full-screen session hides the rest of the app. */
-export interface AppMenu {
-  onOpenSettings?: () => void
-  onSwitchSlot?: () => void
-  onSignOut?: () => void
-  slotName?: string
-  authUsername?: string
-}
-
-export function appMenuActions(app: AppMenu | undefined): SessionMenuActions {
-  return { settings: app?.onOpenSettings, switchSlot: app?.onSwitchSlot, signOut: app?.onSignOut }
 }

@@ -386,11 +386,9 @@ describe('component rendering', () => {
         subscribe={() => () => {}}
         onClose={() => {}}
         onSelectSession={() => {}}
-        onNewSession={() => {}}
         onKillSession={() => {}}
         onRenameSession={() => {}}
         onResumeSession={() => {}}
-        onOpenSettings={() => {}}
       />
     )
     expect(html).toContain('alpha')
@@ -406,11 +404,9 @@ describe('component rendering', () => {
         subscribe={() => () => {}}
         onClose={() => {}}
         onSelectSession={() => {}}
-        onNewSession={() => {}}
         onKillSession={() => {}}
         onRenameSession={() => {}}
         onResumeSession={() => {}}
-        onOpenSettings={() => {}}
       />
     )
     expect(html).toContain('Select a session to view terminal')
@@ -433,11 +429,9 @@ describe('component rendering', () => {
         subscribe={() => () => {}}
         onClose={() => {}}
         onSelectSession={() => {}}
-        onNewSession={() => {}}
         onKillSession={() => {}}
         onRenameSession={() => {}}
         onResumeSession={() => {}}
-        onOpenSettings={() => {}}
       />
     )
     expect(html).not.toContain('snap-proximity')

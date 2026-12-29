@@ -138,17 +138,15 @@ describe('workspaceStore VS Code-style bottom terminal state', () => {
 
 describe('ActivityBar bottom terminal toggle', () => {
   test('renders the terminal toggle as pressed while open and invokes the callback', () => {
-    useWorkspaceStore.setState({
-      view: 'terminal',
-      bottomTerminalOpen: true,
-      bottomTerminalIds: ['t1', 't2'],
-    })
     const onToggle = mock(() => {})
 
     let renderer!: TestRenderer.ReactTestRenderer
     act(() => {
       renderer = TestRenderer.create(
         <ActivityBar
+          openView="sessions"
+          onSelectView={() => {}}
+          terminalOpen
           attentionCount={0}
           onToggleTerminal={onToggle}
           onOpenSettings={() => {}}

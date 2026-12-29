@@ -29,7 +29,6 @@ import TerminalPane from './TerminalPane'
 export interface BottomTerminalPanelProps {
   sessions: Session[]
   systemUser: string
-  canMoveToTab?: boolean
   onNewTerminal: () => void
   onMoveToTab?: (sessionId: string) => void
   onKillSession: (sessionId: string, source?: SessionKillSource) => void
@@ -38,7 +37,6 @@ export interface BottomTerminalPanelProps {
 export default function BottomTerminalPanel({
   sessions,
   systemUser,
-  canMoveToTab = true,
   onNewTerminal,
   onMoveToTab,
   onKillSession,
@@ -242,7 +240,7 @@ export default function BottomTerminalPanel({
             <PlusIcon className="h-3.5 w-3.5" />
           </button>
 
-          {canMoveToTab && activeSession && onMoveToTab && (
+          {activeSession && onMoveToTab && (
             <button
               type="button"
               data-testid="bottom-terminal-move-to-tab"

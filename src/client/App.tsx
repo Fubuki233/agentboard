@@ -6,7 +6,11 @@ import NewSessionPage from './components/chat/NewSessionPage'
 import type { NewSessionPageActions } from './components/workspaceContext'
 import AgentSidebar from './components/chat/AgentSidebar'
 import ChatPane from './components/chat/ChatPane'
-import SessionDrawer from './components/SessionDrawer'
+import type { AccountMenuProps } from './components/AccountMenu'
+import PhoneDrawer from './components/phone/PhoneDrawer'
+import PhoneMenuButton from './components/phone/PhoneMenuButton'
+import PhoneNextButton from './components/phone/PhoneNextButton'
+import { usePhoneTerminals } from './components/phone/usePhoneTerminals'
 import { claimChatAlertSound, useChatStore } from './stores/chatStore'
 import { NEW_SESSION_PANEL_ID, chatPanelId, parseChatPanelId } from './lib/filePanels'
 import { buildTmuxCommandForAcpChat, mapTmuxAgentToAcpId } from './lib/sessionModeSwitch'
@@ -17,7 +21,6 @@ import { getSelectedSlot } from './lib/workspaceSlot'
 import { takeReopenChat } from './lib/pageHandover'
 import { DEFAULT_SLOT_ID } from '@shared/slots'
 import { ToastViewport } from './components/Toast'
-import { PortsModal } from './components/PortsPanel'
 import { usePortForwardStore } from './stores/portForwardStore'
 import { useSessionStore } from './stores/sessionStore'
 import {
@@ -40,6 +43,7 @@ import { useWorkspaceStore } from './stores/workspaceStore'
 import { LOCAL_HOST_ID, useHostMetricsStore } from './stores/hostMetricsStore'
 import { isIOSDevice } from './utils/device'
 import { useIsMobileLayout } from './hooks/useMobileLayout'
+import { useEdgeSwipeToOpenDrawer } from './hooks/useEdgeSwipeToOpenDrawer'
 import DesktopSidebar from './components/DesktopSidebar'
 import StatusBar from './components/StatusBar'
 import UploadTray from './components/UploadTray'
@@ -99,12 +103,11 @@ export default function App({
   const [newSessionScreen, setNewSessionScreen] = useState<{ cwd?: string } | null>(null)
   /** The terminal dialog was opened from the new-session page, so its terminal replaces the page. */
   const [isModalFromNewSession, setIsModalFromNewSession] = useState(false)
-  const [mobileChatDrawerOpen, setMobileChatDrawerOpen] = useState(false)
+  const [phoneDrawerOpen, setPhoneDrawerOpen] = useState(false)
   const [newSessionInitialHost, setNewSessionInitialHost] = useState<string | undefined>(undefined)
   const [newSessionInitialPath, setNewSessionInitialPath] = useState<string | undefined>(undefined)
   const [newSessionInitialCommand, setNewSessionInitialCommand] = useState<string | undefined>(undefined)
   const [isSettingsOpen, setIsSettingsOpen] = useState(false)
-  const [isPortsModalOpen, setIsPortsModalOpen] = useState(false)
   const [isSeatProfileOpen, setIsSeatProfileOpen] = useState(false)
   const [moveSlotSessionId, setMoveSlotSessionId] = useState<string | null>(null)
   const [serverError, setServerError] = useState<string | null>(null)
@@ -432,11 +435,15 @@ export default function App({
         const requestedPlacement = pendingTerminalPlacementRef.current ?? 'auto'
         pendingTerminalPlacementRef.current = null
         const hasOpenAcpChat = Boolean(useChatStore.getState().selectedChatId)
+        // A phone shows every new terminal full screen and keeps a tab for it.
+        const isPhone = window.matchMedia('(max-width: 767px)').matches
         const openInBottom =
+          isPhone ||
           requestedPlacement === 'bottom' ||
           (requestedPlacement === 'auto' && hasOpenAcpChat)
         if (openInBottom) {
           useWorkspaceStore.getState().openBottomTerminal(message.session.id)
+          if (isPhone) setSelectedSessionId(message.session.id)
         } else {
           const workspace = useWorkspaceStore.getState()
           if (workspace.bottomTerminalIds.includes(message.session.id)) {
@@ -1076,6 +1083,7 @@ export default function App({
   }, [sendMessage, setSystemUserLastProjectPath, systemUser])
 
   const handleResumeSession = (sessionId: string) => {
+    setPhoneDrawerOpen(false)
     sendMessage({ type: 'session-wake', sessionId })
   }
 
@@ -1200,7 +1208,7 @@ export default function App({
       (selectedSession && !selectedSession.remote && selectedSession.systemUser === systemUser
         ? selectedSession.projectPath
         : undefined)
-    setMobileChatDrawerOpen(false)
+    setPhoneDrawerOpen(false)
     if (usesClassicTerminal) setNewSessionScreen((current) => (current && !cwd ? current : { cwd }))
     else useWorkspaceStore.getState().openNewSession(cwd)
   }, [selectedChat, selectedSession, systemUser, usesClassicTerminal])
@@ -1238,9 +1246,16 @@ export default function App({
   // - Already in bottom panel -> focus in bottom panel
   // - Already in a Dockview tab -> focus tab
   // - Otherwise: if an ACP chat is open -> dock in bottom panel; else -> open in new tab
+  // A phone shows it full screen, over the open chat if there is one.
   const openSession = useCallback((sessionId: string) => {
     setNewSessionScreen(null)
     const workspace = useWorkspaceStore.getState()
+    if (isMobile) {
+      setPhoneDrawerOpen(false)
+      workspace.openBottomTerminal(sessionId)
+      setSelectedSessionId(sessionId)
+      return
+    }
     if (workspace.bottomTerminalIds.includes(sessionId)) {
       workspace.setActiveBottomTerminal(sessionId)
       return
@@ -1259,7 +1274,7 @@ export default function App({
     setSelectedChatId(null)
     setSelectedSessionId(sessionId)
     workspace.setView('terminal')
-  }, [setSelectedChatId, setSelectedSessionId])
+  }, [isMobile, setSelectedChatId, setSelectedSessionId])
 
   const handleMoveTerminalToBottom = useCallback((sessionId: string) => {
     if (useSessionStore.getState().selectedSessionId === sessionId) {
@@ -1286,9 +1301,27 @@ export default function App({
     handleCreateSession(resolvedCwd, undefined, TERMINAL_PRESET_COMMAND, undefined, 'bottom')
   }, [defaultProjectDir, handleCreateSession, lastProjectPath, selectedChat?.cwd, selectedSession, systemUser])
 
+  const phoneTerminals = usePhoneTerminals({
+    sessions: filteredSortedSessions,
+    selectedSession,
+    selectedHibernatingSession,
+    hasChat: Boolean(selectedChatId),
+  })
+  const phoneTerminalShown = isMobile && !newSessionScreen && phoneTerminals.isShown
+  /** The terminal on screen, if it is one. */
+  const phoneSession = phoneTerminalShown ? phoneTerminals.session : null
+
   const handleToggleBottomTerminal = useCallback(() => {
     const workspace = useWorkspaceStore.getState()
-    if (workspace.bottomTerminalOpen) {
+    if (isMobile) {
+      setNewSessionScreen(null)
+      if (!selectedChatId) {
+        // Without a chat the terminal is the screen itself.
+        if (phoneTerminals.tabs.length === 0) handleCreateBottomTerminal()
+        return
+      }
+    }
+    if (isMobile ? phoneTerminalShown : workspace.bottomTerminalOpen) {
       workspace.setBottomTerminalOpen(false)
       return
     }
@@ -1298,7 +1331,7 @@ export default function App({
     }
     workspace.setBottomTerminalOpen(true)
     handleCreateBottomTerminal()
-  }, [handleCreateBottomTerminal])
+  }, [handleCreateBottomTerminal, isMobile, phoneTerminalShown, phoneTerminals.tabs.length, selectedChatId])
 
   useEffect(() => {
     const onToggle = () => handleToggleBottomTerminal()
@@ -1308,10 +1341,12 @@ export default function App({
 
   const openChat = useCallback((chatId: string, options?: { replaceNewSession?: boolean }) => {
     setSelectedChatId(chatId)
-    setMobileChatDrawerOpen(false)
+    setPhoneDrawerOpen(false)
     setNewSessionScreen(null)
-    useWorkspaceStore.getState().openChat(chatId, options)
-  }, [setSelectedChatId])
+    const workspace = useWorkspaceStore.getState()
+    if (isMobile) workspace.setBottomTerminalOpen(false)
+    workspace.openChat(chatId, options)
+  }, [isMobile, setSelectedChatId])
 
   // A phone shows one screen at a time, so after a reload it returns to the chat that was
   // open. The desktop's tab layout brings its chats back by itself.
@@ -1337,7 +1372,10 @@ export default function App({
       setIsModalOpen(true)
     },
     onShowAllChats: isMobile
-      ? () => setMobileChatDrawerOpen(true)
+      ? () => {
+          useWorkspaceStore.getState().showSidebarView('sessions')
+          setPhoneDrawerOpen(true)
+        }
       : isSessionListVisible
         ? undefined
         : () => useWorkspaceStore.getState().showSidebarView('sessions'),
@@ -1426,6 +1464,7 @@ export default function App({
   }, [currentSlotId, handleHibernateSession, handleKillSession, openChat, sessions, systemUser])
 
   const openHibernatingSession = useCallback((sessionId: string) => {
+    setPhoneDrawerOpen(false)
     setNewSessionScreen(null)
     setSelectedChatId(null)
     const workspace = useWorkspaceStore.getState()
@@ -1457,31 +1496,82 @@ export default function App({
     return hostStatuses.filter((hostStatus) => hostStatus.host !== hostLabel)
   }, [hostStatuses, hostLabel])
 
-  const mobileMenuButton = (
-    <button
-      type="button"
-      aria-label="打开会话菜单"
-      onClick={() => setMobileChatDrawerOpen(true)}
-      className="flex size-[44px] shrink-0 items-center justify-center rounded-full text-secondary hover:bg-hover hover:text-primary active:scale-95"
-    >
-      <svg
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        strokeWidth="1.75"
-        strokeLinecap="round"
-        className="h-5 w-5"
-        aria-hidden="true"
-      >
-        <path d="M4 9h16M4 15h16" />
-      </svg>
-    </button>
+  const openPhoneDrawer = useCallback(() => setPhoneDrawerOpen(true), [])
+  const swipeOpenPhoneDrawer = useCallback(() => {
+    if ('vibrate' in navigator) navigator.vibrate(10)
+    setPhoneDrawerOpen(true)
+  }, [])
+  const closePhoneDrawer = useCallback(() => setPhoneDrawerOpen(false), [])
+  // The chat leaves swipes from the edge to the browser's own "back".
+  const isEdgeSwipingRef = useEdgeSwipeToOpenDrawer({
+    enabled: phoneTerminalShown,
+    isOpen: phoneDrawerOpen,
+    onOpen: swipeOpenPhoneDrawer,
+  })
+  const phoneMenuButton = <PhoneMenuButton onClick={openPhoneDrawer} />
+
+  const closePhoneTerminalTab = () => {
+    const workspace = useWorkspaceStore.getState()
+    workspace.closeBottomTerminal(phoneSession!.id)
+    if (!selectedChatId) setSelectedSessionId(useWorkspaceStore.getState().activeBottomTerminalId)
+  }
+  const phoneTerminalBar = {
+    menuButton: phoneMenuButton,
+    tabs: phoneTerminals.tabs,
+    onSelectTab: (id: string) => {
+      if (id !== phoneTerminals.hibernatingSession?.sessionId) openSession(id)
+    },
+    onNewTerminal: handleCreateBottomTerminal,
+    onBackToChat: selectedChatId ? handleToggleBottomTerminal : undefined,
+    onCloseTab: phoneSession && (selectedChatId || phoneTerminals.tabs.length > 1) ? closePhoneTerminalTab : undefined,
+  }
+
+  const account: AccountMenuProps = {
+    connectionStatus,
+    userName: authUsername || slotName || systemUser || 'Agentboard',
+    slotName,
+    onSwitchSlot,
+    tailscaleIp: serverInfo?.tailscaleIp ?? null,
+    onSignOut,
+  }
+  const sessionList = (
+    <AgentSidebar
+      systemUser={systemUser || ''}
+      slot={currentSlotId}
+      selectedChatId={phoneTerminalShown ? null : selectedChatId}
+      onSelectChat={openChat}
+      onNewChat={openNewSession}
+      onSwitchChatToTmux={(id) => void handleSwitchChatToTmux(id)}
+      onSwitchSessionToAcp={(id) => void handleSwitchTmuxToAcp(id)}
+      onSwitchAllToTmux={() => void handleSwitchAllToTmux()}
+      onSwitchAllToAcp={() => void handleSwitchAllToAcp()}
+      sessions={sessions}
+      activeAgentSessions={activeAgentSessions}
+      hibernatingSessions={hibernatingAgentSessions}
+      historySessions={historyAgentSessions}
+      selectedSessionId={isMobile ? phoneSession?.id ?? null : selectedSessionId}
+      selectedHibernatingSessionId={selectedHibernatingSessionId}
+      onSelectSession={openSession}
+      onOpenSessionInBottom={isMobile ? undefined : handleMoveTerminalToBottom}
+      onOpenSessionInTab={isMobile ? undefined : handleMoveTerminalToTab}
+      onSelectHibernating={openHibernatingSession}
+      onRenameSession={handleRenameSession}
+      onResumeSession={handleResumeSession}
+      onHibernateSession={handleHibernateSession}
+      onKillSession={handleKillSession}
+      onDuplicateSession={handleDuplicateSession}
+      onMoveToSlot={systemUser ? handleMoveToSlot : undefined}
+      onMoveToHistory={handleMoveToHistory}
+      onNewSession={handleNewSession}
+      loading={!hasLoaded}
+      error={connectionError || serverError}
+    />
   )
 
   return (
     <div className="flex h-full min-w-0 flex-col overflow-hidden">
       <div className="flex min-h-0 min-w-0 flex-1">
-        {/* Phones reach the same things from the session drawer. */}
+        {/* Phones have the same in a drawer. */}
         {!isMobile && (
           <DesktopSidebar
             sessions={filteredSortedSessions}
@@ -1492,56 +1582,17 @@ export default function App({
             onSelectSession={openSession}
             onToggleTerminal={usesClassicTerminal ? undefined : handleToggleBottomTerminal}
             onOpenSettings={handleOpenSettings}
-            account={{
-              connectionStatus,
-              userName: authUsername || slotName || systemUser || 'Agentboard',
-              slotName,
-              onSwitchSlot,
-              tailscaleIp: serverInfo?.tailscaleIp ?? null,
-              onSignOut,
-            }}
-            sessionList={
-              <AgentSidebar
-              systemUser={systemUser || ''}
-              slot={currentSlotId}
-              selectedChatId={selectedChatId}
-              onSelectChat={openChat}
-              onNewChat={openNewSession}
-              onSwitchChatToTmux={(id) => void handleSwitchChatToTmux(id)}
-              onSwitchSessionToAcp={(id) => void handleSwitchTmuxToAcp(id)}
-              onSwitchAllToTmux={() => void handleSwitchAllToTmux()}
-              onSwitchAllToAcp={() => void handleSwitchAllToAcp()}
-              sessions={sessions}
-              activeAgentSessions={activeAgentSessions}
-              hibernatingSessions={hibernatingAgentSessions}
-              historySessions={historyAgentSessions}
-              selectedSessionId={selectedSessionId}
-              selectedHibernatingSessionId={selectedHibernatingSessionId}
-              onSelectSession={openSession}
-              onOpenSessionInBottom={handleMoveTerminalToBottom}
-              onOpenSessionInTab={handleMoveTerminalToTab}
-              onSelectHibernating={openHibernatingSession}
-              onRenameSession={handleRenameSession}
-              onResumeSession={handleResumeSession}
-              onHibernateSession={handleHibernateSession}
-              onKillSession={handleKillSession}
-              onDuplicateSession={handleDuplicateSession}
-              onMoveToSlot={systemUser ? handleMoveToSlot : undefined}
-              onMoveToHistory={handleMoveToHistory}
-              onNewSession={handleNewSession}
-              loading={!hasLoaded}
-              error={connectionError || serverError}
-              />
-            }
+            account={account}
+            sessionList={sessionList}
           />
         )}
 
         <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-          <div className="flex min-h-0 min-w-0 flex-1">
-            {/* Mobile full-screen ChatPane when a Chat session is selected */}
+          <div className="relative flex min-h-0 min-w-0 flex-1">
+            {/* Phones show one screen at a time. The chat stays mounted under the others,
+                so that its draft and place in the conversation are kept. */}
             {isMobile && selectedChatId && (
-              // Hidden rather than unmounted under the new-session page, to keep its draft.
-              <div className={newSessionScreen ? 'hidden' : 'min-h-0 min-w-0 flex-1'}>
+              <div className={`min-h-0 min-w-0 flex-1 ${newSessionScreen ? 'hidden' : phoneTerminalShown ? 'invisible' : ''}`}>
                 <ChatPane
                   chatId={selectedChatId}
                   systemUser={systemUser || ''}
@@ -1549,8 +1600,15 @@ export default function App({
                   onForked={(newId) => openChat(newId)}
                   onSwitchToTmux={(id) => void handleSwitchChatToTmux(id)}
                   onToggleBottomTerminal={handleToggleBottomTerminal}
-                  mobileHeaderLeft={mobileMenuButton}
-                  appMenu={{ onOpenSettings: handleOpenSettings, onSwitchSlot, onSignOut, slotName, authUsername: authUsername ?? undefined }}
+                  mobileHeaderLeft={phoneMenuButton}
+                  mobileHeaderRight={
+                    <PhoneNextButton
+                      sessions={filteredSortedSessions}
+                      selectedSessionId={null}
+                      onOpenSession={openSession}
+                      onOpenChat={openChat}
+                    />
+                  }
                 />
               </div>
             )}
@@ -1561,47 +1619,39 @@ export default function App({
                   systemUser={systemUser || ''}
                   initialCwd={newSessionScreen.cwd}
                   onCreated={newSessionPage.onOpenChat}
-                  headerLeft={isMobile ? mobileMenuButton : undefined}
+                  headerLeft={isMobile ? phoneMenuButton : undefined}
                   onClose={() => setNewSessionScreen(null)}
                 />
               </div>
             )}
             {/* Desktop board and grid replace the terminal; its socket must detach
                 so one tmux window is never resized by two clients. */}
-            {!newSessionScreen && ((isMobile && !selectedChatId) || (!isMobile && usesClassicTerminal)) && (
-            <Terminal
-              session={selectedSession}
-              sessions={filteredSortedSessions}
-              hibernatingSession={selectedHibernatingSession}
-              activeAgentSessions={activeAgentSessions}
-              hibernatingSessions={hibernatingAgentSessions}
-              connectionStatus={connectionStatus}
-              connectionEpoch={connectionEpoch}
-              sendMessage={sendMessage}
-              subscribe={subscribe}
-              onClose={() => setSelectedSessionId(null)}
-              onSelectSession={setSelectedSessionId}
-              onSelectHibernatingSession={setSelectedHibernatingSessionId}
-              onNewSession={handleNewSession}
-              onKillSession={handleKillSession}
-              onRenameSession={handleRenameSession}
-              onOpenSettings={handleOpenSettings}
-              onOpenPorts={() => setIsPortsModalOpen(true)}
-              authUsername={authUsername}
-              systemUser={systemUser}
-              onSignOut={onSignOut}
-              slotName={slotName}
-              onSwitchSlot={onSwitchSlot}
-              onMoveToSlot={systemUser ? handleMoveToSlot : undefined}
-              onResumeSession={handleResumeSession}
-              onDuplicateSession={handleDuplicateSession}
-              onHibernateSession={handleHibernateSession}
-              onMoveToHistory={handleMoveToHistory}
-              onSwitchToAcp={(id) => void handleSwitchTmuxToAcp(id)}
-              historySessions={historyAgentSessions}
-              loading={!hasLoaded}
-              error={connectionError || serverError}
-            />
+            {(phoneTerminalShown || (!isMobile && usesClassicTerminal && !newSessionScreen)) && (
+              <div className={isMobile && selectedChatId ? 'absolute inset-0 z-30 flex' : 'flex min-h-0 min-w-0 flex-1'}>
+                <Terminal
+                  session={isMobile ? phoneTerminals.session : selectedSession}
+                  sessions={filteredSortedSessions}
+                  hibernatingSession={isMobile ? phoneTerminals.hibernatingSession : selectedHibernatingSession}
+                  connectionStatus={connectionStatus}
+                  connectionEpoch={connectionEpoch}
+                  sendMessage={sendMessage}
+                  subscribe={subscribe}
+                  onClose={() => setSelectedSessionId(null)}
+                  onSelectSession={isMobile ? openSession : setSelectedSessionId}
+                  onKillSession={handleKillSession}
+                  onRenameSession={handleRenameSession}
+                  systemUser={systemUser}
+                  onMoveToSlot={systemUser ? handleMoveToSlot : undefined}
+                  onResumeSession={handleResumeSession}
+                  onDuplicateSession={handleDuplicateSession}
+                  onHibernateSession={handleHibernateSession}
+                  onMoveToHistory={handleMoveToHistory}
+                  onSwitchToAcp={(id) => void handleSwitchTmuxToAcp(id)}
+                  phoneBar={isMobile ? phoneTerminalBar : undefined}
+                  isDrawerOpen={phoneDrawerOpen}
+                  isEdgeSwipingRef={isEdgeSwipingRef}
+                />
+              </div>
             )}
             {!usesClassicTerminal && (
               <TerminalWorkspace
@@ -1629,11 +1679,10 @@ export default function App({
               />
             )}
           </div>
-          {(!usesClassicTerminal || (isMobile && Boolean(selectedChatId) && !newSessionScreen)) && (
+          {!usesClassicTerminal && (
             <BottomTerminalPanel
               sessions={filteredSortedSessions}
               systemUser={systemUser || ''}
-              canMoveToTab={!usesClassicTerminal}
               onNewTerminal={handleCreateBottomTerminal}
               onMoveToTab={handleMoveTerminalToTab}
               onKillSession={handleKillSession}
@@ -1651,44 +1700,21 @@ export default function App({
         />
       )}
 
-      {isMobile && (selectedChatId || newSessionScreen) && (
-        <SessionDrawer
-          isOpen={mobileChatDrawerOpen}
-          onClose={() => setMobileChatDrawerOpen(false)}
+      {isMobile && (
+        <PhoneDrawer
+          isOpen={phoneDrawerOpen}
+          onClose={closePhoneDrawer}
           sessions={filteredSortedSessions}
-          activeAgentSessions={activeAgentSessions}
-          hibernatingSessions={hibernatingAgentSessions}
-          historySessions={historyAgentSessions}
-          selectedSessionId={selectedSessionId}
-          selectedHibernatingSessionId={selectedHibernatingSessionId}
-          onSelect={(id) => {
-            setMobileChatDrawerOpen(false)
-            openSession(id)
-          }}
-          onSelectHibernating={(id) => {
-            setMobileChatDrawerOpen(false)
-            openHibernatingSession(id)
-          }}
-          onSelectChat={(id) => {
-            setMobileChatDrawerOpen(false)
-            openChat(id)
-          }}
+          selectedSession={phoneSession}
+          sessionList={sessionList}
+          explorerSession={phoneSession ?? explorerSession}
+          systemUser={systemUser || ''}
+          onSelectSession={openSession}
           onNewChat={openNewSession}
-          onRename={handleRenameSession}
-          onResume={handleResumeSession}
-          onHibernate={handleHibernateSession}
-          onMoveToHistory={handleMoveToHistory}
-          onMoveToSlot={systemUser ? handleMoveToSlot : undefined}
-          onNewSession={() => {
-            setMobileChatDrawerOpen(false)
-            handleNewSession()
-          }}
+          terminalOpen={phoneTerminalShown}
+          onToggleTerminal={handleToggleBottomTerminal}
           onOpenSettings={handleOpenSettings}
-          onOpenPorts={() => setIsPortsModalOpen(true)}
-          slotName={slotName}
-          onSwitchSlot={onSwitchSlot}
-          loading={!hasLoaded}
-          error={connectionError || serverError}
+          account={account}
         />
       )}
 
@@ -1751,11 +1777,6 @@ export default function App({
           onClose={() => setMoveSlotSessionId(null)}
         />
       )}
-
-      <PortsModal
-        isOpen={isPortsModalOpen}
-        onClose={() => setIsPortsModalOpen(false)}
-      />
 
       <div className="pointer-events-none fixed bottom-4 right-4 z-[95] md:bottom-9 flex w-80 max-w-[calc(100vw-2rem)] flex-col gap-2">
         <DownloadTray />

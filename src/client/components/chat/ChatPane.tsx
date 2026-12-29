@@ -48,7 +48,7 @@ import { uploadNodesFromFiles, uploadToUserUploads } from '../../lib/uploadEntri
 import { LOCAL_CLI_COMMANDS } from '../../lib/localChatCommands'
 import { useMessageWindow } from '../../hooks/useMessageWindow'
 import { clearComposerSeed, getComposerSeed, seedComposer } from '../../lib/newSessionDraft'
-import { appMenuActions, chatMenuActions, type AppMenu } from '../../lib/sessionMenu'
+import { chatMenuActions } from '../../lib/sessionMenu'
 import AgentIcon from '../AgentIcon'
 import ImageLightbox from '../ImageLightbox'
 import SessionMenu from '../SessionMenu'
@@ -72,8 +72,8 @@ export interface ChatPaneProps {
   onMarkPermanent?: () => void
   onToggleBottomTerminal?: () => void
   mobileHeaderLeft?: React.ReactNode
-  /** App-wide menu entries, for when the chat fills the whole screen. */
-  appMenu?: AppMenu
+  /** Shown beside the terminal button of the phone title bar. */
+  mobileHeaderRight?: React.ReactNode
 }
 
 const LOAD_OLDER_TOP_THRESHOLD_PX = 200
@@ -345,7 +345,7 @@ export default function ChatPane({
   onMarkPermanent,
   onToggleBottomTerminal,
   mobileHeaderLeft,
-  appMenu,
+  mobileHeaderRight,
 }: ChatPaneProps) {
   const detail = useChatStore((state) => state.detailsById[chatId])
   const summary = useChatStore((state) => state.chats.find((c) => c.id === chatId))
@@ -374,7 +374,6 @@ export default function ChatPane({
   const clearError = useChatStore((state) => state.clearError)
 
   const showFilePanel = useWorkspaceStore((state) => state.showFilePanel)
-  const bottomTerminalOpen = useWorkspaceStore((state) => state.bottomTerminalOpen)
 
   const [menuOpen, setMenuOpen] = useState(false)
   const closeMenu = useCallback(() => setMenuOpen(false), [])
@@ -1145,13 +1144,13 @@ export default function ChatPane({
     >
       {/* Header */}
       <header
-        className={`flex min-h-[56px] shrink-0 items-center justify-between gap-2 border-b px-2 md:h-11 md:min-h-0 md:px-3 ${
+        className={`flex min-h-[56px] shrink-0 items-center justify-between border-b px-[4px] md:h-11 md:gap-2 md:min-h-0 md:px-3 ${
           isEmpty
             ? 'border-transparent bg-transparent md:border-border-subtle/50'
             : 'border-border-subtle/50 bg-base md:border-border'
         }`}
       >
-        <div className="flex min-w-0 flex-1 items-center gap-1.5 md:gap-2">
+        <div className="flex min-w-0 flex-1 items-center md:gap-2">
           {mobileHeaderLeft}
 
           {/* Mobile top-bar trigger: Agent icon + session title (+ subtle model subtitle) */}
@@ -1164,7 +1163,7 @@ export default function ChatPane({
             data-testid="mobile-top-model-trigger"
             aria-expanded={mobileModelSheetOpen}
             aria-label="选择模型与执行模式"
-            className="flex min-h-[44px] min-w-0 items-center gap-2 rounded-full px-2 py-1 text-left transition-colors active:bg-hover md:hidden"
+            className="flex min-h-[44px] min-w-0 items-center gap-[7px] rounded-[8px] px-[4px] text-left transition-colors active:bg-hover md:hidden"
           >
             <span className="relative flex h-5 w-5 shrink-0 items-center justify-center">
               <AgentIcon agentType={chat.agentId as AgentType} className="h-5 w-5 text-primary" />
@@ -1185,17 +1184,15 @@ export default function ChatPane({
               <div className="truncate text-[15px] font-medium leading-tight text-primary">
                 {chat.title}
               </div>
-              {currentModelLabel && (
-                <div className="mt-0.5 truncate text-[11px] leading-tight text-muted">
-                  {currentModelLabel}
-                </div>
-              )}
+              <div className="mt-[2px] flex items-center gap-[4px] text-[11px] leading-tight text-muted">
+                {currentModelLabel && <span className="truncate">{currentModelLabel}</span>}
+                <ChevronDownIcon
+                  className={`h-[12px] w-[12px] shrink-0 transition-transform duration-150 ${
+                    mobileModelSheetOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </div>
             </div>
-            <ChevronDownIcon
-              className={`h-4 w-4 shrink-0 text-muted transition-transform duration-150 ${
-                mobileModelSheetOpen ? 'rotate-180' : ''
-              }`}
-            />
           </button>
 
           {/* Desktop workspace folder pill & chat title */}
@@ -1275,32 +1272,19 @@ export default function ChatPane({
           )}
         </div>
 
-        <div className="relative flex shrink-0 items-center gap-1 md:gap-1.5">
+        <div className="relative flex shrink-0 items-center md:gap-1.5">
+          {mobileHeaderRight}
           {onToggleBottomTerminal && (
             <button
               type="button"
               onClick={onToggleBottomTerminal}
-              aria-label="切换底部终端栏"
-              aria-pressed={bottomTerminalOpen}
+              aria-label="打开终端"
               data-testid="chat-mobile-toggle-terminal"
-              className={`flex size-[44px] items-center justify-center rounded-full transition-colors md:hidden ${
-                bottomTerminalOpen
-                  ? 'bg-accent/15 text-accent'
-                  : 'text-secondary hover:bg-hover hover:text-primary'
-              }`}
+              className="flex size-[44px] items-center justify-center rounded-full text-secondary active:bg-hover active:text-primary md:hidden"
             >
-              <TerminalIcon className="h-5 w-5" />
+              <TerminalIcon width={22} height={22} />
             </button>
           )}
-          <button
-            type="button"
-            onClick={handleOpenWorkspaceFiles}
-            aria-label="文件管理"
-            data-testid="chat-open-file-manager"
-            className="flex size-[44px] items-center justify-center rounded-full text-secondary transition-colors hover:bg-hover hover:text-primary md:hidden"
-          >
-            <FolderIcon className="h-5 w-5" />
-          </button>
           <span className="hidden items-center gap-1.5 rounded-md border border-border-subtle bg-elevated px-2 py-1 text-xs text-secondary md:inline-flex">
             <AgentIcon agentType={chat.agentId as AgentType} className="h-3.5 w-3.5" />
             <span>{agentName}</span>
@@ -1312,7 +1296,7 @@ export default function ChatPane({
             aria-label="更多会话操作"
             className="flex size-[44px] items-center justify-center rounded-full text-secondary hover:bg-hover hover:text-primary md:size-7 md:rounded-md"
           >
-            <DotsHorizontalIcon className="h-5 w-5 md:h-4 md:w-4" />
+            <DotsHorizontalIcon className="size-[20px] md:h-4 md:w-4" />
           </button>
 
           {menuOpen && (
@@ -1330,10 +1314,8 @@ export default function ChatPane({
                 }),
                 resume: () => openResumeModal(''),
                 exportMarkdown: () => exportChatAsMarkdown(chat.title, messages),
-                ...appMenuActions(appMenu),
               }}
               isPinned={chat.pinned}
-              details={{ switchSlot: appMenu?.slotName, signOut: appMenu?.authUsername }}
               onClose={closeMenu}
             />
           )}

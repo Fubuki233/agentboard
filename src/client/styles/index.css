@@ -93,6 +93,7 @@
   --accent: #8babf8;
   --accent-foreground: #10172a;
   --sidebar: #1b1b1c;
+  --sidebar-selected: var(--bg-surface);
 
   /* Empty chat home ambient glow */
   --chat-home-glow-inner: rgb(25 46 130 / 0.56);
@@ -138,6 +139,7 @@
   --accent: #1a73e8;
   --accent-foreground: #ffffff;
   --sidebar: #f0f4f9;
+  --sidebar-selected: var(--bg-hover);
 
   /* Empty chat home ambient glow */
   --chat-home-glow-inner: rgb(66 133 244 / 0.16);
@@ -599,17 +601,14 @@ body {
   }
 }
 
-/* Mobile session drawer */
-.session-drawer-backdrop {
-  display: none;
-}
-
-.session-drawer {
+/* Phone drawer: the activity bar and its panel. */
+.phone-drawer-backdrop,
+.phone-drawer {
   display: none;
 }
 
 @media (max-width: 767px) {
-  .session-drawer-backdrop {
+  .phone-drawer-backdrop {
     display: block;
     position: fixed;
     inset: 0;
@@ -621,34 +620,41 @@ body {
     will-change: opacity;
   }
 
-  .session-drawer-backdrop.open {
+  .phone-drawer-backdrop.open {
     opacity: 1;
     pointer-events: auto;
   }
 
-  .session-drawer {
+  .phone-drawer {
     display: flex;
-    flex-direction: column;
     position: fixed;
     top: 0;
     left: 0;
-    bottom: 0;
     z-index: 50;
-    width: min(86vw, 360px);
+    width: min(calc(100vw - 46px), 344px);
     height: 100dvh;
     padding-top: env(safe-area-inset-top, 0px);
-    background: var(--bg-elevated);
-    border-right: 1px solid var(--border);
-    transform: translate3d(-100%, 0, 0);
-    transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1);
-    will-change: transform;
-    contain: layout paint;
-    touch-action: pan-y;
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+    background: var(--sidebar);
     outline: none;
+    touch-action: pan-y;
+    transform: translate3d(-100%, 0, 0);
+    /* Closed, it leaves the tab order, but only once it has slid out. */
+    visibility: hidden;
+    transition:
+      transform 0.26s cubic-bezier(0.22, 1, 0.36, 1),
+      visibility 0s 0.26s;
+    will-change: transform;
   }
 
-  .session-drawer.open {
+  .phone-drawer.open {
     transform: translate3d(0, 0, 0);
+    visibility: visible;
+    transition-delay: 0s;
+  }
+
+  .ios .phone-drawer :is(input, select, textarea) {
+    font-size: 16px; /* Prevents iOS zoom on focus */
   }
 }
 

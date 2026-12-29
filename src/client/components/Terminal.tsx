@@ -1,4 +1,4 @@
-import { lazy, Suspense, useState, useCallback, useEffect, useRef } from 'react'
+import { lazy, Suspense, useState, useCallback, useEffect, useRef, type RefObject } from 'react'
 import { clientLog } from '../utils/clientLog'
 import type {
   AgentSession,
@@ -11,10 +11,9 @@ import { useSessionStore, type ConnectionStatus } from '../stores/sessionStore'
 import { useTerminal } from '../hooks/useTerminal'
 import { useIsMobileLayout } from '../hooks/useMobileLayout'
 import { useEscapeToClose } from '../hooks/useEscapeToClose'
-import { useEdgeSwipeToOpenDrawer } from '../hooks/useEdgeSwipeToOpenDrawer'
 import { useThemeStore, terminalThemes } from '../stores/themeStore'
 import { useSettingsStore, getFontFamily } from '../stores/settingsStore'
-import { isIOSDevice, getEffectiveModifier, getModifierDisplay } from '../utils/device'
+import { isIOSDevice } from '../utils/device'
 import { keepA11yRowsStable } from '../utils/a11yRowStability'
 import { formatRelativeTime } from '../utils/time'
 import { getPathLeaf } from '../utils/sessionLabel'
@@ -22,15 +21,12 @@ import TerminalControls from './TerminalControls'
 import TerminalScrollbar from './TerminalScrollbar'
 import TerminalTextSheet from './TerminalTextSheet'
 import { normalizeCapturedText, readTerminalText } from '../utils/terminalText'
-import SessionDrawer from './SessionDrawer'
 import SessionMenu from './SessionMenu'
-import { appMenuActions, terminalMenuActions } from '../lib/sessionMenu'
+import { terminalMenuActions } from '../lib/sessionMenu'
 import HibernatingSessionView from './HibernatingSessionView'
-import { PlusIcon, XCloseIcon, DotsVerticalIcon, Globe01Icon,
-} from '@untitledui-icons/react/line'
+import PhoneTerminalBar, { type PhoneTerminalBarProps } from './phone/PhoneTerminalBar'
+import { DotsHorizontalIcon, DotsVerticalIcon, XCloseIcon } from '@untitledui-icons/react/line'
 import Copy01Icon from '@untitledui-icons/react/line/esm/Copy01Icon'
-import Moon01Icon from '@untitledui-icons/react/line/esm/Moon01Icon'
-import SunIcon from '@untitledui-icons/react/line/esm/SunIcon'
 import { FolderIcon } from './LocalIcons'
 import PathDropHint from './PathDropHint'
 import { useTerminalPathDrop } from '../hooks/useTerminalPathDrop'
@@ -54,17 +50,12 @@ interface TerminalProps {
   session: Session | null
   sessions: Session[]
   hibernatingSession?: AgentSession | null
-  activeAgentSessions?: AgentSession[]
-  hibernatingSessions?: AgentSession[]
-  historySessions?: AgentSession[]
   connectionStatus: ConnectionStatus
   connectionEpoch?: number
   sendMessage: SendClientMessage
   subscribe: SubscribeServerMessage
   onClose: () => void
   onSelectSession: (sessionId: string) => void
-  onSelectHibernatingSession?: (sessionId: string) => void
-  onNewSession: () => void
   onKillSession: (sessionId: string, source?: SessionKillSource) => void
   onRenameSession: (sessionId: string, newName: string) => void
   onResumeSession: (sessionId: string) => void
@@ -73,17 +64,16 @@ interface TerminalProps {
   onMoveToHistory?: (sessionId: string) => void
   /** Continues this tmux session as an ACP chat. */
   onSwitchToAcp?: (sessionId: string) => void
-  onOpenSettings: () => void
-  onOpenPorts?: () => void
-  authUsername?: string
   systemUser?: string
-  onSignOut?: () => void
-  /** Current workspace slot; onSwitchSlot returns to the slot picker. */
-  slotName?: string
-  onSwitchSlot?: () => void
   onMoveToSlot?: (sessionId: string) => void
-  loading?: boolean
-  error?: string | null
+  /** The title bar of phones, where the terminal fills the screen. */
+  phoneBar?: Omit<PhoneTerminalBarProps, 'activeId' | 'renameInput' | 'children'> & {
+    /** Takes the shown terminal out of the tabs without ending it. */
+    onCloseTab?: () => void
+  }
+  /** The phone drawer covers the terminal, or is being pulled out over it. */
+  isDrawerOpen?: boolean
+  isEdgeSwipingRef?: RefObject<boolean>
 }
 
 type IOSResumeInputState = 'idle' | 'focused' | 'interrupted' | 'armed'
@@ -105,17 +95,12 @@ export default function Terminal({
   session,
   sessions,
   hibernatingSession = null,
-  activeAgentSessions = [],
-  hibernatingSessions = [],
-  historySessions = [],
   connectionStatus,
   connectionEpoch = 0,
   sendMessage,
   subscribe,
   onClose: _onClose,
   onSelectSession,
-  onSelectHibernatingSession,
-  onNewSession,
   onKillSession,
   onRenameSession,
   onResumeSession,
@@ -123,16 +108,11 @@ export default function Terminal({
   onHibernateSession,
   onMoveToHistory,
   onSwitchToAcp,
-  onOpenSettings,
-  onOpenPorts,
-  authUsername,
   systemUser,
-  onSignOut,
-  slotName,
-  onSwitchSlot,
   onMoveToSlot,
-  loading = false,
-  error = null,
+  phoneBar,
+  isDrawerOpen = false,
+  isEdgeSwipingRef,
 }: TerminalProps) {
   const { t } = useAppTranslation()
   void _onClose // Keep for interface compatibility
@@ -149,7 +129,6 @@ export default function Terminal({
     disconnected: t('terminal.disconnected'),
   }
   const theme = useThemeStore((state) => state.theme)
-  const toggleTheme = useThemeStore((state) => state.toggleTheme)
   const terminalTheme = terminalThemes[theme]
   const useWebGL = useSettingsStore((state) => state.useWebGL)
   const fontSize = useSettingsStore((state) => state.fontSize)
@@ -158,15 +137,12 @@ export default function Terminal({
   const fontOption = useSettingsStore((state) => state.fontOption)
   const customFontFamily = useSettingsStore((state) => state.customFontFamily)
   const fontFamily = getFontFamily(fontOption, customFontFamily)
-  const shortcutModifier = useSettingsStore((state) => state.shortcutModifier)
-  const modDisplay = getModifierDisplay(getEffectiveModifier(shortcutModifier))
   const isiOS = isIOSDevice()
   const isMobileLayout = useIsMobileLayout()
   const [showScrollButton, setShowScrollButton] = useState(false)
   const [isSelectingText, setIsSelectingText] = useState(false)
   const [showEndConfirm, setShowEndConfirm] = useState(false)
   const [showMoreMenu, setShowMoreMenu] = useState(false)
-  const [isDrawerOpen, setIsDrawerOpen] = useState(false)
   const [isRenaming, setIsRenaming] = useState(false)
   const [terminalTextSnapshot, setTerminalTextSnapshot] = useState<string | null>(null)
   const [renameValue, setRenameValue] = useState('')
@@ -283,24 +259,6 @@ export default function Terminal({
     setTmuxCopyMode(false)
     terminalRef.current?.scrollToBottom()
   }, [session, isReadOnly, sendMessage, setTmuxCopyMode, terminalRef])
-
-  // Edge swipe to open drawer
-  const handleOpenDrawer = useCallback(() => {
-    setIsDrawerOpen(true)
-    triggerHaptic()
-  }, [])
-  const isEdgeSwipingRef = useEdgeSwipeToOpenDrawer({
-    enabled: isMobileLayout || isiOS,
-    isOpen: isDrawerOpen,
-    onOpen: handleOpenDrawer,
-  })
-
-  // Close drawer when switching to desktop layout
-  useEffect(() => {
-    if (!isMobileLayout && !isiOS && isDrawerOpen) {
-      setIsDrawerOpen(false)
-    }
-  }, [isDrawerOpen, isMobileLayout, isiOS])
 
   const handleCloseMoreMenu = useCallback(() => setShowMoreMenu(false), [])
 
@@ -940,7 +898,7 @@ export default function Terminal({
       maybeClearStaleSelection()
 
       // Skip if edge swiping (opening drawer) or drawer is open
-      if (isEdgeSwipingRef.current || isDrawerOpen) {
+      if (isEdgeSwipingRef?.current || isDrawerOpen) {
         resetTouchState()
         return
       }
@@ -973,7 +931,7 @@ export default function Terminal({
           const startPoint = { clientX: touch.clientX, clientY: touch.clientY }
           longPressTimer = setTimeout(() => {
             longPressTimer = null
-            if (hasMoved || isEdgeSwipingRef.current || isDrawerOpen) return
+            if (hasMoved || isEdgeSwipingRef?.current || isDrawerOpen) return
             if (isSelectingTextRef.current || hasActiveSelection()) return
             startRemoteSelection(startPoint)
           }, LONG_PRESS_MS)
@@ -986,7 +944,7 @@ export default function Terminal({
       maybeClearStaleSelection()
 
       // Skip if edge swiping (opening drawer) or drawer is open
-      if (isEdgeSwipingRef.current || isDrawerOpen) {
+      if (isEdgeSwipingRef?.current || isDrawerOpen) {
         resetTouchState()
         return
       }
@@ -1060,7 +1018,7 @@ export default function Terminal({
       resetTouchState()
 
       // Skip if edge swiping (opening drawer) or drawer is open - let document handler process
-      if (isEdgeSwipingRef.current || isDrawerOpen) {
+      if (isEdgeSwipingRef?.current || isDrawerOpen) {
         return
       }
 
@@ -1167,7 +1125,7 @@ export default function Terminal({
       }
     }
   // eslint-disable-next-line react-hooks/exhaustive-deps -- use session?.id and refs to avoid re-running on unrelated changes
-  }, [session?.id, containerRef, terminalRef, isiOS, isMobileLayout, isDrawerOpen, fontSize, lineHeight])
+  }, [session?.id, containerRef, terminalRef, isiOS, isMobileLayout, isDrawerOpen, isEdgeSwipingRef, fontSize, lineHeight])
 
   const handleSendKey = useCallback(
     (key: string) => {
@@ -1344,170 +1302,111 @@ export default function Terminal({
     }
   }, [containerRef, hibernatingSession])
 
+  const renameInput = (
+    <input
+      ref={renameInputRef}
+      type="text"
+      value={renameValue}
+      onChange={(e) => setRenameValue(e.target.value)}
+      onBlur={handleRenameSubmit}
+      onKeyDown={handleRenameKeyDown}
+      className="h-[34px] w-[144px] rounded border border-border bg-surface px-2 text-[16px] font-medium text-primary outline-none focus:border-accent md:h-auto md:w-full md:max-w-[200px] md:py-0.5 md:text-sm"
+    />
+  )
+  const moreMenu = session && (
+    <div className="relative shrink-0">
+      <button
+        onClick={() => setShowMoreMenu(!showMoreMenu)}
+        className={
+          phoneBar
+            ? 'flex size-[44px] items-center justify-center rounded-full text-secondary active:bg-hover active:text-primary'
+            : 'flex size-7 items-center justify-center rounded border border-border bg-surface text-secondary transition-all hover:bg-hover hover:text-primary active:scale-95'
+        }
+        title={t('terminal.more')}
+        aria-label={t('terminal.more')}
+      >
+        {phoneBar ? <DotsHorizontalIcon width={20} height={20} /> : <DotsVerticalIcon width={16} height={16} />}
+      </button>
+      {showMoreMenu && (
+        <SessionMenu
+          actions={{
+            closeTab: phoneBar?.onCloseTab,
+            ...terminalMenuActions(session, {
+              canControl,
+              onRename: handleStartRename,
+              onEnd: () => setShowEndConfirm(true),
+              onSwitchToAcp,
+              onDuplicate: onDuplicateSession,
+              onHibernate: onHibernateSession,
+              onMoveToSlot,
+            }),
+          }}
+          disabled={isSwitching ? ['toAcp', 'end'] : undefined}
+          onClose={handleCloseMoreMenu}
+        />
+      )}
+    </div>
+  )
+
   return (
     <section
       className={`flex min-w-0 flex-1 flex-col bg-base terminal-mobile-overlay md:relative md:inset-auto ${isiOS ? 'ios-native-term-selection' : ''}`}
       data-testid="terminal-panel"
     >
-      {/* Mobile header - always show on mobile for drawer access */}
-      <div className="flex w-full min-w-0 min-h-[52px] shrink-0 items-center justify-between border-b border-border bg-elevated px-[6px] md:h-10 md:min-h-0 md:px-3">
-        <div className="flex min-w-0 items-center gap-[7px] md:gap-3">
-          <button
-            onClick={() => setIsDrawerOpen(true)}
-            className="flex size-[44px] shrink-0 items-center justify-center rounded-full text-secondary transition-all hover:bg-hover hover:text-primary active:scale-95 md:hidden"
-            aria-label={t('terminal.openMenu')}
-          >
-            <svg
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.75"
-              strokeLinecap="round"
-              className="h-5 w-5"
-              aria-hidden="true"
-            >
-              <path d="M4 9h16M4 15h16" />
-            </svg>
-          </button>
+      {phoneBar ? (
+        <PhoneTerminalBar
+          {...phoneBar}
+          activeId={session?.id ?? hibernatingSession?.sessionId ?? null}
+          renameInput={session && isRenaming ? renameInput : undefined}
+        >
+          {moreMenu}
+        </PhoneTerminalBar>
+      ) : (
+        <div className="flex h-10 w-full min-w-0 shrink-0 items-center justify-between border-b border-border bg-elevated px-3">
           {session ? (
-            <div className="flex min-w-[72px] flex-col items-start gap-px leading-none md:min-w-0 md:flex-row md:items-baseline md:gap-3 md:leading-normal">
+            <div className="flex min-w-0 items-baseline gap-3">
               {isRenaming ? (
-                <input
-                  ref={renameInputRef}
-                  type="text"
-                  value={renameValue}
-                  onChange={(e) => setRenameValue(e.target.value)}
-                  onBlur={handleRenameSubmit}
-                  onKeyDown={handleRenameKeyDown}
-                  className="w-full max-w-[112px] rounded border border-border bg-surface px-2 py-0.5 text-sm font-medium text-primary outline-none focus:border-accent md:max-w-[200px]"
-                />
+                renameInput
               ) : (
-                <span className="max-w-[112px] truncate text-sm font-medium text-primary md:max-w-none">
+                <span className="truncate text-sm font-medium text-primary">
                   {session.agentSessionName || session.name}
                 </span>
               )}
-              <span className={`shrink-0 text-[10px] md:hidden ${connectionStatus !== 'connected' ? 'text-approval' : statusClass[session.status]}`}>
-                {connectionStatus !== 'connected' ? connectionText[connectionStatus] : statusText[session.status]}
-              </span>
-              <span className={`hidden shrink-0 text-xs md:inline ${statusClass[session.status]}`}>
+              <span className={`shrink-0 text-xs ${statusClass[session.status]}`}>
                 {statusText[session.status]}
               </span>
             </div>
           ) : hibernatingSession ? (
-            <div className="flex min-w-0 flex-col items-start gap-px leading-none md:flex-row md:items-baseline md:gap-2 md:leading-normal">
-              <span className="max-w-[112px] truncate text-sm font-medium text-primary md:max-w-none">
+            <div className="flex min-w-0 items-baseline gap-2">
+              <span className="truncate text-sm font-medium text-primary">
                 {hibernatingDisplayName}
               </span>
-              <span className="text-[10px] font-medium text-blue-400 md:rounded-full md:bg-blue-500/15 md:px-1.5 md:py-0.5 md:uppercase md:tracking-wide">
+              <span className="rounded-full bg-blue-500/15 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-blue-400">
                 {t('session.hibernating')}
               </span>
             </div>
-          ) : (
-            <span className="text-sm font-medium text-primary md:hidden">
-              {t('terminal.sessions')}
-            </span>
-          )}
-        </div>
+          ) : null}
 
-        <div className="flex shrink-0 items-center gap-[4px] md:gap-1.5">
-          {connectionStatus !== 'connected' && (
-            <span className="hidden text-xs text-approval md:inline">
-              {connectionText[connectionStatus]}
-            </span>
-          )}
-
-          {/* New session button - mobile only (desktop has it in header) */}
-          <button
-            onClick={onNewSession}
-            className="flex size-[44px] items-center justify-center rounded bg-accent text-accent-foreground transition-all hover:bg-accent/90 active:scale-95 md:hidden"
-            title={`${t('terminal.newSession')} (${modDisplay}N)`}
-            aria-label={t('terminal.newSession')}
-          >
-            <PlusIcon width={16} height={16} />
-          </button>
-
-          {hibernatingSession && (
-            <button
-              onClick={() => onResumeSession(hibernatingSession.sessionId)}
-              className="btn btn-primary h-[44px] px-3 text-xs md:hidden"
-            >
-              {t('common.wake')}
-            </button>
-          )}
-
-          {onOpenPorts && (
-            <button
-              type="button"
-              onClick={onOpenPorts}
-              className="flex size-[44px] items-center justify-center rounded border border-border bg-surface text-secondary transition-all hover:bg-hover hover:text-primary active:scale-95 md:size-7"
-              title={t('ports.title')}
-              aria-label={t('ports.title')}
-              data-testid="mobile-open-ports"
-            >
-              <Globe01Icon width={16} height={16} />
-            </button>
-          )}
-
-          {session && (
-            <button
-              type="button"
-              onClick={() => {
-                fileViewer.openManager()
-              }}
-              className="flex size-[44px] items-center justify-center rounded border border-border bg-surface text-secondary transition-all hover:bg-hover hover:text-primary active:scale-95 md:size-7"
-              title={t('files.title')}
-              aria-label={t('files.title')}
-              data-testid="open-file-manager"
-            >
-              <FolderIcon width={16} height={16} />
-            </button>
-          )}
-
-          <button
-            type="button"
-            onClick={toggleTheme}
-            className="flex size-[44px] items-center justify-center rounded border border-border bg-surface text-secondary transition-all hover:bg-hover hover:text-primary active:scale-95 md:size-7"
-            title={theme === 'dark' ? t('theme.switchToLight') : t('theme.switchToDark')}
-            aria-label={theme === 'dark' ? t('theme.switchToLight') : t('theme.switchToDark')}
-            data-testid="theme-toggle"
-          >
-            {theme === 'dark' ? <SunIcon width={16} height={16} /> : <Moon01Icon width={16} height={16} />}
-          </button>
-
-          {/* Session actions menu */}
-          {(session || onSignOut || onSwitchSlot) && (
-            <div className="relative">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5">
+            {connectionStatus !== 'connected' && (
+              <span className="text-xs text-approval">{connectionText[connectionStatus]}</span>
+            )}
+            {session && (
               <button
-                onClick={() => setShowMoreMenu(!showMoreMenu)}
-                className="flex size-[44px] items-center justify-center rounded border border-border bg-surface text-secondary transition-all hover:bg-hover hover:text-primary active:scale-95 md:size-7"
-                title={t('terminal.more')}
-                aria-label={t('terminal.more')}
+                type="button"
+                onClick={() => fileViewer.openManager()}
+                className="flex size-7 items-center justify-center rounded border border-border bg-surface text-secondary transition-all hover:bg-hover hover:text-primary active:scale-95"
+                title={t('files.title')}
+                aria-label={t('files.title')}
+                data-testid="open-file-manager"
               >
-                <DotsVerticalIcon width={16} height={16} />
+                <FolderIcon width={16} height={16} />
               </button>
-              {showMoreMenu && (
-                <SessionMenu
-                  actions={{
-                    ...(session && terminalMenuActions(session, {
-                      canControl,
-                      onRename: handleStartRename,
-                      onEnd: () => setShowEndConfirm(true),
-                      onSwitchToAcp,
-                      onDuplicate: onDuplicateSession,
-                      onHibernate: onHibernateSession,
-                      onMoveToSlot,
-                    })),
-                    ...appMenuActions({ onOpenSettings, onSwitchSlot, onSignOut }),
-                  }}
-                  details={{ switchSlot: slotName, signOut: authUsername }}
-                  disabled={isSwitching ? ['toAcp', 'end'] : undefined}
-                  onClose={handleCloseMoreMenu}
-                />
-              )}
-            </div>
-          )}
+            )}
+            {moreMenu}
+          </div>
         </div>
-      </div>
+      )}
 
       {fileViewer.viewer}
 
@@ -1542,7 +1441,12 @@ export default function Terminal({
             metrics={scrollback}
           />
         )}
-        {isSwitching && session && (
+        {phoneBar && connectionStatus !== 'connected' && (
+          <div role="status" className="absolute left-2 top-2 z-20 rounded-lg border border-border bg-elevated px-2.5 py-1.5 text-[12px] text-approval">
+            {connectionText[connectionStatus]}
+          </div>
+        )}
+        {isSwitching && session && !(phoneBar && connectionStatus !== 'connected') && (
           <div
             role="status"
             aria-live="polite"
@@ -1647,34 +1551,6 @@ export default function Terminal({
           text={terminalTextSnapshot}
           fontFamily={fontFamily}
           onClose={handleCloseTextSheet}
-        />
-      )}
-
-      {/* Mobile session drawer */}
-      {(isMobileLayout || isiOS) && (
-        <SessionDrawer
-          isOpen={isDrawerOpen}
-          onClose={() => setIsDrawerOpen(false)}
-          sessions={sessions}
-          activeAgentSessions={activeAgentSessions}
-          hibernatingSessions={hibernatingSessions}
-          historySessions={historySessions}
-          selectedSessionId={session?.id ?? null}
-          selectedHibernatingSessionId={hibernatingSession?.sessionId ?? null}
-          onSelect={onSelectSession}
-          onSelectHibernating={onSelectHibernatingSession}
-          onRename={onRenameSession}
-          onResume={onResumeSession}
-          onHibernate={onHibernateSession}
-          onMoveToHistory={onMoveToHistory}
-          onNewSession={onNewSession}
-          onOpenSettings={onOpenSettings}
-          onOpenPorts={onOpenPorts}
-          slotName={slotName}
-          onSwitchSlot={onSwitchSlot}
-          onMoveToSlot={onMoveToSlot}
-          loading={loading}
-          error={error}
         />
       )}
 

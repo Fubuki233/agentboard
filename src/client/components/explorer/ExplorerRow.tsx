@@ -1,5 +1,5 @@
 /**
- * ExplorerRow.tsx - One 22px explorer row: indent guides, chevron, icon and name.
+ * ExplorerRow.tsx - One explorer row: indent guides, chevron, icon and name.
  * Rows drag their path into terminals (native dataTransfer) and, inside the
  * tree, move entries; files dragged in from the desktop are routed to the parent.
  */
@@ -9,7 +9,7 @@ import type { ManagedFileKind } from '@shared/types'
 import { startPathDrag } from '../../lib/sessionDrag'
 import { hasOsFiles, osFileDropEffect } from '../../lib/uploadEntries'
 import { FileIcon } from './FileIcon'
-import { INDENT, ROW_HEIGHT, type ExplorerItem } from './useExplorerTree'
+import { INDENT, type ExplorerItem } from './useExplorerTree'
 
 export { hasOsFiles, osFileDropEffect }
 
@@ -54,12 +54,13 @@ export function RowFrame({ level, kind, open, name, children }: RowFrameProps) {
   )
 }
 
-export function rowStyle(level: number) {
-  return { height: ROW_HEIGHT, paddingLeft: PADDING + level * INDENT }
+export function rowStyle(level: number, height: number) {
+  return { height, paddingLeft: PADDING + level * INDENT }
 }
 
 interface ExplorerRowProps {
   item: ExplorerItem
+  height: number
   selected: boolean
   dropTarget: boolean
   cut: boolean
@@ -72,6 +73,7 @@ interface ExplorerRowProps {
 
 export function ExplorerRow({
   item,
+  height,
   selected,
   dropTarget,
   cut,
@@ -128,10 +130,10 @@ export function ExplorerRow({
         // Keyboard shortcuts act on the tree's focused item; keep it in step with DOM focus.
         if (event.target === event.currentTarget && !item.isFocused()) item.setFocused()
       }}
-      className={`relative flex cursor-pointer select-none items-center gap-1 pr-2 text-[13px] text-primary outline-none focus:outline focus:outline-1 focus:-outline-offset-1 focus:outline-accent/70 ${tone} ${
+      className={`relative flex cursor-pointer select-none items-center gap-1 pr-2 text-[14px] text-primary md:text-[13px] outline-none focus:outline focus:outline-1 focus:-outline-offset-1 focus:outline-accent/70 ${tone} ${
         cut ? 'opacity-50' : ''
       }`}
-      style={rowStyle(item.getItemMeta().level)}
+      style={rowStyle(item.getItemMeta().level, height)}
     >
       <RowFrame level={item.getItemMeta().level} kind={entry.kind} open={open} name={entry.name}>
         {renameInput ?? <span className="min-w-0 truncate">{entry.name}</span>}

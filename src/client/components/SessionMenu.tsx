@@ -12,13 +12,10 @@ import {
   Edit02Icon,
   GitBranch01Icon,
   LayoutBottomIcon,
-  LogOut01Icon,
   MessageSquare01Icon,
   MinusSquareIcon,
   Pin01Icon,
   Pin02Icon,
-  Settings01Icon,
-  SwitchHorizontal01Icon,
   TerminalIcon,
   UsersRightIcon,
   XCloseIcon,
@@ -45,9 +42,6 @@ const ICONS: Record<SessionMenuId, ComponentType<SVGProps<SVGSVGElement>>> = {
   hibernate: ArchiveIcon,
   moveToSlot: UsersRightIcon,
   end: XSquareIcon,
-  settings: Settings01Icon,
-  switchSlot: SwitchHorizontal01Icon,
-  signOut: LogOut01Icon,
 }
 
 const MENU_WIDTH = 192
@@ -67,8 +61,6 @@ function placeAt({ x, y }: { x: number; y: number }, groups: SessionMenuItem[][]
 interface SessionMenuProps {
   actions: SessionMenuActions
   isPinned?: boolean
-  /** Short text at the end of an item, such as the current seat. */
-  details?: Partial<Record<SessionMenuId, string>>
   /** Items that are shown but cannot be used right now. */
   disabled?: readonly SessionMenuId[]
   /** Cursor position; without one the menu hangs below its positioned parent. */
@@ -76,7 +68,7 @@ interface SessionMenuProps {
   onClose: () => void
 }
 
-export default function SessionMenu({ actions, isPinned, details, disabled, anchor, onClose }: SessionMenuProps) {
+export default function SessionMenu({ actions, isPinned, disabled, anchor, onClose }: SessionMenuProps) {
   const { t } = useAppTranslation()
   useEscapeToClose(true, onClose)
   const groups = buildSessionMenu(actions, isPinned)
@@ -128,7 +120,6 @@ export default function SessionMenu({ actions, isPinned, details, disabled, anch
                 >
                   <Icon className={`h-4 w-4 shrink-0 md:h-3.5 md:w-3.5 ${danger ? '' : 'text-muted'}`} />
                   {t(labelKey)}
-                  {details?.[id] && <span className="ml-auto max-w-[80px] truncate text-xs text-muted">{details[id]}</span>}
                 </button>
               )
             })}

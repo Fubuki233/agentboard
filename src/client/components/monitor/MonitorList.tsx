@@ -39,14 +39,14 @@ function Row({ chart, name, value, tone, detail, extra }: {
   extra?: ReactNode
 }) {
   return (
-    <div className="flex h-[46px] items-center gap-[12px]">
+    <div className="flex h-[48px] items-center gap-[12px] md:h-[46px]">
       {chart}
       <div className="min-w-0 flex-1 tabular-nums">
         <div className="flex items-baseline justify-between gap-[8px]">
-          <span className="truncate text-[12px] text-secondary">{name}</span>
-          <span className={`shrink-0 text-[13px] font-medium ${tone || 'text-primary'}`}>{value}</span>
+          <span className="truncate text-[13px] text-secondary md:text-[12px]">{name}</span>
+          <span className={`shrink-0 text-[14px] font-medium md:text-[13px] ${tone || 'text-primary'}`}>{value}</span>
         </div>
-        <div className="flex h-[16px] items-baseline justify-between gap-[8px] text-[11px] text-muted">
+        <div className="flex h-[18px] items-baseline justify-between gap-[8px] text-[12px] text-muted md:h-[16px] md:text-[11px]">
           <span className="truncate">{detail}</span>
           <span className="shrink-0">{extra}</span>
         </div>
@@ -156,15 +156,15 @@ function HostSection({ host }: { host: MonitorHostState }) {
         type="button"
         aria-expanded={!folded}
         onClick={() => toggleFold(host.id)}
-        className="flex h-[36px] w-full items-center gap-[8px] pl-[10px] pr-[16px] text-left"
+        className="flex h-[44px] w-full items-center gap-[8px] pl-[14px] pr-[16px] text-left md:h-[36px] md:pl-[10px]"
       >
         <Chevron width={13} height={13} className="shrink-0 text-muted" />
         <span className={`size-[7px] shrink-0 rounded-full ${STATUS_DOT[host.status]}`} />
-        <span className="min-w-0 flex-1 truncate text-[13px] font-medium text-primary">{host.name}</span>
+        <span className="min-w-0 flex-1 truncate text-[14px] font-medium text-primary md:text-[13px]">{host.name}</span>
         {online && metrics?.cpu ? (
-          <span className="shrink-0 text-[11px] text-muted">{t('workspace.resources.cores', { count: metrics.cpu.cores })}</span>
+          <span className="shrink-0 text-[12px] text-muted md:text-[11px]">{t('workspace.resources.cores', { count: metrics.cpu.cores })}</span>
         ) : (
-          <span className={`shrink-0 text-[11px] ${online ? 'text-muted' : 'text-danger'}`}>{t(`workspace.monitor.status.${host.status}`)}</span>
+          <span className={`shrink-0 text-[12px] md:text-[11px] ${online ? 'text-muted' : 'text-danger'}`}>{t(`workspace.monitor.status.${host.status}`)}</span>
         )}
       </button>
       {!folded && (online ? metrics && <HostReadings hostId={host.id} metrics={metrics} /> : <HostProblem host={host} />)}

@@ -7,6 +7,7 @@
 import { useState, useRef, useCallback, useEffect, type TouchEvent } from 'react'
 import { MoveIcon } from '@untitledui-icons/react/line'
 import { useAppTranslation } from '../i18n/useAppTranslation'
+import { TERMINAL_KEY_CLASS } from './terminalKeyClass'
 
 interface DPadProps {
   onSendKey: (key: string) => void
@@ -255,19 +256,7 @@ export default function DPad({
       <button
         type="button"
         aria-label={t('terminal.arrowKeys')}
-        className={`
-          terminal-key
-          flex items-center justify-center
-          h-[44px] w-full min-w-0 p-0
-          text-sm font-medium
-          bg-surface border border-border rounded-md
-          active:bg-hover active:scale-95
-          transition-transform duration-75
-          select-none
-          text-secondary
-          ${disabled ? 'opacity-50' : ''}
-          ${isOpen ? 'bg-hover scale-95' : ''}
-        `}
+        className={`${TERMINAL_KEY_CLASS} text-secondary ${disabled ? 'opacity-50' : ''} ${isOpen ? 'scale-95 !bg-hover' : ''}`}
         style={{ touchAction: 'none', WebkitTouchCallout: 'none', WebkitUserSelect: 'none' }}
         onTouchStart={handleTriggerTouchStart}
         onTouchMove={handleTouchMove}

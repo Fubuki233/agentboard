@@ -113,11 +113,10 @@ async function main() {
       // firing after a file restored its window stub crashes with
       // "undefined is not an object (evaluating 'window.innerWidth')"
       // between tests, and the corrupted frameloop then fails unrelated
-      // tests in later files (seen on Linux CI as useTerminal/SessionDrawer
-      // failures; order- and timing-dependent, so macOS rarely hits it).
+      // tests in later files (seen on Linux CI as useTerminal failures;
+      // order- and timing-dependent, so macOS rarely hits it).
       'renderComponents.test.tsx',
       'sessionListComponent.test.tsx',
-      'sessionDrawer.test.tsx',
       'sessionListFilters.test.tsx',
     ])
 

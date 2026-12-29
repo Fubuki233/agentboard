@@ -72,7 +72,7 @@ function Explorer({ session, systemUser }: FileExplorerPanelProps) {
         <button
           type="button"
           onClick={fileViewer.openManager}
-          className="h-[26px] shrink-0 rounded-[6px] px-[8px] text-[12px] text-secondary transition-colors hover:bg-hover hover:text-primary"
+          className="h-[44px] shrink-0 rounded-[6px] px-[8px] text-[14px] text-secondary md:h-[26px] md:text-[12px] transition-colors hover:bg-hover hover:text-primary"
         >
           {t('workspace.manageFiles')}
         </button>
@@ -82,12 +82,12 @@ function Explorer({ session, systemUser }: FileExplorerPanelProps) {
         aria-expanded={!folded}
         onClick={() => setFolded((value) => !value)}
         title={root}
-        className="flex h-[30px] shrink-0 items-center gap-[6px] pl-[10px] pr-[12px] text-left"
+        className="flex h-[44px] shrink-0 items-center gap-[6px] pl-[10px] md:h-[30px] pr-[12px] text-left"
       >
         <Chevron width={13} height={13} className="shrink-0 text-muted" />
-        <span className="truncate text-[12px] font-medium text-primary">{getPathLeaf(root) ?? root}</span>
+        <span className="truncate text-[14px] font-medium text-primary md:text-[12px]">{getPathLeaf(root) ?? root}</span>
       </button>
-      {explorer.error && <p className="shrink-0 px-[12px] py-[8px] text-[12px] text-danger" role="alert">{explorer.error}</p>}
+      {explorer.error && <p className="shrink-0 px-[12px] py-[8px] text-[13px] text-danger md:text-[12px]" role="alert">{explorer.error}</p>}
       {!folded && <ExplorerTreeView explorer={explorer} />}
       {pendingDelete && (
         <DeleteConfirmDialog

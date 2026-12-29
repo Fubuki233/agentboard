@@ -1001,6 +1001,47 @@ describe('ChatPane home hero & image previews', () => {
     })
   })
 
+  test('the chat header menu holds session actions only', async () => {
+    const chat: AcpChatSummary = {
+      id: 'chat-menu-1',
+      systemUser: 'zyh',
+      slot: null,
+      agentId: 'agy',
+      acpSessionId: null,
+      cwd: '/shared/agentboard',
+      title: '菜单',
+      pinned: false,
+      archived: false,
+      modeId: null,
+      configOptions: [],
+      modes: null,
+      commands: [],
+      liveStatus: 'idle',
+      lastMessagePreview: null,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    }
+    const detail = { ...chat, messages: [], activeTurn: null }
+    useChatStore.setState({ chats: [chat], detailsById: { [chat.id]: detail }, loadChatDetail: async () => detail })
+
+    let renderer!: TestRenderer.ReactTestRenderer
+    await act(async () => {
+      renderer = TestRenderer.create(<ChatPane chatId={chat.id} systemUser="zyh" />)
+      await Promise.resolve()
+    })
+    act(() => {
+      renderer.root.findByProps({ 'aria-label': '更多会话操作' }).props.onClick()
+    })
+    const ids = renderer.root
+      .findAll((node) => node.type === 'button' && String(node.props['data-testid']).startsWith('session-menu-'))
+      .map((node) => String(node.props['data-testid']).slice('session-menu-'.length))
+    expect(ids).toEqual(['rename', 'togglePin', 'fork', 'resume', 'exportMarkdown', 'end'])
+
+    act(() => {
+      renderer.unmount()
+    })
+  })
+
   test('renders image thumbnails in user messages and opens inline lightbox preview on click', async () => {
     const activeChat: AcpChatSummary = {
       id: 'chat-img-1',

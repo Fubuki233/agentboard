@@ -34,7 +34,7 @@ const MOMENT_EDGE_PERCENT = 32
 function HostSwitcher({ hosts, current, onSelect }: { hosts: MonitorHostState[]; current: string; onSelect: (id: string) => void }) {
   return (
     <div
-      className="grid gap-[2px] rounded-[6px] border border-border bg-base p-[2px]"
+      className="grid gap-[2px] rounded-[8px] border border-border bg-base p-[2px] md:rounded-[6px]"
       style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(88px, 1fr))' }}
       data-testid="monitor-host-switcher"
     >
@@ -44,7 +44,7 @@ function HostSwitcher({ hosts, current, onSelect }: { hosts: MonitorHostState[];
           type="button"
           aria-pressed={host.id === current}
           onClick={() => onSelect(host.id)}
-          className={`flex h-[26px] min-w-0 items-center justify-center gap-[6px] rounded-[4px] px-[8px] text-[12px] transition-colors ${
+          className={`flex h-[44px] min-w-0 items-center justify-center gap-[6px] rounded-[6px] px-[8px] text-[14px] transition-colors md:h-[26px] md:rounded-[4px] md:text-[12px] ${
             host.id === current ? 'bg-hover font-medium text-primary' : 'text-secondary hover:text-primary'
           }`}
         >
@@ -65,13 +65,13 @@ function Metric({ name, value, chart, detail, extra }: {
 }) {
   return (
     <section className="space-y-[4px] tabular-nums">
-      <div className="flex items-baseline justify-between gap-[8px] text-[13px] font-medium text-primary">
-        <span className="text-[12px] font-normal text-secondary">{name}</span>
+      <div className="flex items-baseline justify-between gap-[8px] text-[14px] font-medium text-primary md:text-[13px]">
+        <span className="text-[13px] font-normal text-secondary md:text-[12px]">{name}</span>
         <span className="flex shrink-0 gap-[12px]">{value}</span>
       </div>
       {chart}
       {(detail || extra) && (
-        <div className="flex justify-between gap-[8px] text-[11px] text-muted">
+        <div className="flex justify-between gap-[8px] text-[12px] text-muted md:text-[11px]">
           <span className="truncate">{detail}</span>
           <span className="shrink-0">{extra}</span>
         </div>
@@ -88,7 +88,7 @@ function GpuCards({ gpus }: { gpus: GpuReading[] }) {
   return (
     <div className="space-y-[2px]" data-testid="monitor-gpu-cards">
       {gpus.map((gpu) => (
-        <div key={gpu.index} className="flex gap-[8px] text-[11px] tabular-nums text-muted">
+        <div key={gpu.index} className="flex gap-[8px] text-[12px] tabular-nums text-muted md:text-[11px]">
           <span className="min-w-0 flex-1 truncate" title={gpu.name}>{gpu.index} {gpu.name}</span>
           <span>{watts(gpu)}</span>
           <span>{degrees(gpu)}</span>
@@ -110,7 +110,7 @@ function TimeAxis({ points, hovered }: { points: TimelinePoint[]; hovered: numbe
     ? t('workspace.monitor.secondsAgo', { count: Math.round(ago) })
     : t('workspace.monitor.minutesAgo', { count: Math.round(ago / 60) })
   return (
-    <div className="relative flex justify-between text-[11px] text-muted" data-testid="monitor-time-axis">
+    <div className="relative flex justify-between text-[12px] text-muted md:text-[11px]" data-testid="monitor-time-axis">
       <span className={position !== null && position < MOMENT_EDGE_PERCENT ? 'invisible' : ''}>
         {t('workspace.monitor.minutesAgo', { count: WINDOW_SEC / 60 })}
       </span>

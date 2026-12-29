@@ -84,6 +84,7 @@ export default {
         accent: 'color-mix(in srgb, var(--accent) calc(<alpha-value> * 100%), transparent)',
         'accent-foreground': 'var(--accent-foreground)',
         sidebar: 'var(--sidebar)',
+        'sidebar-selected': 'var(--sidebar-selected)',
       },
     },
   },

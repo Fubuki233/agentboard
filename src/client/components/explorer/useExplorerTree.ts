@@ -47,6 +47,8 @@ import {
 } from './explorerPaths'
 
 export const ROW_HEIGHT = 22
+/** Rows a finger can hit. */
+export const TOUCH_ROW_HEIGHT = 44
 export const INDENT = 12
 
 export type ExplorerItem = ItemInstance<ManagedFileEntry>

@@ -4,6 +4,7 @@
  * the new-entry row and drops of desktop files.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type DragEvent, type InputHTMLAttributes, type MouseEvent } from 'react'
+import { useIsMobileLayout } from '../../hooks/useMobileLayout'
 import { useAppTranslation } from '../../i18n/useAppTranslation'
 import { isMacOS } from '../../utils/device'
 import { captureDataTransfer } from '../../lib/uploadEntries'
@@ -11,7 +12,7 @@ import { ExplorerContextMenu, type MenuEntry } from './ExplorerContextMenu'
 import { ExplorerRow, RowFrame, hasOsFiles, osFileDropEffect, rowStyle } from './ExplorerRow'
 import { InlineNameInput } from './InlineNameInput'
 import { isSameOrInside, parentPath, scrollTopFor, visibleRange } from './explorerPaths'
-import { ROW_HEIGHT, type Explorer, type ExplorerItem } from './useExplorerTree'
+import { ROW_HEIGHT, TOUCH_ROW_HEIGHT, type Explorer, type ExplorerItem } from './useExplorerTree'
 
 type Row =
   | { type: 'item'; item: ExplorerItem }
@@ -26,6 +27,7 @@ interface MenuState {
 
 export function ExplorerTreeView({ explorer }: { explorer: Explorer }) {
   const { t } = useAppTranslation()
+  const rowHeight = useIsMobileLayout() ? TOUCH_ROW_HEIGHT : ROW_HEIGHT
   const { tree, cache, root, edit, clipboard } = explorer
   const scrollRef = useRef<HTMLDivElement | null>(null)
   const fileUploadInputRef = useRef<HTMLInputElement | null>(null)
@@ -68,13 +70,13 @@ export function ExplorerTreeView({ explorer }: { explorer: Explorer }) {
       const element = scrollRef.current
       const index = rowsRef.current.findIndex((row) => row.type === 'item' && row.item.getId() === path)
       if (!element || index < 0) return
-      const next = scrollTopFor(index, ROW_HEIGHT, element.scrollTop, element.clientHeight)
+      const next = scrollTopFor(index, rowHeight, element.scrollTop, element.clientHeight)
       if (next !== null) {
         element.scrollTop = next
         setScrollTop(next)
       }
     }
-  }, [explorer.scrollToRef])
+  }, [explorer.scrollToRef, rowHeight])
 
   // Bring the new-entry row into view when it opens.
   useEffect(() => {
@@ -82,11 +84,11 @@ export function ExplorerTreeView({ explorer }: { explorer: Explorer }) {
     setDraftName('')
     const element = scrollRef.current
     const index = rowsRef.current.findIndex((row) => row.type === 'create')
-    const next = element && index >= 0 ? scrollTopFor(index, ROW_HEIGHT, element.scrollTop, element.clientHeight) : null
+    const next = element && index >= 0 ? scrollTopFor(index, rowHeight, element.scrollTop, element.clientHeight) : null
     if (element && next !== null) element.scrollTop = next
-  }, [edit])
+  }, [edit, rowHeight])
 
-  const { start, end } = visibleRange(scrollTop, viewport, ROW_HEIGHT, rows.length)
+  const { start, end } = visibleRange(scrollTop, viewport, rowHeight, rows.length)
   const dnd = tree.getState().dnd
   const dragFolder = dnd?.draggedItems ? dnd.dragTarget?.item.getId() ?? null : null
   const dropFolder = osDropFolder ?? dragFolder
@@ -215,11 +217,11 @@ export function ExplorerTreeView({ explorer }: { explorer: Explorer }) {
         else void container.onDrop?.(event)
       }}
     >
-      <div aria-hidden="true" style={{ height: start * ROW_HEIGHT }} />
+      <div aria-hidden="true" style={{ height: start * rowHeight }} />
       {rows.slice(start, end).map((row) => {
         if (row.type === 'create' && edit?.mode === 'create') {
           return (
-            <div key="create" className="relative flex items-center gap-1 pr-2" style={rowStyle(row.level)}>
+            <div key="create" className="relative flex items-center gap-1 pr-2" style={rowStyle(row.level, rowHeight)}>
               <RowFrame level={row.level} kind={edit.kind} open={false} name={draftName || 'file'}>
                 <InlineNameInput
                   initial=""
@@ -241,6 +243,7 @@ export function ExplorerTreeView({ explorer }: { explorer: Explorer }) {
           <ExplorerRow
             key={path}
             item={item}
+            height={rowHeight}
             selected={selected.has(path)}
             dropTarget={dropFolder !== null && dropFolder !== root && isSameOrInside(path, dropFolder)}
             cut={cutPaths.some((cutPath) => isSameOrInside(path, cutPath))}
@@ -260,7 +263,7 @@ export function ExplorerTreeView({ explorer }: { explorer: Explorer }) {
           />
         )
       })}
-      <div aria-hidden="true" style={{ height: Math.max(0, rows.length - end) * ROW_HEIGHT }} />
+      <div aria-hidden="true" style={{ height: Math.max(0, rows.length - end) * rowHeight }} />
     </div>
     {menu && <ExplorerContextMenu x={menu.x} y={menu.y} entries={menuEntries(menu.paths)} onClose={closeMenu} />}
     <input

@@ -2,8 +2,9 @@
  * monitorHosts.ts - Which hosts the status bar shows, and the HTTP calls that
  * manage the monitored host list.
  */
-import type { MonitorHost, MonitorHostState, Session } from '@shared/types'
+import type { MonitorHost, MonitorHostState, Session, SystemMetrics } from '@shared/types'
 import { appPath } from './basePath'
+import { worstTone } from './monitorSeries'
 
 export const LOCAL_HOST_ID = 'local'
 export const MAX_STATUS_HOSTS = 3
@@ -39,6 +40,21 @@ export function visibleHostIds(input: VisibleHostsInput): string[] {
     if (ids.length >= MAX_STATUS_HOSTS) break
   }
   return ids
+}
+
+/** The same machines with the ones that need a look in front; within a group the order stays. */
+export function alertHostsFirst(
+  hostIds: string[],
+  hosts: Pick<MonitorHostState, 'id' | 'status'>[],
+  metrics: Record<string, SystemMetrics | undefined>
+): string[] {
+  const urgency = (id: string) => {
+    if (hosts.find((host) => host.id === id)?.status === 'error') return 0
+    const tone = worstTone(metrics[id] ?? null)
+    if (tone === 'danger') return 0
+    return tone === 'warn' ? 1 : 2
+  }
+  return [...hostIds].sort((a, b) => urgency(a) - urgency(b))
 }
 
 export interface ProbeResult {

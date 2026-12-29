@@ -9,6 +9,7 @@ import 'uplot/dist/uPlot.min.css'
 import type { SystemMetrics } from '@shared/types'
 import { WINDOW_SEC, type TimelinePoint } from '../../lib/monitorSeries'
 import { useThemeStore } from '../../stores/themeStore'
+import { useTouchCursor } from './useTouchCursor'
 
 const CURSOR_SYNC_KEY = 'host-monitor'
 const FILL_OPACITY = 18
@@ -61,6 +62,7 @@ export default function TrendChart({ label, points, lines, max, mirrored = false
   const live = useRef({ max, onHover })
   live.current = { max, onHover }
   const interactive = Boolean(onHover)
+  useTouchCursor(ref, interactive ? CURSOR_SYNC_KEY : null)
   const colors = lines.map((line) => line.color).join(' ')
 
   const options = useMemo<Omit<uPlot.Options, 'width' | 'height'>>(
@@ -114,7 +116,7 @@ export default function TrendChart({ label, points, lines, max, mirrored = false
       ref={ref}
       role="img"
       aria-label={label}
-      className="ab-trend-chart shrink-0 overflow-hidden rounded-[4px] border border-border bg-base"
+      className={`ab-trend-chart shrink-0 overflow-hidden rounded-[4px] border border-border bg-base ${interactive ? 'touch-pan-y select-none' : ''}`}
       style={{ height, width: fixedWidth }}
     >
       {width > 0 && points.length > 0 && (

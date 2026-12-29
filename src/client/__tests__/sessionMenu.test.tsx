@@ -86,15 +86,13 @@ describe('buildSessionMenu', () => {
   test('keeps the group order whatever the key order, and drops absent actions and empty groups', () => {
     expect(
       ids({
-        signOut: noop,
         end: noop,
         fork: noop,
         rename: noop,
         closeTab: noop,
-        settings: noop,
         pinTab: noop,
       })
-    ).toEqual([['closeTab', 'pinTab'], ['rename', 'fork'], ['end'], ['settings', 'signOut']])
+    ).toEqual([['closeTab', 'pinTab'], ['rename', 'fork'], ['end']])
 
     expect(ids({ end: noop, rename: undefined, closeTab: undefined })).toEqual([['end']])
     expect(ids({})).toEqual([])

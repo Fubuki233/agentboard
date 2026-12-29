@@ -11,6 +11,7 @@ const originalNavigator = globalAny.navigator
 const originalFetch = globalAny.fetch
 
 const { default: TerminalControls } = await import('../components/TerminalControls')
+const { default: i18n } = await import('i18next')
 
 afterEach(() => {
   globalAny.navigator = originalNavigator
@@ -34,15 +35,7 @@ function clipboardWithImage() {
 }
 
 function findPasteButton(renderer: TestRenderer.ReactTestRenderer) {
-  const buttons = renderer.root.findAllByType('button')
-  return buttons.find((button) => {
-    const child = button.props.children
-    return (
-      child?.type === 'svg' &&
-      child.props?.stroke === 'currentColor' &&
-      child.props?.fill === 'none'
-    )
-  })
+  return renderer.root.findAllByType('button').find((button) => button.props['aria-label'] === i18n.t('terminal.paste'))
 }
 
 describe('TerminalControls', () => {
@@ -67,7 +60,7 @@ describe('TerminalControls', () => {
     expect(sent).toEqual(['\x1b'])
   })
 
-  test('renders the mobile key deck as one row of width-sharing 44px-tall keys', () => {
+  test('renders the key deck with 44px-tall keys that share the row width', () => {
     const renderer = TestRenderer.create(
       <TerminalControls
         onSendKey={() => {}}
@@ -76,13 +69,6 @@ describe('TerminalControls', () => {
         onSelectSession={() => {}}
       />
     )
-
-    const keyDeck = renderer.root.findAllByType('div').find((element) =>
-      String(element.props.className ?? '').includes('grid-flow-col')
-    )
-    expect(keyDeck).toBeDefined()
-    expect(String(keyDeck?.props.className)).toContain('auto-cols-[minmax(26px,1fr)]')
-    expect(String(keyDeck?.props.className)).toContain('overflow-x-auto')
 
     const keyButtons = renderer.root.findAllByType('button').filter((button) =>
       String(button.props.className ?? '').includes('terminal-key')

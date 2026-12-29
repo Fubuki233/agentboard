@@ -366,7 +366,7 @@ export default function NewSessionPage({
   return (
     <div className="flex h-full min-h-0 flex-col bg-base" data-testid="new-session-page">
       {(headerLeft || onClose) && (
-        <header className="flex min-h-[56px] shrink-0 items-center justify-between px-2">
+        <header className="flex min-h-[56px] shrink-0 items-center justify-between px-[4px]">
           <div className="flex items-center">{headerLeft}</div>
           {onClose && (
             <button

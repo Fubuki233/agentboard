@@ -1,6 +1,6 @@
 /**
- * ActivityBar.tsx - The narrow icon column at the far left of the desktop layout.
- * An icon opens its sidebar panel, and closes it when that panel is already open.
+ * ActivityBar.tsx - The narrow icon column that chooses the sidebar panel: at the far
+ * left of the desktop layout, and inside the drawer on phones.
  */
 import type { ComponentType, ReactNode, SVGProps } from 'react'
 import {
@@ -13,13 +13,12 @@ import {
   SunIcon,
   TerminalIcon,
 } from '@untitledui-icons/react/line'
-import type { MeterTone } from '../lib/systemMetrics'
-import { worstTone } from '../lib/monitorSeries'
-import { useHostMetricsStore } from '../stores/hostMetricsStore'
+import { useMonitorAlert } from '../hooks/useMonitorAlert'
 import { useThemeStore } from '../stores/themeStore'
-import { useWorkspaceStore, type SidebarView } from '../stores/workspaceStore'
+import type { SidebarView } from '../stores/workspaceStore'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import AccountMenu, { type AccountMenuProps } from './AccountMenu'
+import { ALERT_DOT } from './monitor/monitorStyles'
 
 interface ItemProps {
   icon: ComponentType<SVGProps<SVGSVGElement>>
@@ -43,39 +42,35 @@ function Item({ icon: Icon, label, testId, onClick, open, filled = false, childr
       aria-pressed={open}
       title={label}
       data-testid={testId}
-      className={`group relative flex h-[44px] w-[48px] shrink-0 items-center justify-center transition-colors ${
+      className={`group relative flex h-[48px] w-full shrink-0 items-center justify-center transition-colors md:h-[44px] ${
         open ? 'text-primary' : 'text-muted hover:text-primary'
       }`}
     >
-      {marked && <span className="absolute left-0 top-[8px] h-[28px] w-[2px] bg-primary" />}
+      {marked && <span className="absolute left-0 top-[10px] h-[28px] w-[2px] bg-primary md:top-[8px]" />}
       <span className={`flex size-[34px] items-center justify-center rounded-[6px] ${open && filled ? 'bg-hover' : ''}`}>
-        <Icon width={22} height={22} />
+        <Icon className="size-[24px] md:size-[22px]" />
       </span>
       {children}
     </button>
   )
 }
 
-/** Shown while a machine is offline or one of its headline readings is high. */
 function MonitorDot() {
-  const tone = useHostMetricsStore((state) => {
-    const online = state.hosts.filter((host) => host.status !== 'error')
-    const tones: MeterTone[] = online.map((host) => worstTone(state.metrics[host.id] ?? null))
-    if (tones.includes('danger')) return 'danger'
-    return tones.includes('warn') || online.length < state.hosts.length ? 'warn' : null
-  })
-  if (!tone) return null
+  const alert = useMonitorAlert()
+  if (!alert) return null
   return (
     <span
       data-testid="activity-monitor-dot"
-      className={`absolute left-[31px] top-[9px] size-[7px] rounded-full ring-2 ring-sidebar ${
-        tone === 'danger' ? 'bg-danger' : 'bg-[color:var(--warn)]'
-      }`}
+      className={`absolute left-[35px] top-[9px] size-[8px] rounded-full ring-2 ring-sidebar md:left-[31px] md:size-[7px] ${ALERT_DOT[alert]}`}
     />
   )
 }
 
 interface ActivityBarProps {
+  /** The panel on show, null while the sidebar is collapsed. */
+  openView: SidebarView | null
+  onSelectView: (view: SidebarView) => void
+  terminalOpen: boolean
   /** Sessions and chats waiting for the user. */
   attentionCount: number
   /** Absent where there is no terminal panel to open. */
@@ -84,31 +79,36 @@ interface ActivityBarProps {
   account: AccountMenuProps
 }
 
-export default function ActivityBar({ attentionCount, onToggleTerminal, onOpenSettings, account }: ActivityBarProps) {
+export default function ActivityBar({
+  openView,
+  onSelectView,
+  terminalOpen,
+  attentionCount,
+  onToggleTerminal,
+  onOpenSettings,
+  account,
+}: ActivityBarProps) {
   const { t } = useAppTranslation()
-  const openView = useWorkspaceStore((state) => (state.sidebarCollapsed ? null : state.sidebarView))
-  const selectView = useWorkspaceStore((state) => state.selectSidebarView)
-  const terminalOpen = useWorkspaceStore((state) => state.bottomTerminalOpen)
   const theme = useThemeStore((state) => state.theme)
   const toggleTheme = useThemeStore((state) => state.toggleTheme)
   const viewProps = (view: SidebarView) => ({
     label: t(`workspace.activity.${view}`),
     testId: `activity-${view}`,
     open: openView === view,
-    onClick: () => selectView(view),
+    onClick: () => onSelectView(view),
   })
 
   return (
     <nav
       aria-label={t('workspace.activity.label')}
       data-testid="activity-bar"
-      className="flex h-full w-[48px] shrink-0 flex-col border-r border-border bg-sidebar pt-[4px]"
+      className="flex h-full w-[56px] shrink-0 flex-col border-r border-border bg-sidebar md:w-[48px] md:pt-[4px]"
     >
       <Item icon={MessageSquare01Icon} {...viewProps('sessions')}>
         {attentionCount > 0 && (
           <span
             data-testid="activity-attention-count"
-            className="absolute left-[27px] top-[4px] flex h-[16px] min-w-[16px] items-center justify-center rounded-full bg-approval px-[4px] text-[10px] font-bold tabular-nums text-accent-foreground"
+            className="absolute left-[31px] top-[6px] flex h-[16px] min-w-[16px] items-center justify-center rounded-full bg-approval px-[4px] text-[11px] font-bold tabular-nums text-accent-foreground md:left-[27px] md:top-[4px] md:text-[10px]"
           >
             {attentionCount}
           </span>
@@ -121,7 +121,7 @@ export default function ActivityBar({ attentionCount, onToggleTerminal, onOpenSe
       </Item>
       {onToggleTerminal && (
         <>
-          <span className="mx-auto my-[6px] h-px w-[20px] shrink-0 bg-border" />
+          <span className="mx-auto my-[6px] h-px w-[24px] shrink-0 bg-border md:w-[20px]" />
           <Item
             icon={TerminalIcon}
             label={t('workspace.activity.terminal')}

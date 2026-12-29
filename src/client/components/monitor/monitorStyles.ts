@@ -11,6 +11,12 @@ export const STATUS_DOT: Record<MonitorHostStatus, string> = {
   idle: 'bg-border',
 }
 
+/** The dot that points at the monitor. */
+export const ALERT_DOT: Record<'danger' | 'warn', string> = {
+  danger: 'bg-danger',
+  warn: 'bg-[color:var(--warn)]',
+}
+
 /** Numbers: only a high reading gets a colour of its own. */
 export const VALUE_TONE: Record<MeterTone, string> = {
   normal: '',

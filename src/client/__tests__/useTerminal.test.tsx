@@ -2683,11 +2683,9 @@ describe('useTerminal', () => {
           }}
           onClose={() => {}}
           onSelectSession={() => {}}
-          onNewSession={() => {}}
           onKillSession={() => {}}
           onRenameSession={() => {}}
           onResumeSession={() => {}}
-          onOpenSettings={() => {}}
         />,
         { createNodeMock: () => container },
       )
@@ -2770,11 +2768,9 @@ describe('useTerminal', () => {
           }}
           onClose={() => {}}
           onSelectSession={() => {}}
-          onNewSession={() => {}}
           onKillSession={() => {}}
           onRenameSession={() => {}}
           onResumeSession={() => {}}
-          onOpenSettings={() => {}}
         />,
         { createNodeMock: () => container },
       )
@@ -2877,11 +2873,9 @@ describe('useTerminal', () => {
           }}
           onClose={() => {}}
           onSelectSession={() => {}}
-          onNewSession={() => {}}
           onKillSession={() => {}}
           onRenameSession={() => {}}
           onResumeSession={() => {}}
-          onOpenSettings={() => {}}
         />,
         { createNodeMock: () => container },
       )
@@ -2984,11 +2978,9 @@ describe('useTerminal', () => {
           subscribe={() => () => {}}
           onClose={() => {}}
           onSelectSession={() => {}}
-          onNewSession={() => {}}
           onKillSession={() => {}}
           onRenameSession={() => {}}
           onResumeSession={() => {}}
-          onOpenSettings={() => {}}
         />,
         { createNodeMock: () => container },
       )

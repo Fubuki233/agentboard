@@ -252,7 +252,52 @@ afterEach(() => {
   globalThis.fetch = originalFetch
 })
 
+const menuIds = (root: TestRenderer.ReactTestInstance) =>
+  root
+    .findAll((node) => node.type === 'button' && String(node.props['data-testid']).startsWith('session-menu-'))
+    .map((node) => String(node.props['data-testid']).slice('session-menu-'.length))
+
 describe('Terminal', () => {
+  test('the phone title bar holds the tabs, and its menu only session actions', () => {
+    const closeTab = mock(() => {})
+    const { createNodeMock } = createContainerMock()
+    let renderer!: TestRenderer.ReactTestRenderer
+
+    act(() => {
+      renderer = TestRenderer.create(
+        <Terminal
+          session={baseSession}
+          sessions={[baseSession]}
+          connectionStatus="connected"
+          sendMessage={() => {}}
+          subscribe={() => () => {}}
+          onClose={() => {}}
+          onSelectSession={() => {}}
+          onKillSession={() => {}}
+          onRenameSession={() => {}}
+          onResumeSession={() => {}}
+          phoneBar={{
+            menuButton: null,
+            tabs: [{ id: baseSession.id, name: 'alpha', column: 'running' }],
+            onSelectTab: () => {},
+            onNewTerminal: () => {},
+            onCloseTab: closeTab,
+          }}
+        />,
+        { createNodeMock }
+      )
+    })
+
+    const tab = renderer.root.findByProps({ 'data-testid': `phone-terminal-tab-${baseSession.id}` })
+    expect(tab.props['aria-selected']).toBe(true)
+    act(() => renderer.root.findByProps({ title: 'More options' }).props.onClick())
+    expect(menuIds(renderer.root)).toEqual(['closeTab', 'rename', 'end'])
+    act(() => renderer.root.findByProps({ 'data-testid': 'session-menu-closeTab' }).props.onClick())
+    expect(closeTab).toHaveBeenCalledTimes(1)
+
+    act(() => renderer.unmount())
+  })
+
   test('does not show a separate indicator for tmux copy mode', async () => {
     const listeners: Array<(message: ServerMessage) => void> = []
     const sentMessages: unknown[] = []
@@ -272,11 +317,9 @@ describe('Terminal', () => {
           }}
           onClose={() => {}}
           onSelectSession={() => {}}
-          onNewSession={() => {}}
           onKillSession={() => {}}
           onRenameSession={() => {}}
           onResumeSession={() => {}}
-          onOpenSettings={() => {}}
         />,
         { createNodeMock },
       )
@@ -313,8 +356,6 @@ describe('Terminal', () => {
   })
 
   test('shows scroll button and handles more menu actions', () => {
-    let openSettingsCalls = 0
-
     const { createNodeMock } = createContainerMock()
     let renderer!: TestRenderer.ReactTestRenderer
 
@@ -329,13 +370,9 @@ describe('Terminal', () => {
           subscribe={() => () => {}}
           onClose={() => {}}
           onSelectSession={() => {}}
-          onNewSession={() => {}}
           onKillSession={() => {}}
           onRenameSession={() => {}}
           onResumeSession={() => {}}
-          onOpenSettings={() => {
-            openSettingsCalls += 1
-          }}
         />,
         {
           createNodeMock,
@@ -377,26 +414,7 @@ describe('Terminal', () => {
     )
     expect(moreMenuFileButtons).toHaveLength(0)
 
-    // Find settings button (now has icon + text as children)
-    const settingsButton = renderer.root.findAllByType('button').find(
-      (button) => {
-        const children = button.props.children
-        if (Array.isArray(children)) {
-          return children.some((child: unknown) => child === 'Settings')
-        }
-        return children === 'Settings'
-      }
-    )
-
-    if (!settingsButton) {
-      throw new Error('Expected settings button')
-    }
-
-    act(() => {
-      settingsButton.props.onClick()
-    })
-
-    expect(openSettingsCalls).toBe(1)
+    expect(menuIds(renderer.root)).toEqual(['rename', 'end'])
 
     act(() => {
       renderer.unmount()
@@ -420,11 +438,9 @@ describe('Terminal', () => {
           subscribe={() => () => {}}
           onClose={() => {}}
           onSelectSession={() => {}}
-          onNewSession={() => {}}
           onKillSession={(id, source) => killed.push({ id, source })}
           onRenameSession={(id, name) => renamed.push({ id, name })}
           onResumeSession={() => {}}
-          onOpenSettings={() => {}}
         />,
         {
           createNodeMock,
@@ -529,12 +545,10 @@ describe('Terminal', () => {
           subscribe={() => () => {}}
           onClose={() => {}}
           onSelectSession={() => {}}
-          onNewSession={() => {}}
           onKillSession={() => {}}
           onRenameSession={() => {}}
           onResumeSession={() => {}}
           onHibernateSession={(id) => hibernated.push(id)}
-          onOpenSettings={() => {}}
         />,
         { createNodeMock }
       )
@@ -558,151 +572,6 @@ describe('Terminal', () => {
     act(() => renderer.unmount())
   })
 
-  test('switches theme from the top-right action', () => {
-    const { createNodeMock } = createContainerMock()
-    let renderer!: TestRenderer.ReactTestRenderer
-
-    act(() => {
-      renderer = TestRenderer.create(
-        <Terminal
-          session={baseSession}
-          sessions={[baseSession]}
-          connectionStatus="connected"
-          sendMessage={() => {}}
-          subscribe={() => () => {}}
-          onClose={() => {}}
-          onSelectSession={() => {}}
-          onNewSession={() => {}}
-          onKillSession={() => {}}
-          onRenameSession={() => {}}
-          onResumeSession={() => {}}
-          onOpenSettings={() => {}}
-        />,
-        { createNodeMock }
-      )
-    })
-
-    const themeButton = renderer.root.findByProps({ 'data-testid': 'theme-toggle' })
-    expect(themeButton.props['aria-label']).toBe('Switch to light mode')
-
-    act(() => themeButton.props.onClick())
-
-    expect(useThemeStore.getState().theme).toBe('light')
-    expect(renderer.root.findByProps({ 'data-testid': 'theme-toggle' }).props['aria-label'])
-      .toBe('Switch to dark mode')
-
-    act(() => renderer.unmount())
-  })
-
-  test('mobile layout opens the drawer without a quick session switcher', () => {
-    let selectCalls: string[] = []
-    let vibrateCalls = 0
-
-    globalAny.navigator = {
-      userAgent: 'Chrome',
-      platform: 'MacIntel',
-      maxTouchPoints: 0,
-      clipboard: { writeText: () => Promise.resolve() },
-      vibrate: () => {
-        vibrateCalls += 1
-        return true
-      },
-    } as unknown as Navigator
-
-    if (globalAny.window) {
-      globalAny.window.matchMedia = (() => ({
-        matches: true,
-        media: '',
-        onchange: null,
-        addEventListener: () => {},
-        removeEventListener: () => {},
-        addListener: () => {},
-        removeListener: () => {},
-        dispatchEvent: () => false,
-      })) as unknown as typeof window.matchMedia
-    }
-
-    const { createNodeMock } = createContainerMock()
-    let renderer!: TestRenderer.ReactTestRenderer
-
-    act(() => {
-      renderer = TestRenderer.create(
-        <Terminal
-          session={baseSession}
-          sessions={[baseSession, secondSession]}
-          connectionStatus="connected"
-          sendMessage={() => {}}
-          subscribe={() => () => {}}
-          onClose={() => {}}
-          onSelectSession={(id) => selectCalls.push(id)}
-          onNewSession={() => {}}
-          onKillSession={() => {}}
-          onRenameSession={() => {}}
-          onResumeSession={() => {}}
-          onOpenSettings={() => {}}
-        />,
-        {
-          createNodeMock,
-        }
-      )
-    })
-
-    const openButton = renderer.root.findByProps({ 'aria-label': 'Open session menu' })
-    expect(String(openButton.props.className)).toContain('size-[44px]')
-
-    const mobileStatus = renderer.root.findAllByType('span').find((span) =>
-      span.props.children === 'Working' &&
-      String(span.props.className ?? '').includes('md:hidden')
-    )
-    expect(mobileStatus).toBeDefined()
-    expect(String(mobileStatus?.props.className)).toContain('text-[10px]')
-
-    const mobileKillButton = renderer.root
-      .findAllByProps({ 'aria-label': 'Kill session' })
-      .find((button) => String(button.props.className ?? '').includes('md:hidden'))
-    expect(mobileKillButton).toBeUndefined()
-
-    const moreButton = renderer.root.findByProps({ title: 'More options' })
-    act(() => moreButton.props.onClick())
-    const menuKillButton = renderer.root.findAllByType('button').find(
-      (button) => button.props['data-testid'] === 'session-menu-end'
-    )
-    expect(menuKillButton).toBeDefined()
-    act(() => moreButton.props.onClick())
-
-    act(() => {
-      openButton.props.onClick()
-    })
-
-    let html = JSON.stringify(renderer.toJSON())
-    expect(html).toContain('session-drawer open')
-
-    const backdrop = renderer.root.findAllByProps({ className: 'session-drawer-backdrop open' })[0]
-    if (!backdrop) {
-      throw new Error('Expected drawer backdrop')
-    }
-
-    act(() => {
-      backdrop.props.onClick()
-    })
-
-    html = JSON.stringify(renderer.toJSON())
-    expect(html).not.toContain('session-drawer open')
-
-    const switchButton = renderer.root.findAllByType('button').find((button) => {
-      const children = button.props.children
-      return children === 2 || (Array.isArray(children) && children.includes(2))
-    })
-
-    expect(switchButton).toBeUndefined()
-    expect(selectCalls).toEqual([])
-    expect(vibrateCalls).toBe(0)
-
-    act(() => {
-      renderer.unmount()
-    })
-  })
-
   test('keyboard button exits copy-mode when active', () => {
     const sentMessages: unknown[] = []
 
@@ -719,11 +588,9 @@ describe('Terminal', () => {
           subscribe={() => () => {}}
           onClose={() => {}}
           onSelectSession={() => {}}
-          onNewSession={() => {}}
           onKillSession={() => {}}
           onRenameSession={() => {}}
           onResumeSession={() => {}}
-          onOpenSettings={() => {}}
         />,
         {
           createNodeMock,
@@ -759,9 +626,8 @@ describe('Terminal', () => {
     })
   })
 
-  test('shows connection status and new session button triggers callback', () => {
+  test('shows the connection status in the header', () => {
     const { createNodeMock } = createContainerMock()
-    let newSessionCalls = 0
     let renderer!: TestRenderer.ReactTestRenderer
 
     act(() => {
@@ -774,13 +640,9 @@ describe('Terminal', () => {
           subscribe={() => () => {}}
           onClose={() => {}}
           onSelectSession={() => {}}
-          onNewSession={() => {
-            newSessionCalls += 1
-          }}
           onKillSession={() => {}}
           onRenameSession={() => {}}
           onResumeSession={() => {}}
-          onOpenSettings={() => {}}
         />,
         {
           createNodeMock,
@@ -790,13 +652,6 @@ describe('Terminal', () => {
 
     const html = JSON.stringify(renderer.toJSON())
     expect(html).toContain('reconnecting')
-
-    const newSessionButton = renderer.root.findByProps({ 'aria-label': 'New session' })
-    act(() => {
-      newSessionButton.props.onClick()
-    })
-
-    expect(newSessionCalls).toBe(1)
 
     act(() => {
       renderer.unmount()
@@ -818,11 +673,9 @@ describe('Terminal', () => {
           subscribe={() => () => {}}
           onClose={() => {}}
           onSelectSession={() => {}}
-          onNewSession={() => {}}
           onKillSession={() => {}}
           onRenameSession={(id, name) => renamed.push({ id, name })}
           onResumeSession={() => {}}
-          onOpenSettings={() => {}}
         />,
         {
           createNodeMock,
@@ -911,13 +764,11 @@ describe('Terminal', () => {
           subscribe={() => () => {}}
           onClose={() => {}}
           onSelectSession={() => {}}
-          onNewSession={() => {}}
           onKillSession={() => {}}
           onRenameSession={() => {}}
           onResumeSession={(sessionId) => {
             resumeCalls.push(sessionId)
           }}
-          onOpenSettings={() => {}}
         />,
         {
           createNodeMock,

@@ -1,15 +1,24 @@
 /**
  * TerminalControls - On-screen control strip for mobile terminal interaction
- * Provides quick access to ESC, numbers (for Claude prompts), arrows, Enter, and Ctrl+C
+ * Provides quick access to ESC, numbers (for Claude prompts), arrows, Enter, and Ctrl+C.
+ * Phones get two rows of six keys with a wide Enter; tablets keep every key in one row.
  * Top row shows session switcher buttons to quickly jump between sessions
  */
 
 import { useState, useRef, useEffect } from 'react'
 import type { TouchEvent as ReactTouchEvent } from 'react'
 import type { AgentType, Session } from '@shared/types'
-import { Attachment01Icon, CornerDownLeftIcon } from '@untitledui-icons/react/line'
+import {
+  Attachment01Icon,
+  ClipboardIcon,
+  CornerDownLeftIcon,
+  DeleteIcon,
+  Keyboard01Icon,
+  TextInputIcon,
+} from '@untitledui-icons/react/line'
 import DPad from './DPad'
 import NumPad from './NumPad'
+import { TERMINAL_KEY_CLASS } from './terminalKeyClass'
 import { isIOSDevice } from '../utils/device'
 import { imagePathInput } from '../utils/paste'
 import { useAppTranslation } from '../i18n/useAppTranslation'
@@ -47,49 +56,8 @@ interface TerminalControlsProps {
 interface ControlKey {
   label: string | JSX.Element
   key: string
-  className?: string
-  grow?: boolean
   ariaLabel?: string
 }
-
-// Backspace icon (solid, clear)
-const BackspaceIcon = (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor">
-    <path d="M22 3H7c-.69 0-1.23.35-1.59.88L0 12l5.41 8.11c.36.53.9.89 1.59.89h15c1.1 0 2-.9 2-2V5c0-1.1-.9-2-2-2zm0 16H7.07L2.4 12l4.66-7H22v14zm-11.59-2L14 13.41 17.59 17 19 15.59 15.41 12 19 8.41 17.59 7 14 10.59 10.41 7 9 8.41 12.59 12 9 15.59z"/>
-  </svg>
-)
-
-// Paste/clipboard icon
-const PasteIcon = (
-  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2" />
-    <rect x="8" y="2" width="8" height="4" rx="1" ry="1" />
-  </svg>
-)
-
-// Text cursor icon (select text for copying)
-const SelectTextIcon = (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <path d="M9 4h6M9 20h6M12 4v16" />
-    <path d="M4 9h3M4 15h3M17 9h3M17 15h3" />
-  </svg>
-)
-
-// Keyboard icon
-const KeyboardIcon = (
-  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-    <rect x="2" y="4" width="20" height="16" rx="2" ry="2" />
-    <line x1="6" y1="8" x2="6" y2="8" />
-    <line x1="10" y1="8" x2="10" y2="8" />
-    <line x1="14" y1="8" x2="14" y2="8" />
-    <line x1="18" y1="8" x2="18" y2="8" />
-    <line x1="6" y1="12" x2="6" y2="12" />
-    <line x1="10" y1="12" x2="10" y2="12" />
-    <line x1="14" y1="12" x2="14" y2="12" />
-    <line x1="18" y1="12" x2="18" y2="12" />
-    <line x1="7" y1="16" x2="17" y2="16" />
-  </svg>
-)
 
 // Keys before the numpad (Ctrl toggle handled separately)
 const CONTROL_KEYS_LEFT: ControlKey[] = [
@@ -99,9 +67,11 @@ const CONTROL_KEYS_LEFT: ControlKey[] = [
 
 // Keys after the d-pad
 const CONTROL_KEYS_RIGHT: ControlKey[] = [
-  { label: BackspaceIcon, key: '\x17', ariaLabel: 'Delete word' }, // Ctrl+W: delete word backward
-  { label: <CornerDownLeftIcon width={18} height={18} />, key: '\r', grow: true, className: 'bg-accent/20 text-accent border-accent/40', ariaLabel: 'Enter' },
+  { label: <DeleteIcon width={20} height={20} />, key: '\x17', ariaLabel: 'Delete word' }, // Ctrl+W: delete word backward
+  { label: <CornerDownLeftIcon width={20} height={20} />, key: '\r', ariaLabel: 'Enter' },
 ]
+
+const ENTER_SPAN: Record<number, string> = { 2: 'col-span-2', 3: 'col-span-3', 4: 'col-span-4' }
 
 function triggerHaptic() {
   if ('vibrate' in navigator) {
@@ -443,6 +413,10 @@ export default function TerminalControls({
     }
   }
 
+  // On phones Enter closes the second row and takes what the other keys leave of it.
+  const secondRowKeys = 2 + (onUploadFiles ? 1 : 0) + (onSelectText ? 1 : 0)
+  const enterKeyClass = `order-last md:order-none md:col-span-1 !border-accent text-accent ${ENTER_SPAN[6 - secondRowKeys]}`
+
   // Only show session row if there are multiple sessions and not hidden
   const showSessionRow = sessions.length > 1 && !hideSessionSwitcher
 
@@ -502,26 +476,16 @@ export default function TerminalControls({
           </div>
         </div>
       )}
-      {/* Terminal shortcut tray: keys share the row width so every key stays on
-          screen; it only scrolls on screens too narrow for 26px keys. */}
-      <div className="mobile-scroll-x grid grid-flow-col auto-cols-[minmax(26px,1fr)] items-center gap-[4px] overflow-x-auto scrollbar-none" data-testid="terminal-shortcuts">
+      {/* On tablets the keys share the row width, and it only scrolls where they would
+          get narrower than 26px. */}
+      <div
+        className="mobile-scroll-x scrollbar-none grid grid-cols-6 items-center gap-[6px] overflow-x-auto md:grid-flow-col md:auto-cols-[minmax(26px,1fr)] md:grid-cols-none md:gap-[4px]"
+        data-testid="terminal-shortcuts"
+      >
         {/* Ctrl toggle */}
         <button
           type="button"
-          className={`
-            terminal-key
-            flex items-center justify-center
-            h-[44px] w-full min-w-0 p-0
-            text-sm font-medium
-            rounded-md
-            active:scale-95
-            transition-transform duration-75
-            select-none touch-manipulation
-            ${ctrlActive
-              ? 'bg-accent/20 text-accent border border-accent/40'
-              : 'bg-surface border border-border text-secondary'}
-            ${disabled ? 'opacity-50' : ''}
-          `}
+          className={`${TERMINAL_KEY_CLASS} ${ctrlActive ? '!border-accent/40 !bg-accent/20 text-accent' : 'text-secondary'} ${disabled ? 'opacity-50' : ''}`}
           onMouseDown={(e) => e.preventDefault()}
           onTouchStart={handleTouchAction(handleCtrlToggle)}
           onClick={handleClickAction(handleCtrlToggle)}
@@ -534,19 +498,7 @@ export default function TerminalControls({
           <button
             key={`left-${i}`}
             type="button"
-            className={`
-              terminal-key
-              flex items-center justify-center
-              h-[44px] w-full min-w-0 p-0
-              text-sm font-medium
-              bg-surface border border-border rounded-md
-              active:bg-hover active:scale-95
-              transition-transform duration-75
-              select-none touch-manipulation
-              ${control.grow ? 'flex-1' : ''}
-              ${control.className ?? 'text-secondary'}
-              ${disabled ? 'opacity-50' : ''}
-            `}
+            className={`${TERMINAL_KEY_CLASS} text-secondary ${disabled ? 'opacity-50' : ''}`}
             onMouseDown={(e) => e.preventDefault()}
             onTouchStart={handleTouchAction(() => handlePress(control.key))}
             onClick={handleClickAction(() => handlePress(control.key))}
@@ -578,19 +530,7 @@ export default function TerminalControls({
             key={`right-${i}`}
             type="button"
             aria-label={control.ariaLabel === 'Delete word' ? t('terminal.deleteWord') : t('terminal.enter')}
-            className={`
-              terminal-key
-              flex items-center justify-center
-              h-[44px] w-full min-w-0 p-0
-              text-sm font-medium
-              bg-surface border border-border rounded-md
-              active:bg-hover active:scale-95
-              transition-transform duration-75
-              select-none touch-manipulation
-              ${control.grow ? 'flex-1' : ''}
-              ${control.className ?? 'text-secondary'}
-              ${disabled ? 'opacity-50' : ''}
-            `}
+            className={`${TERMINAL_KEY_CLASS} ${control.key === '\r' ? enterKeyClass : 'text-secondary'} ${disabled ? 'opacity-50' : ''}`}
             onMouseDown={(e) => e.preventDefault()}
             onTouchStart={handleTouchAction(() => handlePress(control.key))}
             onClick={handleClickAction(() => handlePress(control.key))}
@@ -606,18 +546,7 @@ export default function TerminalControls({
             data-allow-native-touch="true"
             aria-label="上传图片或文件"
             title="上传图片或文件"
-            className={`
-              terminal-key
-              flex items-center justify-center
-              h-[44px] w-full min-w-0 p-0
-              text-sm font-medium
-              bg-surface border border-border rounded-md
-              active:bg-hover active:scale-95
-              transition-transform duration-75
-              select-none touch-manipulation cursor-pointer
-              ${isUploadingFiles ? 'border-accent/50 bg-accent/15 text-accent animate-pulse' : 'text-secondary'}
-              ${disabled || isUploadingFiles ? 'opacity-50 pointer-events-none' : ''}
-            `}
+            className={`${TERMINAL_KEY_CLASS} cursor-pointer ${isUploadingFiles ? '!border-accent/50 !bg-accent/15 animate-pulse text-accent' : 'text-secondary'} ${disabled || isUploadingFiles ? 'pointer-events-none opacity-50' : ''}`}
           >
             <input
               type="file"
@@ -637,48 +566,27 @@ export default function TerminalControls({
                 })
               }}
             />
-            <Attachment01Icon className="h-[18px] w-[18px]" />
+            <Attachment01Icon width={20} height={20} />
           </label>
         )}
         {/* Paste button */}
         <button
           type="button"
           aria-label={t('terminal.paste')}
-          className={`
-            terminal-key
-            flex items-center justify-center
-            h-[44px] w-full min-w-0 p-0
-            text-sm font-medium
-            bg-surface border border-border rounded-md
-            active:bg-hover active:scale-95
-            transition-transform duration-75
-            select-none touch-manipulation
-            text-secondary
-            ${disabled ? 'opacity-50' : ''}
-          `}
+          className={`${TERMINAL_KEY_CLASS} text-secondary ${disabled ? 'opacity-50' : ''}`}
           onMouseDown={(e) => e.preventDefault()}
           onTouchStart={handleTouchAction(() => { void handlePasteButtonClick() })}
           onClick={handleClickAction(() => { void handlePasteButtonClick() })}
           disabled={disabled}
         >
-          {PasteIcon}
+          <ClipboardIcon width={20} height={20} />
         </button>
         {/* Select text button - open a selectable text view for copying */}
         {onSelectText && (
           <button
             type="button"
             aria-label={t('terminal.selectText')}
-            className={`
-              terminal-key
-              flex items-center justify-center
-              h-[44px] w-full min-w-0 p-0
-              text-sm font-medium
-              bg-surface border border-border rounded-md
-              active:bg-hover active:scale-95
-              transition-transform duration-75
-              select-none touch-manipulation
-              text-secondary
-            `}
+            className={`${TERMINAL_KEY_CLASS} text-secondary`}
             onMouseDown={(e) => e.preventDefault()}
             onTouchStart={(e) => {
               e.preventDefault()
@@ -691,31 +599,20 @@ export default function TerminalControls({
               handleSelectText()
             }}
           >
-            {SelectTextIcon}
+            <TextInputIcon width={20} height={20} />
           </button>
         )}
         {/* Keyboard button - enter text mode (exit copy-mode and show keyboard) */}
         <button
           type="button"
           aria-label={t('terminal.showKeyboard')}
-          className={`
-            terminal-key
-            flex items-center justify-center
-            h-[44px] w-full min-w-0 p-0
-            text-sm font-medium
-            bg-surface border border-border rounded-md
-            active:bg-hover active:scale-95
-            transition-transform duration-75
-            select-none touch-manipulation
-            text-secondary
-            ${disabled ? 'opacity-50' : ''}
-          `}
+          className={`${TERMINAL_KEY_CLASS} text-secondary ${disabled ? 'opacity-50' : ''}`}
           onMouseDown={(e) => e.preventDefault()}
           onTouchStart={handleTouchAction(handleKeyboardPress)}
           onClick={handleClickAction(handleKeyboardPress)}
           disabled={disabled}
         >
-          {KeyboardIcon}
+          <Keyboard01Icon width={20} height={20} />
         </button>
       </div>
 

@@ -1,26 +1,25 @@
 /**
- * PortsPanel.tsx - Forwarded and auto-detected local ports, as the sidebar's
- * ports panel on desktop and as a dialog on phones.
+ * PortsPanel.tsx - The sidebar's ports panel: forwarded and auto-detected local ports.
  */
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { Globe01Icon, PlusIcon, RefreshCw01Icon, XCloseIcon } from '@untitledui-icons/react/line'
+import { useEffect, useState, type FormEvent } from 'react'
+import { Globe01Icon, PlusIcon, RefreshCw01Icon } from '@untitledui-icons/react/line'
 import { PORT_LABEL_MAX_LENGTH, isValidPort, type PortEntry } from '@shared/portForward'
 import { useAppTranslation } from '../i18n/useAppTranslation'
+import { useIsMobileLayout } from '../hooks/useMobileLayout'
 import { fetchPorts, savePortRule } from '../lib/portForwardApi'
 import { usePortForwardStore } from '../stores/portForwardStore'
 import { PanelHeader, PanelIconButton } from './PanelHeader'
+import PhonePortRow from './phone/PhonePortRow'
 import PortRow from './PortRow'
 
 interface PortsContentProps {
   canEmbedPreview: boolean
-  /** Starts with the sidebar's title row, which then holds the refresh button. */
-  withHeader?: boolean
   onSelectSession?: (sessionId: string) => void
-  onAfterOpen?: () => void
 }
 
-export function PortsPanelContent({ canEmbedPreview, withHeader = false, onSelectSession, onAfterOpen }: PortsContentProps) {
+export function PortsPanelContent({ canEmbedPreview, onSelectSession }: PortsContentProps) {
   const { t } = useAppTranslation()
+  const isPhone = useIsMobileLayout()
   const ports = usePortForwardStore((state) => state.ports)
   const config = usePortForwardStore((state) => state.config)
   const hasLoaded = usePortForwardStore((state) => state.hasLoaded)
@@ -92,41 +91,37 @@ export function PortsPanelContent({ canEmbedPreview, withHeader = false, onSelec
   const section = (title: string, entries: PortEntry[]) =>
     entries.length > 0 && (
       <section>
-        <div className="flex h-7 items-center justify-between border-b border-border bg-surface px-3 text-xs font-medium text-secondary md:h-[28px] md:text-[12px] md:px-[16px]">
+        <div className="flex h-[32px] items-center justify-between bg-surface px-[16px] text-[13px] font-medium text-secondary md:h-[28px] md:border-b md:border-border md:text-[12px]">
           <span>{title}</span>
-          <span className="font-mono text-[11px] tabular-nums text-muted">{entries.length}</span>
+          <span className="font-mono text-[12px] tabular-nums text-muted md:text-[11px]">{entries.length}</span>
         </div>
-        {entries.map((entry) => (
-          <PortRow
-            key={entry.port}
-            entry={entry}
-            canEmbedPreview={canEmbedPreview}
-            onSelectSession={onSelectSession}
-            onAfterOpen={onAfterOpen}
-          />
-        ))}
+        {entries.map((entry) =>
+          isPhone ? (
+            <PhonePortRow key={entry.port} entry={entry} onSelectSession={onSelectSession} />
+          ) : (
+            <PortRow key={entry.port} entry={entry} canEmbedPreview={canEmbedPreview} onSelectSession={onSelectSession} />
+          )
+        )}
       </section>
     )
 
   return (
     <div className="flex h-full flex-col bg-sidebar text-primary" data-testid="ports-panel">
-      {withHeader && (
-        <PanelHeader title={t('ports.title')}>
-          <PanelIconButton
-            icon={RefreshCw01Icon}
-            label={t('ports.refresh')}
-            onClick={() => void loadPorts(true)}
-            disabled={refreshing}
-            spinning={refreshing}
-            testId="ports-refresh"
-          />
-        </PanelHeader>
-      )}
+      <PanelHeader title={t('ports.title')}>
+        <PanelIconButton
+          icon={RefreshCw01Icon}
+          label={t('ports.refresh')}
+          onClick={() => void loadPorts(true)}
+          disabled={refreshing}
+          spinning={refreshing}
+          testId="ports-refresh"
+        />
+      </PanelHeader>
       <form
         onSubmit={(e) => void handleAdd(e)}
-        className="shrink-0 space-y-1.5 border-b border-border p-2.5 md:px-[12px]"
+        className="shrink-0 space-y-1.5 px-[12px] py-[10px] md:border-b md:border-border md:py-2.5"
       >
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-[8px] md:gap-1.5">
           <input
             type="text"
             inputMode="numeric"
@@ -138,7 +133,7 @@ export function PortsPanelContent({ canEmbedPreview, withHeader = false, onSelec
             placeholder={t('ports.portPlaceholder')}
             aria-label={t('ports.portPlaceholder')}
             data-testid="ports-add-input"
-            className="h-10 w-24 shrink-0 rounded-md border border-border bg-base px-2.5 py-1 font-mono text-sm text-primary placeholder:text-muted focus:border-secondary focus:outline-none md:h-[28px] md:w-[72px] md:rounded-[4px] md:px-[8px] md:text-[12px]"
+            className="h-[44px] w-[72px] shrink-0 rounded-[6px] border border-border bg-base px-[12px] font-mono text-[14px] text-primary placeholder:text-muted focus:border-secondary focus:outline-none md:h-[28px] md:rounded-[4px] md:px-[8px] md:text-[12px]"
           />
           <input
             type="text"
@@ -147,34 +142,21 @@ export function PortsPanelContent({ canEmbedPreview, withHeader = false, onSelec
             onChange={(e) => setLabelInput(e.target.value)}
             placeholder={t('ports.labelPlaceholder')}
             aria-label={t('ports.labelPlaceholder')}
-            className="h-10 min-w-0 flex-1 rounded-md border border-border bg-base px-2.5 py-1 text-sm text-primary placeholder:text-muted focus:border-secondary focus:outline-none md:h-[28px] md:rounded-[4px] md:px-[8px] md:text-[12px]"
+            className="h-[44px] min-w-0 flex-1 rounded-[6px] border border-border bg-base px-[12px] text-[14px] text-primary placeholder:text-muted focus:border-secondary focus:outline-none md:h-[28px] md:rounded-[4px] md:px-[8px] md:text-[12px]"
           />
           <button
             type="submit"
             disabled={submitting || !portInput.trim()}
             data-testid="ports-add-submit"
-            className="flex h-10 min-w-[40px] shrink-0 items-center justify-center rounded-md bg-accent px-3 text-sm font-medium text-accent-foreground hover:bg-accent/90 disabled:opacity-40 md:size-[28px] md:min-w-0 md:rounded-[4px] md:px-0"
+            className="flex size-[44px] shrink-0 items-center justify-center rounded-[6px] bg-accent text-accent-foreground hover:bg-accent/90 disabled:opacity-40 md:size-[28px] md:rounded-[4px]"
             title={t('ports.forward')}
             aria-label={t('ports.forward')}
           >
-            <PlusIcon className="h-4 w-4 md:h-[14px] md:w-[14px]" />
+            <PlusIcon className="size-[20px] md:size-[14px]" />
           </button>
-          {!withHeader && (
-            <button
-              type="button"
-              disabled={refreshing}
-              onClick={() => void loadPorts(true)}
-              data-testid="ports-refresh"
-              title={t('ports.refresh')}
-              aria-label={t('ports.refresh')}
-              className="flex size-10 shrink-0 items-center justify-center rounded-md border border-border text-secondary hover:bg-hover hover:text-primary disabled:opacity-40"
-            >
-              <RefreshCw01Icon className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
-            </button>
-          )}
         </div>
         {validationError && (
-          <p className="text-[11px] text-danger" role="alert">
+          <p className="text-[13px] text-danger md:text-[11px]" role="alert">
             {validationError}
           </p>
         )}
@@ -218,69 +200,6 @@ export function PortsPanelContent({ canEmbedPreview, withHeader = false, onSelec
             </button>
           </div>
         )}
-      </div>
-    </div>
-  )
-}
-
-/** Centered modal dialog for phones. */
-export function PortsModal({
-  isOpen,
-  onClose,
-}: {
-  isOpen: boolean
-  onClose: () => void
-}) {
-  const { t } = useAppTranslation()
-  const closeButtonRef = useRef<HTMLButtonElement>(null)
-
-  useEffect(() => {
-    if (!isOpen) return
-    const previousFocus = document.activeElement as HTMLElement | null
-    closeButtonRef.current?.focus()
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      window.removeEventListener('keydown', onKeyDown)
-      previousFocus?.focus()
-    }
-  }, [isOpen, onClose])
-
-  if (!isOpen) return null
-
-  return (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label={t('ports.title')}
-      data-testid="ports-modal"
-      onClick={onClose}
-    >
-      <div
-        className="flex h-[75vh] max-h-[600px] w-full max-w-md flex-col overflow-hidden rounded-lg border border-border bg-sidebar shadow-xl"
-        onClick={(event) => event.stopPropagation()}
-      >
-        <div className="flex shrink-0 items-center justify-between border-b border-border px-3 py-2.5">
-          <div className="flex items-center gap-2">
-            <Globe01Icon className="h-4 w-4 text-accent" />
-            <h2 className="text-sm font-semibold text-primary">{t('ports.title')}</h2>
-          </div>
-          <button
-            ref={closeButtonRef}
-            type="button"
-            onClick={onClose}
-            aria-label={t('common.close')}
-            className="flex h-7 w-7 items-center justify-center rounded text-muted hover:bg-hover hover:text-primary"
-          >
-            <XCloseIcon className="h-4 w-4" />
-          </button>
-        </div>
-        <div className="min-h-0 flex-1">
-          <PortsPanelContent canEmbedPreview={false} onAfterOpen={onClose} />
-        </div>
       </div>
     </div>
   )

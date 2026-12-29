@@ -1,6 +1,6 @@
 /**
- * useBoardSummary.ts - How many sessions and chats are in each state, and the
- * next one that is waiting for the user.
+ * useBoardSummary.ts - How many sessions and chats are in each state, and which
+ * are waiting for the user out of sight.
  */
 import type { Session } from '@shared/types'
 import { getChatBoardColumn, groupSessionsByColumn, type BoardColumn } from '../lib/sessionBoard'
@@ -18,6 +18,8 @@ export interface AttentionTarget {
 export interface BoardSummary {
   counts: Record<BoardColumn, number>
   nextTarget: AttentionTarget | null
+  /** Sessions and chats waiting for the user other than the one on screen. */
+  waitingElsewhere: number
 }
 
 export function useBoardSummary(sessions: Session[], selectedSessionId: string | null): BoardSummary {
@@ -36,7 +38,9 @@ export function useBoardSummary(sessions: Session[], selectedSessionId: string |
     review: groups.review.length,
     idle: groups.idle.length,
   }
-  const nextSession = groups.attention.find((session) => session.id !== selectedSessionId && session.id !== shownTerminalId)
+  const waitingSessions = groups.attention.filter((session) => session.id !== selectedSessionId && session.id !== shownTerminalId)
+  const nextSession = waitingSessions[0]
+  let waitingElsewhere = waitingSessions.length
   let nextTarget: AttentionTarget | null = nextSession
     ? { kind: 'session', id: nextSession.id, name: getSessionDisplayName(nextSession) }
     : null
@@ -46,9 +50,10 @@ export function useBoardSummary(sessions: Session[], selectedSessionId: string |
     if (chat.archived) continue
     const column = getChatBoardColumn(chat, liveTurns[chat.id], unreadChats.has(chat.id))
     counts[column] += 1
-    if (column === 'attention' && !nextTarget && chat.id !== selectedChatId) {
-      nextTarget = { kind: 'chat', id: chat.id, name: chat.title }
+    if (column === 'attention' && chat.id !== selectedChatId) {
+      waitingElsewhere += 1
+      nextTarget ??= { kind: 'chat', id: chat.id, name: chat.title }
     }
   }
-  return { counts, nextTarget }
+  return { counts, nextTarget, waitingElsewhere }
 }

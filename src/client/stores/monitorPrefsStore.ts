@@ -3,8 +3,9 @@
  * hosts and metrics the status bar shows, and what the monitor panel has open.
  */
 import { create } from 'zustand'
-import { persist } from 'zustand/middleware'
+import { createJSONStorage, persist } from 'zustand/middleware'
 import type { GpuMode, MetricKey } from '../lib/hostMetricKeys'
+import { safeStorage } from '../utils/storage'
 
 export const MAX_PINNED_HOSTS = 2
 export const MAX_METRICS_PER_HOST = 4
@@ -80,6 +81,7 @@ export const useMonitorPrefsStore = create<MonitorPrefsState>()(
     }),
     {
       name: 'agentboard-monitor-prefs',
+      storage: createJSONStorage(() => safeStorage),
       version: 1,
       // Before v1 the monitor sat in the top bar and had density, position and
       // histogram options, and could draw one bar per GPU.

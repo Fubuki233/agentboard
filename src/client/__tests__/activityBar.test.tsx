@@ -1,11 +1,12 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from 'bun:test'
+import type { ComponentProps } from 'react'
 import TestRenderer, { act, type ReactTestInstance } from 'react-test-renderer'
 import type { MonitorHostState, SystemMetrics } from '@shared/types'
 
 await import('../i18n/index')
 const { default: i18n } = await import('i18next')
 const { default: ActivityBar } = await import('../components/ActivityBar')
-const { useWorkspaceStore, SIDEBAR_VIEWS } = await import('../stores/workspaceStore')
+const { SIDEBAR_VIEWS } = await import('../stores/workspaceStore')
 const { useThemeStore } = await import('../stores/themeStore')
 const { useHostMetricsStore } = await import('../stores/hostMetricsStore')
 
@@ -21,7 +22,6 @@ const initialTheme = useThemeStore.getState().theme
 const mounted: TestRenderer.ReactTestRenderer[] = []
 
 function reset() {
-  useWorkspaceStore.setState({ sidebarView: 'sessions', sidebarCollapsed: false, bottomTerminalOpen: false })
   useHostMetricsStore.setState({ hosts: [], metrics: {}, samples: {} })
   useThemeStore.setState({ theme: 'dark' })
 }
@@ -38,15 +38,18 @@ afterAll(() => {
   useThemeStore.setState({ theme: initialTheme })
 })
 
-function render(props: { attentionCount?: number; onToggleTerminal?: () => void; onOpenSettings?: () => void } = {}) {
+function render(props: Partial<ComponentProps<typeof ActivityBar>> = {}) {
   let renderer!: TestRenderer.ReactTestRenderer
   act(() => {
     renderer = TestRenderer.create(
       <ActivityBar
-        attentionCount={props.attentionCount ?? 0}
-        onToggleTerminal={props.onToggleTerminal}
-        onOpenSettings={props.onOpenSettings ?? (() => {})}
+        openView="sessions"
+        onSelectView={() => {}}
+        terminalOpen={false}
+        attentionCount={0}
+        onOpenSettings={() => {}}
         account={{ connectionStatus: 'connected', userName: 'operator', tailscaleIp: null }}
+        {...props}
       />
     )
   })
@@ -61,13 +64,13 @@ const pressed = (root: ReactTestInstance) =>
   SIDEBAR_VIEWS.map((view) => find(root, `activity-${view}`)[0]!.props['aria-pressed'])
 
 describe('ActivityBar', () => {
-  test('aria-pressed follows the open view and is false for all when collapsed', () => {
-    const root = render()
-    expect(pressed(root)).toEqual([true, false, false, false])
-    act(() => find(root, 'activity-ports')[0]!.props.onClick())
+  test('aria-pressed follows openView and a click reports the view', () => {
+    const onSelectView = mock((_view: string) => {})
+    const root = render({ openView: 'ports', onSelectView })
     expect(pressed(root)).toEqual([false, false, true, false])
-    act(() => find(root, 'activity-ports')[0]!.props.onClick())
-    expect(pressed(root)).toEqual([false, false, false, false])
+    act(() => find(root, 'activity-files')[0]!.props.onClick())
+    expect(onSelectView).toHaveBeenCalledWith('files')
+    expect(pressed(render({ openView: null }))).toEqual([false, false, false, false])
   })
 
   test('the attention badge shows the count and is absent at 0', () => {

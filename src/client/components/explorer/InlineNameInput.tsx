@@ -46,7 +46,7 @@ export function InlineNameInput({ initial, kind, siblings, onCommit, onCancel, o
         aria-invalid={problem === 'invalid' || problem === 'exists'}
         spellCheck={false}
         maxLength={255}
-        className={`h-[20px] w-full rounded-none border bg-elevated px-1 text-[13px] text-primary outline-none ${
+        className={`h-[34px] w-full rounded-none border bg-elevated px-1 text-[14px] md:h-[20px] md:text-[13px] text-primary outline-none ${
           problem === 'invalid' || problem === 'exists' ? 'border-danger' : 'border-accent'
         }`}
         onChange={(event) => {

@@ -23,9 +23,9 @@ export default function MonitorPanel() {
   if (subPage) {
     return (
       <div className="flex h-full flex-col" data-testid="monitor-panel">
-        <header className="flex h-[34px] shrink-0 items-center gap-[4px] border-b border-border px-[8px]">
+        <header className="flex h-[48px] shrink-0 items-center gap-[4px] border-b border-border px-[4px] md:h-[34px] md:px-[8px]">
           <PanelIconButton icon={ArrowLeftIcon} label={t('workspace.monitor.back')} onClick={() => setSubPage(null)} testId="monitor-back" />
-          <h2 className="min-w-0 flex-1 truncate text-[13px] font-medium text-primary">
+          <h2 className="min-w-0 flex-1 truncate text-[16px] font-medium text-primary md:text-[13px]">
             {subPage === 'hosts' ? t('workspace.monitor.manageHosts') : t('workspace.monitor.settings')}
           </h2>
         </header>
