@@ -456,13 +456,20 @@
       console.error(payload.error);
       return;
     }
-    const data = toUint8Array(payload.buffer);
-    if (data?.length) {
-      PDFViewerApplication.open(data);
-      return;
-    }
-    if (payload.path) {
-      PDFViewerApplication.open(payload.path);
+    const openNow = () => {
+      const data = toUint8Array(payload.buffer);
+      if (data?.length) {
+        PDFViewerApplication.open(data);
+        return;
+      }
+      if (payload.path) {
+        PDFViewerApplication.open(payload.path);
+      }
+    };
+    if (PDFViewerApplication.initialized) {
+      openNow();
+    } else {
+      PDFViewerApplication.initializedPromise.then(openNow);
     }
   }
 
@@ -482,8 +489,8 @@
         PDFViewerApplication.eventBus.off('documentloaded', optsOnLoad)
       }
       PDFViewerApplication.eventBus.on('documentloaded', optsOnLoad)
+      vscodeEvent.on("open", openPdfDocument)
+      vscodeEvent.emit("init")
     })
-    vscodeEvent.on("open", openPdfDocument)
-    vscodeEvent.emit("init")
   }, { once: true });
 }());

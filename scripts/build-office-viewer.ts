@@ -41,6 +41,16 @@ export function patchPdfViewerHtml(html: string): string {
   )
 }
 
+export function patchPdfMainJs(source: string): string {
+  // Wait for PDFViewerApplication.initializedPromise before emitting "init" so fast
+  // same-origin postMessage replies never call PDFViewerApplication.open() before
+  // pdfViewer is initialized.
+  return source.replace(
+    /(\s*PDFViewerApplication\.eventBus\.on\('documentloaded', optsOnLoad\)\r?\n\s*)\}\)\r?\n\s*vscodeEvent\.on\("open", openPdfDocument\)\r?\n\s*vscodeEvent\.emit\("init"\)/,
+    '$1  vscodeEvent.on("open", openPdfDocument)\n      vscodeEvent.emit("init")\n    })'
+  )
+}
+
 async function main() {
   const sourceArg = process.argv[2]
   const tempRoot = sourceArg ? null : await fs.mkdtemp(path.join(os.tmpdir(), 'agentboard-vscode-office-'))
@@ -82,6 +92,10 @@ async function main() {
     const pdfHtmlPath = path.join(outputDir, 'pdf', 'viewer.html')
     const rawPdfHtml = await fs.readFile(pdfHtmlPath, 'utf8')
     await fs.writeFile(pdfHtmlPath, patchPdfViewerHtml(rawPdfHtml), 'utf8')
+
+    const pdfMainPath = path.join(outputDir, 'pdf', 'main.js')
+    const rawPdfMain = await fs.readFile(pdfMainPath, 'utf8')
+    await fs.writeFile(pdfMainPath, patchPdfMainJs(rawPdfMain), 'utf8')
 
     console.log(`Built public/office-viewer from ${PINNED_COMMIT}`)
   } finally {
