@@ -7,6 +7,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   ActivityIcon,
+  CheckSquareIcon,
   ChevronDownIcon,
   ChevronRightIcon,
   ChevronUpIcon,
@@ -20,6 +21,7 @@ import {
 import type { ChatBackgroundTask, ChatBackgroundTaskKind, ChatBackgroundTaskStatus } from '@shared/acp'
 import { fetchChatTaskOutputApi, type BackgroundTaskOutputResponse } from '../../lib/chatApi'
 import { formatElapsedDuration, getTaskElapsedMs } from '../../utils/time'
+import SharedTaskBoard from './SharedTaskBoard'
 
 export interface ChatBackgroundTasksBarProps {
   chatId: string
@@ -102,6 +104,7 @@ export default function ChatBackgroundTasksBar({
 }: ChatBackgroundTasksBarProps) {
   const [collapsed, setCollapsed] = useState(false)
   const [showEnded, setShowEnded] = useState(false)
+  const [showTaskBoard, setShowTaskBoard] = useState(false)
   const [inspectTaskId, setInspectTaskId] = useState<string | null>(null)
   const [outputState, setOutputState] = useState<BackgroundTaskOutputResponse | null>(null)
   const [loadingOutput, setLoadingOutput] = useState(false)
@@ -268,6 +271,22 @@ export default function ChatBackgroundTasksBar({
             </button>
 
             <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setCollapsed(false)
+                  setShowTaskBoard((v) => !v)
+                }}
+                data-testid="bg-tasks-board-toggle"
+                className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[11px] transition-colors ${
+                  showTaskBoard
+                    ? 'bg-hover font-medium text-primary'
+                    : 'text-muted hover:bg-hover hover:text-primary'
+                }`}
+              >
+                <CheckSquareIcon className="h-3 w-3" aria-hidden="true" />
+                <span>共享任务板</span>
+              </button>
               {!collapsed && runningTasks.length > 0 && endedTasks.length > 0 && (
                 <button
                   type="button"
@@ -359,6 +378,10 @@ export default function ChatBackgroundTasksBar({
                 )
               })}
             </div>
+          )}
+
+          {!collapsed && showTaskBoard && (
+            <SharedTaskBoard chatId={chatId} systemUser={systemUser} />
           )}
         </div>
       </div>

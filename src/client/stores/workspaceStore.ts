@@ -11,7 +11,7 @@ import { MAX_PANES, keepPanes, terminalPaneCount } from '../lib/filePanels'
 export type WorkspaceView = 'board' | 'terminal'
 
 /** What the sidebar beside the activity bar shows. */
-export const SIDEBAR_VIEWS = ['sessions', 'files', 'ports', 'monitor'] as const
+export const SIDEBAR_VIEWS = ['sessions', 'files', 'ports', 'monitor', 'automations'] as const
 export type SidebarView = (typeof SIDEBAR_VIEWS)[number]
 
 export { MAX_PANES }

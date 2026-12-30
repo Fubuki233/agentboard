@@ -67,10 +67,10 @@ describe('ActivityBar', () => {
   test('aria-pressed follows openView and a click reports the view', () => {
     const onSelectView = mock((_view: string) => {})
     const root = render({ openView: 'ports', onSelectView })
-    expect(pressed(root)).toEqual([false, false, true, false])
+    expect(pressed(root)).toEqual([false, false, true, false, false])
     act(() => find(root, 'activity-files')[0]!.props.onClick())
     expect(onSelectView).toHaveBeenCalledWith('files')
-    expect(pressed(render({ openView: null }))).toEqual([false, false, false, false])
+    expect(pressed(render({ openView: null }))).toEqual([false, false, false, false, false])
   })
 
   test('the attention badge shows the count and is absent at 0', () => {

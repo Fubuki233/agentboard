@@ -5,8 +5,10 @@
 import { Hono, type Context } from 'hono'
 import type { ChatAttachment } from '../../shared/acp'
 import { AcpAgentError } from './process'
+import { AutomationError } from './automations'
 import { progressRoot, readProgressJobs } from './progressJobs'
 import { readQuestionAnswers } from './questions'
+import { SharedTaskError, isSharedTaskStatus } from './sharedTasks'
 import type { AcpChatService } from './service'
 
 const DEFAULT_DETAIL_MESSAGE_LIMIT = 30
@@ -64,6 +66,136 @@ export function createAcpRoutes(deps: AcpRoutesDeps): Hono {
     const systemUser = getUser(c.req.query('systemUser'))
     if (!systemUser) return c.json({ error: 'System user is not allowed.' }, 403)
     return c.json(deps.chatService.getRuntimeStatus())
+  })
+
+  app.get('/acp/automations', (c) => {
+    const systemUser = getUser(c.req.query('systemUser'))
+    if (!systemUser) return c.json({ error: 'System user is not allowed.' }, 403)
+    return c.json({ automations: deps.chatService.listAutomations(systemUser) })
+  })
+
+  app.post('/acp/automations', async (c) => {
+    let body: Record<string, unknown>
+    try {
+      body = (await c.req.json()) as Record<string, unknown>
+    } catch {
+      return c.json({ error: 'Invalid JSON body.' }, 400)
+    }
+    const systemUser = getBodyOrQueryUser(body.systemUser, c)
+    if (!systemUser) return c.json({ error: 'System user is not allowed.' }, 403)
+    try {
+      const automation = deps.chatService.createAutomation({
+        systemUser,
+        slot: typeof body.slot === 'string' && body.slot.trim() ? body.slot.trim() : null,
+        name: typeof body.name === 'string' ? body.name : '',
+        prompt: typeof body.prompt === 'string' ? body.prompt : '',
+        enabled: typeof body.enabled === 'boolean' ? body.enabled : true,
+        scheduleKind:
+          body.scheduleKind === 'once' || body.scheduleKind === 'interval'
+            ? body.scheduleKind
+            : 'cron',
+        cronExpression: typeof body.cronExpression === 'string' ? body.cronExpression : null,
+        runAt: typeof body.runAt === 'string' ? body.runAt : null,
+        intervalSeconds:
+          typeof body.intervalSeconds === 'number' ? body.intervalSeconds : null,
+        timezone: typeof body.timezone === 'string' ? body.timezone : null,
+        targetMode: body.targetMode === 'existing_chat' ? 'existing_chat' : 'new_chat',
+        targetChatId: typeof body.targetChatId === 'string' ? body.targetChatId : null,
+        agentId: typeof body.agentId === 'string' && body.agentId.trim() ? body.agentId.trim() : 'agy',
+        cwd:
+          typeof body.cwd === 'string' && body.cwd.trim()
+            ? body.cwd.trim()
+            : deps.defaultCwd(systemUser),
+      })
+      return c.json({ automation }, 201)
+    } catch (err) {
+      if (err instanceof AutomationError) return c.json({ error: err.message }, err.status)
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 500)
+    }
+  })
+
+  app.patch('/acp/automations/:id', async (c) => {
+    let body: Record<string, unknown>
+    try {
+      body = (await c.req.json()) as Record<string, unknown>
+    } catch {
+      return c.json({ error: 'Invalid JSON body.' }, 400)
+    }
+    const systemUser = getBodyOrQueryUser(body.systemUser, c)
+    if (!systemUser) return c.json({ error: 'System user is not allowed.' }, 403)
+    try {
+      const updated = deps.chatService.updateAutomation(c.req.param('id'), systemUser, {
+        name: typeof body.name === 'string' ? body.name : undefined,
+        prompt: typeof body.prompt === 'string' ? body.prompt : undefined,
+        enabled: typeof body.enabled === 'boolean' ? body.enabled : undefined,
+        scheduleKind:
+          body.scheduleKind === 'cron' ||
+          body.scheduleKind === 'once' ||
+          body.scheduleKind === 'interval'
+            ? body.scheduleKind
+            : undefined,
+        cronExpression:
+          typeof body.cronExpression === 'string' || body.cronExpression === null
+            ? body.cronExpression
+            : undefined,
+        runAt:
+          typeof body.runAt === 'string' || body.runAt === null ? body.runAt : undefined,
+        intervalSeconds:
+          typeof body.intervalSeconds === 'number' || body.intervalSeconds === null
+            ? body.intervalSeconds
+            : undefined,
+        timezone:
+          typeof body.timezone === 'string' || body.timezone === null
+            ? body.timezone
+            : undefined,
+        targetMode:
+          body.targetMode === 'existing_chat' || body.targetMode === 'new_chat'
+            ? body.targetMode
+            : undefined,
+        targetChatId:
+          typeof body.targetChatId === 'string' || body.targetChatId === null
+            ? body.targetChatId
+            : undefined,
+        agentId: typeof body.agentId === 'string' ? body.agentId : undefined,
+        cwd: typeof body.cwd === 'string' ? body.cwd : undefined,
+      })
+      if (!updated) return c.json({ error: 'Automation not found.' }, 404)
+      return c.json({ automation: updated })
+    } catch (err) {
+      if (err instanceof AutomationError) return c.json({ error: err.message }, err.status)
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 500)
+    }
+  })
+
+  app.delete('/acp/automations/:id', (c) => {
+    const systemUser = getUser(c.req.query('systemUser'))
+    if (!systemUser) return c.json({ error: 'System user is not allowed.' }, 403)
+    const deleted = deps.chatService.deleteAutomation(c.req.param('id'), systemUser)
+    if (!deleted) return c.json({ error: 'Automation not found.' }, 404)
+    return c.json({ ok: true })
+  })
+
+  app.post('/acp/automations/:id/run', async (c) => {
+    let bodyUser: unknown
+    try {
+      const body = (await c.req.json()) as { systemUser?: unknown }
+      bodyUser = body.systemUser
+    } catch {
+      bodyUser = undefined
+    }
+    const systemUser = getBodyOrQueryUser(bodyUser, c)
+    if (!systemUser) return c.json({ error: 'System user is not allowed.' }, 403)
+    const result = await deps.chatService.runAutomationNow(c.req.param('id'), systemUser)
+    if (!result) return c.json({ error: 'Automation not found.' }, 404)
+    return c.json(result)
+  })
+
+  app.get('/acp/automations/:id/runs', (c) => {
+    const systemUser = getUser(c.req.query('systemUser'))
+    if (!systemUser) return c.json({ error: 'System user is not allowed.' }, 403)
+    const runs = deps.chatService.listAutomationRuns(c.req.param('id'), systemUser)
+    if (!runs) return c.json({ error: 'Automation not found.' }, 404)
+    return c.json({ runs })
   })
 
   app.get('/chats', (c) => {
@@ -250,6 +382,107 @@ export function createAcpRoutes(deps: AcpRoutesDeps): Hono {
     const snapshot = deps.chatService.getChatSnapshot(c.req.param('id'), systemUser)
     if (!snapshot) return c.json({ error: 'Chat not found.' }, 404)
     return jsonMaybeGzip(c, { snapshot })
+  })
+
+  app.get('/chats/:id/shared-tasks', (c) => {
+    const systemUser = getUser(c.req.query('systemUser'))
+    if (!systemUser) return c.json({ error: 'System user is not allowed.' }, 403)
+    const tasks = deps.chatService.listSharedTasks(c.req.param('id'), systemUser)
+    if (!tasks) return c.json({ error: 'Chat not found.' }, 404)
+    return c.json({ tasks })
+  })
+
+  app.post('/chats/:id/shared-tasks', async (c) => {
+    let body: Record<string, unknown>
+    try {
+      body = (await c.req.json()) as Record<string, unknown>
+    } catch {
+      return c.json({ error: 'Invalid JSON body.' }, 400)
+    }
+    const systemUser = getBodyOrQueryUser(body.systemUser, c)
+    if (!systemUser) return c.json({ error: 'System user is not allowed.' }, 403)
+    try {
+      const task = deps.chatService.createSharedTask(c.req.param('id'), systemUser, {
+        title: typeof body.title === 'string' ? body.title : '',
+        description: typeof body.description === 'string' ? body.description : undefined,
+        status: isSharedTaskStatus(body.status) ? body.status : undefined,
+        blockedBy: Array.isArray(body.blockedBy)
+          ? body.blockedBy.filter((v): v is string => typeof v === 'string')
+          : undefined,
+        owner: typeof body.owner === 'string' ? body.owner : undefined,
+        subagentTaskId: typeof body.subagentTaskId === 'string' ? body.subagentTaskId : undefined,
+        writeScopes: Array.isArray(body.writeScopes)
+          ? body.writeScopes.filter((v): v is string => typeof v === 'string')
+          : undefined,
+      })
+      if (!task) return c.json({ error: 'Chat not found.' }, 404)
+      return c.json({ task }, 201)
+    } catch (err) {
+      if (err instanceof SharedTaskError) return c.json({ error: err.message }, err.status)
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 500)
+    }
+  })
+
+  app.patch('/chats/:id/shared-tasks/:taskId', async (c) => {
+    let body: Record<string, unknown>
+    try {
+      body = (await c.req.json()) as Record<string, unknown>
+    } catch {
+      return c.json({ error: 'Invalid JSON body.' }, 400)
+    }
+    const systemUser = getBodyOrQueryUser(body.systemUser, c)
+    if (!systemUser) return c.json({ error: 'System user is not allowed.' }, 403)
+    try {
+      const task = deps.chatService.updateSharedTask(
+        c.req.param('id'),
+        c.req.param('taskId'),
+        systemUser,
+        {
+          title: typeof body.title === 'string' ? body.title : undefined,
+          description:
+            typeof body.description === 'string' || body.description === null
+              ? body.description
+              : undefined,
+          status: body.status !== undefined ? (body.status as never) : undefined,
+          blockedBy: Array.isArray(body.blockedBy)
+            ? body.blockedBy.filter((v): v is string => typeof v === 'string')
+            : undefined,
+          owner:
+            typeof body.owner === 'string' || body.owner === null ? body.owner : undefined,
+          subagentTaskId:
+            typeof body.subagentTaskId === 'string' || body.subagentTaskId === null
+              ? body.subagentTaskId
+              : undefined,
+          writeScopes: Array.isArray(body.writeScopes)
+            ? body.writeScopes.filter((v): v is string => typeof v === 'string')
+            : body.writeScopes === null
+              ? null
+              : undefined,
+          resultSummary:
+            typeof body.resultSummary === 'string' || body.resultSummary === null
+              ? body.resultSummary
+              : undefined,
+        }
+      )
+      if (!task) return c.json({ error: 'Chat not found.' }, 404)
+      return c.json({ task })
+    } catch (err) {
+      if (err instanceof SharedTaskError) return c.json({ error: err.message }, err.status)
+      return c.json({ error: err instanceof Error ? err.message : String(err) }, 500)
+    }
+  })
+
+  app.delete('/chats/:id/shared-tasks/:taskId', (c) => {
+    const systemUser = getUser(c.req.query('systemUser'))
+    if (!systemUser) return c.json({ error: 'System user is not allowed.' }, 403)
+    const deleted = deps.chatService.deleteSharedTask(
+      c.req.param('id'),
+      c.req.param('taskId'),
+      systemUser
+    )
+    if (deleted === null) return c.json({ error: 'Chat not found.' }, 404)
+    if (!deleted) return c.json({ error: 'Task not found.' }, 404)
+    return c.json({ ok: true })
   })
 
   app.patch('/chats/:id', async (c) => {

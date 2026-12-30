@@ -38,7 +38,17 @@ import {
 } from './backgroundTasks'
 import { AcpCliCommands } from './cliCommands'
 import { AcpAgentError, AcpProcess, type ActiveTurnRef, type LiveAcpSession } from './process'
+import {
+  AutomationScheduler,
+  type CreateAutomationInput,
+  type UpdateAutomationInput,
+} from './automations'
 import { ChatProjectionRegistry } from './projections'
+import {
+  SharedTaskStore,
+  type CreateSharedTaskInput,
+  type UpdateSharedTaskInput,
+} from './sharedTasks'
 import { buildSessionSnapshot } from './sessionSnapshot'
 import { flattenOptionChoices } from './options'
 import {
@@ -201,6 +211,10 @@ export class AcpChatService {
   readonly store: AcpChatStore
   /** Server-side incremental session projections (turn outline, deliverables, uncompacted diffs). */
   readonly projections: ChatProjectionRegistry
+  /** Cross-Agent shared task DAG store per chat/subagent tree. */
+  readonly sharedTasks: SharedTaskStore
+  /** Croner-powered scheduled automation manager & runner. */
+  readonly automations: AutomationScheduler
   /** Local CLI commands answered by the agent (/status, /cost, /login, /logout, /rewind). */
   readonly cli: AcpCliCommands = new AcpCliCommands(this)
   private readonly specs = new Map<string, AcpAgentSpec>()
@@ -244,6 +258,15 @@ export class AcpChatService {
   ) {
     this.store = new AcpChatStore(sqlite)
     this.projections = new ChatProjectionRegistry(this.store)
+    this.sharedTasks = new SharedTaskStore(sqlite)
+    this.automations = new AutomationScheduler(sqlite, {
+      hasOwnedChat: (chatId, systemUser) => {
+        const chat = this.store.getChat(chatId)
+        return Boolean(chat && chat.systemUser === systemUser)
+      },
+      createChat: (input) => this.createChat(input),
+      sendMessage: (chatId, systemUser, input) => this.sendMessage(chatId, systemUser, input),
+    })
     this.store.addObserver({
       onMessageAppended: (chatId, message) => this.projections.onMessageAppended(chatId, message),
       onChatInvalidated: (chatId) => this.projections.invalidate(chatId),
@@ -623,6 +646,63 @@ export class AcpChatService {
     const chat = this.store.getChat(chatId)
     if (!chat || chat.systemUser !== systemUser) return null
     return buildSessionSnapshot(this.store, this.projections, chat)
+  }
+
+  listSharedTasks(chatId: string, systemUser: string) {
+    const chat = this.store.getChat(chatId)
+    if (!chat || chat.systemUser !== systemUser) return null
+    return this.sharedTasks.listTasks(chatId)
+  }
+
+  createSharedTask(
+    chatId: string,
+    systemUser: string,
+    input: Omit<CreateSharedTaskInput, 'chatId'>
+  ) {
+    const chat = this.store.getChat(chatId)
+    if (!chat || chat.systemUser !== systemUser) return null
+    return this.sharedTasks.createTask({ ...input, chatId })
+  }
+
+  updateSharedTask(
+    chatId: string,
+    taskId: string,
+    systemUser: string,
+    patch: UpdateSharedTaskInput
+  ) {
+    const chat = this.store.getChat(chatId)
+    if (!chat || chat.systemUser !== systemUser) return null
+    return this.sharedTasks.updateTask(chatId, taskId, patch)
+  }
+
+  deleteSharedTask(chatId: string, taskId: string, systemUser: string): boolean | null {
+    const chat = this.store.getChat(chatId)
+    if (!chat || chat.systemUser !== systemUser) return null
+    return this.sharedTasks.deleteTask(chatId, taskId)
+  }
+
+  listAutomations(systemUser: string) {
+    return this.automations.listAutomations(systemUser)
+  }
+
+  createAutomation(input: CreateAutomationInput) {
+    return this.automations.createAutomation(input)
+  }
+
+  updateAutomation(id: string, systemUser: string, patch: UpdateAutomationInput) {
+    return this.automations.updateAutomation(id, systemUser, patch)
+  }
+
+  deleteAutomation(id: string, systemUser: string) {
+    return this.automations.deleteAutomation(id, systemUser)
+  }
+
+  runAutomationNow(id: string, systemUser: string) {
+    return this.automations.runNow(id, systemUser, 'manual')
+  }
+
+  listAutomationRuns(id: string, systemUser: string) {
+    return this.automations.listRuns(id, systemUser)
   }
 
   createChat(input: {
@@ -1074,6 +1154,7 @@ export class AcpChatService {
 
     const activeTurn = this.activeTurns.get(chatId)
     if (activeTurn && !activeTurn.done) {
+      let shouldCancelAndDrain = false
       if (input.mode !== 'queue') {
         const steered = await this.trySteerActiveTurn(chat, activeTurn, trimmed, attachments)
         if (steered.status === 'steered') {
@@ -1100,6 +1181,9 @@ export class AcpChatService {
             chat: updatedChat,
           }
         }
+        if (steered.status === 'cancel_and_drain') {
+          shouldCancelAndDrain = true
+        }
       }
 
       const queuedMessage: QueuedChatMessage = {
@@ -1109,7 +1193,7 @@ export class AcpChatService {
         createdAt: new Date().toISOString(),
       }
       const queue = this.queuedMessages.get(chatId) ?? []
-      if (input.mode === 'interrupt') {
+      if (input.mode === 'interrupt' || shouldCancelAndDrain) {
         queue.unshift(queuedMessage)
       } else {
         queue.push(queuedMessage)
@@ -1119,6 +1203,11 @@ export class AcpChatService {
       const currentTurn = this.activeTurns.get(chatId)
       if (currentTurn && !currentTurn.done) {
         currentTurn.emit({ type: 'queue_update', queued: snapshot })
+        if (shouldCancelAndDrain) {
+          this.cancelActiveTurn(this.store.getChat(chatId) ?? chat, currentTurn, {
+            drainOnCancel: true,
+          })
+        }
       } else {
         // Turn finished while we attempted to steer; drain the item we just queued.
         const drained = queue.shift()
@@ -1253,9 +1342,9 @@ export class AcpChatService {
         }
       }
 
-      // Cannot steer right now (e.g., session still opening, waiting for permission,
-      // or agent does not support native steering): move to front of queue WITHOUT
-      // cancelling the active turn or killing running subagents/scripts.
+      // Cannot steer natively (e.g. dsh / standard ACP v1 single-inflight prompt):
+      // when cancel_and_drain is supported on a live session, place target at the
+      // front and issue session/cancel with drainOnCancel so dsh immediately starts it.
       const currentTurn = this.activeTurns.get(chatId)
       if (!currentTurn || currentTurn.done) {
         const latestChat = this.store.getChat(chatId) ?? chat
@@ -1276,6 +1365,17 @@ export class AcpChatService {
       this.queuedMessages.set(chatId, latestQueue)
       const snapshot = latestQueue.map((item) => ({ ...item }))
       currentTurn.emit({ type: 'queue_update', queued: snapshot })
+      if (steered.status === 'cancel_and_drain') {
+        this.cancelActiveTurn(this.store.getChat(chatId) ?? chat, currentTurn, {
+          drainOnCancel: true,
+        })
+        return {
+          started: true,
+          steered: false,
+          queuedMessages: snapshot,
+          chat: this.toSummary(this.store.getChat(chatId)!),
+        }
+      }
       return {
         started: false,
         steered: false,
@@ -1310,6 +1410,7 @@ export class AcpChatService {
         chat: AcpChatSummary
       }
     | { status: 'start_fresh' }
+    | { status: 'cancel_and_drain' }
     | { status: 'queue' }
   > {
     if (activeTurn.cancelled || activeTurn.done) {
@@ -1359,7 +1460,10 @@ export class AcpChatService {
 
     const steeringMode = proc.steeringMode
     if (steeringMode === 'none') {
-      return { status: 'queue' }
+      // Standard ACP v1 agents like `dsh --profile acp` enforce a single in-flight
+      // session/prompt and omit `_session/steering`; cancel the active prompt and
+      // immediately drain the inserted message on the same session once settled.
+      return { status: 'cancel_and_drain' }
     }
     if (steeringMode === 'concurrent_prompt' && activeTurn.waitingPermission) {
       return { status: 'queue' }
@@ -1565,7 +1669,12 @@ export class AcpChatService {
     }
   }
 
-  private cancelActiveTurn(chat: StoredAcpChat, turn: ActiveTurn): void {
+  private cancelActiveTurn(
+    chat: StoredAcpChat,
+    turn: ActiveTurn,
+    options?: { drainOnCancel?: boolean }
+  ): void {
+    turn.drainOnCancel = Boolean(options?.drainOnCancel)
     turn.cancelled = true
     turn.cancelAllQuestions()
     const latestChat = this.store.getChat(chat.id)
@@ -1865,6 +1974,8 @@ export class AcpChatService {
       this.drainingSince = new Date().toISOString()
       this.drainCompleted = false
       this.processIdleSince.clear()
+      // Pause scheduled automations on draining generations so only the new primary fires them.
+      this.automations.pause()
       logger.info('acp_service_drain_started', {
         graceMs: this.drainGraceMs,
         initialOwnedChats: this.getOwnedChatIds().length,
@@ -1983,6 +2094,7 @@ export class AcpChatService {
   }
 
   async shutdown(): Promise<void> {
+    this.automations.shutdown()
     clearInterval(this.reapTimer)
     if (this.drainTimer) {
       clearInterval(this.drainTimer)
@@ -2242,7 +2354,7 @@ export class AcpChatService {
         let nextUserMessage: ChatMessage | undefined
         let remainingQueue: QueuedChatMessage[] | undefined
         const isCurrentTurn = this.activeTurns.get(chat.id) === finalTurn
-        const shouldDrain = !finalTurn.cancelled
+        const shouldDrain = !finalTurn.cancelled || finalTurn.drainOnCancel
 
         if (isCurrentTurn) {
           this.activeTurns.delete(chat.id)

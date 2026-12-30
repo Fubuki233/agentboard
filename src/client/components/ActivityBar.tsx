@@ -5,6 +5,7 @@
 import type { ComponentType, ReactNode, SVGProps } from 'react'
 import {
   ActivityIcon,
+  ClockIcon,
   FolderIcon,
   Globe01Icon,
   MessageSquare01Icon,
@@ -119,6 +120,7 @@ export default function ActivityBar({
       <Item icon={ActivityIcon} {...viewProps('monitor')}>
         <MonitorDot />
       </Item>
+      <Item icon={ClockIcon} {...viewProps('automations')} />
       {onToggleTerminal && (
         <>
           <span className="mx-auto my-[6px] h-px w-[24px] shrink-0 bg-border md:w-[20px]" />

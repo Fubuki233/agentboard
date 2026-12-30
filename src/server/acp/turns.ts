@@ -147,6 +147,8 @@ export class ActiveTurn {
   readonly touchedPaths: string[] = []
   done = false
   cancelled = false
+  /** When true, cancelling this turn (e.g. mid-turn insert on an agent without native steering) still drains the queued message immediately. */
+  drainOnCancel = false
   handedOff = false
   autonomous = false
   onAskPermission: ((title: string) => void) | null = null

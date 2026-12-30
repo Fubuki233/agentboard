@@ -499,3 +499,63 @@ export interface ChatSessionSnapshot {
   markdown: string
   truncated: boolean
 }
+
+export type SharedTaskStatus = 'pending' | 'in_progress' | 'completed' | 'failed' | 'cancelled'
+
+export interface SharedTaskItem {
+  id: string
+  chatId: string
+  title: string
+  description?: string
+  status: SharedTaskStatus
+  /** True when status === 'pending' and at least one blocker is not yet 'completed'. */
+  blocked: boolean
+  blockedBy: string[]
+  owner?: string
+  subagentTaskId?: string
+  writeScopes?: string[]
+  resultSummary?: string
+  revision: number
+  createdAt: string
+  updatedAt: string
+}
+
+export type AutomationScheduleKind = 'cron' | 'once' | 'interval'
+export type AutomationTargetMode = 'existing_chat' | 'new_chat'
+export type AutomationRunStatus = 'running' | 'succeeded' | 'failed' | 'skipped'
+
+export interface ScheduledAutomation {
+  id: string
+  systemUser: string
+  slot?: string | null
+  name: string
+  prompt: string
+  enabled: boolean
+  scheduleKind: AutomationScheduleKind
+  cronExpression?: string | null
+  runAt?: string | null
+  intervalSeconds?: number | null
+  timezone?: string | null
+  targetMode: AutomationTargetMode
+  targetChatId?: string | null
+  agentId: AcpAgentId
+  cwd: string
+  nextRunAt: string | null
+  lastRunAt: string | null
+  lastRunStatus: AutomationRunStatus | null
+  lastError: string | null
+  runCount: number
+  createdAt: string
+  updatedAt: string
+}
+
+export interface ScheduledAutomationRun {
+  id: string
+  automationId: string
+  chatId: string | null
+  status: AutomationRunStatus
+  triggeredBy: 'schedule' | 'manual'
+  startedAt: string
+  finishedAt: string | null
+  error: string | null
+}

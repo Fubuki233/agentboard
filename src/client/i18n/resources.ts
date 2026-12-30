@@ -262,6 +262,7 @@ export const resources = {
           files: 'Files',
           ports: 'Ports',
           monitor: 'Monitor',
+          automations: 'Automations',
           terminal: 'Terminal',
         },
         account: {
@@ -882,6 +883,7 @@ export const resources = {
           files: '文件',
           ports: '端口',
           monitor: '监控',
+          automations: '定时自动化',
           terminal: '终端',
         },
         account: {

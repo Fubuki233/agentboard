@@ -32,6 +32,7 @@ function writeLine(obj) {
 }
 
 let seq = 0
+let pendingPrompt = null
 let buffer = ''
 process.stdin.setEncoding('utf8')
 process.stdin.on('end', () => process.exit(0))
@@ -120,11 +121,57 @@ process.stdin.on('data', (chunk) => {
         },
       })
     } else if (msg.method === 'session/prompt') {
-      writeLine({
-        jsonrpc: '2.0',
-        id: msg.id,
-        result: { stopReason: 'end_turn' },
-      })
+      if (mode === 'steer-cancel') {
+        const promptBlocks = Array.isArray(msg.params?.prompt) ? msg.params.prompt : []
+        const promptText = promptBlocks.map((b) => b.text || '').join(' ')
+        if (promptText.includes('LONG_RUNNING')) {
+          pendingPrompt = { id: msg.id, sessionId: msg.params.sessionId }
+          writeLine({
+            jsonrpc: '2.0',
+            method: 'session/update',
+            params: {
+              sessionId: msg.params.sessionId,
+              update: {
+                sessionUpdate: 'agent_message_chunk',
+                content: { type: 'text', text: 'partial-before-insert' },
+              },
+            },
+          })
+        } else {
+          writeLine({
+            jsonrpc: '2.0',
+            method: 'session/update',
+            params: {
+              sessionId: msg.params.sessionId,
+              update: {
+                sessionUpdate: 'agent_message_chunk',
+                content: { type: 'text', text: 'replied:' + promptText },
+              },
+            },
+          })
+          writeLine({
+            jsonrpc: '2.0',
+            id: msg.id,
+            result: { stopReason: 'end_turn' },
+          })
+        }
+      } else {
+        writeLine({
+          jsonrpc: '2.0',
+          id: msg.id,
+          result: { stopReason: 'end_turn' },
+        })
+      }
+    } else if (msg.method === 'session/cancel') {
+      if (pendingPrompt) {
+        const done = pendingPrompt
+        pendingPrompt = null
+        writeLine({
+          jsonrpc: '2.0',
+          id: done.id,
+          result: { stopReason: 'cancelled' },
+        })
+      }
     } else if (msg.method === 'session/close') {
       writeLine({ jsonrpc: '2.0', id: msg.id, result: {} })
     } else if (msg.method === 'session/list') {
@@ -573,6 +620,75 @@ describe('dsh agent detection and database support', () => {
       expect(inserted.agentType).toBe('dsh')
     } finally {
       migratedDb.close()
+    }
+  })
+})
+
+describe('dsh mid-turn message insertion (cancel_and_drain)', () => {
+  const localUser = os.userInfo().username
+
+  test('sending a message mid-turn on dsh (steeringMode=none) cancels the active turn and immediately drains the inserted message on the same session', async () => {
+    const env = await createMockAgentEnv('steer-cancel')
+    const db = new SQLiteDatabase(':memory:')
+    const service = new AcpChatService(db, {
+      specs: [{ id: 'dsh', name: 'DeepSeek Harness', command: env.command, idleMinutes: 0 }],
+    })
+    try {
+      const chat = service.createChat({
+        systemUser: localUser,
+        agentId: 'dsh',
+        cwd: env.tmpDir,
+        title: 'DSH Insert Test',
+      })
+
+      await service.sendMessage(chat.id, localUser, { text: 'LONG_RUNNING task' })
+
+      // Wait until first prompt has reached the mock dsh agent and streamed partial output.
+      const deadline = Date.now() + 3000
+      while (Date.now() < deadline) {
+        const detail = service.getChatDetail(chat.id, localUser)
+        if (detail?.activeTurn?.parts.some((p) => p.type === 'text' && p.text.includes('partial-before-insert'))) {
+          break
+        }
+        await Bun.sleep(15)
+      }
+
+      // Insert a follow-up message while dsh is actively running.
+      const insertRes = await service.sendMessage(chat.id, localUser, {
+        text: 'INSERTED_URGENT_MSG',
+      })
+      expect(insertRes.queued).toBe(true)
+
+      // Wait for cancel + immediate drain of the inserted message to finish.
+      const settleDeadline = Date.now() + 3000
+      while (Date.now() < settleDeadline) {
+        const detail = service.getChatDetail(chat.id, localUser)
+        if (
+          detail &&
+          !detail.activeTurn &&
+          detail.messages.some((m) => m.role === 'assistant' && m.content.includes('replied:INSERTED_URGENT_MSG'))
+        ) {
+          break
+        }
+        await Bun.sleep(15)
+      }
+
+      const finalDetail = service.getChatDetail(chat.id, localUser)!
+      expect(finalDetail.activeTurn).toBeNull()
+      expect(finalDetail.queuedMessages).toEqual([])
+      expect(finalDetail.messages.some((m) => m.content.includes('partial-before-insert'))).toBe(true)
+      expect(finalDetail.messages.some((m) => m.role === 'user' && m.content === 'INSERTED_URGENT_MSG')).toBe(true)
+      expect(finalDetail.messages.some((m) => m.role === 'assistant' && m.content.includes('replied:INSERTED_URGENT_MSG'))).toBe(true)
+
+      const logs = await readRpcLog(env.logPath)
+      const methods = logs.map((e) => e.method)
+      expect(methods).toContain('session/cancel')
+      expect(logs.filter((e) => e.method === 'session/new')).toHaveLength(1)
+      expect(logs.filter((e) => e.method === 'session/prompt')).toHaveLength(2)
+    } finally {
+      await service.shutdown()
+      db.close()
+      await env.cleanup()
     }
   })
 })

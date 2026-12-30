@@ -14,6 +14,7 @@ import StatusGlyph from './StatusGlyph'
 // The tree library, file icons and chart library load when their panel first opens.
 const FileExplorerPanel = lazy(() => import('./FileExplorerPanel'))
 const MonitorPanel = lazy(() => import('./monitor/MonitorPanel'))
+const AutomationsPanel = lazy(() => import('./AutomationsPanel'))
 
 function StatusCounts({ counts }: { counts: Record<BoardColumn, number> }) {
   const { t } = useAppTranslation()
@@ -106,6 +107,14 @@ export default function SidebarPanels({
       {view === 'monitor' && (
         <Suspense fallback={<PanelHeader title={t('workspace.activity.monitor')} />}>
           <MonitorPanel />
+        </Suspense>
+      )}
+      {view === 'automations' && (
+        <Suspense fallback={<PanelHeader title={t('workspace.activity.automations')} />}>
+          <AutomationsPanel
+            systemUser={systemUser}
+            defaultCwd={explorerSession?.projectPath}
+          />
         </Suspense>
       )}
     </>
