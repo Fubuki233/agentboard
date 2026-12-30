@@ -559,3 +559,118 @@ export interface ScheduledAutomationRun {
   finishedAt: string | null
   error: string | null
 }
+
+export type UsageRangePreset = 'cycle' | 'today' | '7d' | '30d' | 'all'
+
+export type SeatQuotaAttributionMethod = 'direct' | 'proportional' | 'external'
+
+export interface AcpUsageEventRecord {
+  id: string
+  systemUser: string
+  slot: string
+  chatId: string
+  messageId: string | null
+  agentId: string
+  accountKey: string
+  accountLabel: string
+  model: string | null
+  inputTokens: number
+  outputTokens: number
+  cachedReadTokens: number
+  cachedWriteTokens: number
+  totalTokens: number
+  costAmount: number | null
+  costCurrency: string | null
+  quotaWeight: number
+  createdAt: string
+}
+
+export interface AcpQuotaSampleRecord {
+  id: string
+  systemUser: string
+  provider: string
+  accountKey: string
+  accountLabel: string
+  windowId: string
+  windowLabel: string
+  usedPercent: number
+  resetsAt: string | null
+  sampledAt: string
+}
+
+export interface AcpSeatQuotaAttributionRecord {
+  id: string
+  systemUser: string
+  slot: string
+  slotLabel: string
+  accountKey: string
+  accountLabel: string
+  provider: string
+  windowId: string
+  windowLabel: string
+  resetsAt: string | null
+  deltaPercent: number
+  method: SeatQuotaAttributionMethod
+  weightShare: number
+  sampleId: string
+  periodStart: string
+  periodEnd: string
+  createdAt: string
+}
+
+export interface AccountWindowSeatShare {
+  slot: string
+  slotLabel: string
+  isExternal: boolean
+  percent: number
+  turns: number
+  quotaWeight: number
+}
+
+export interface AccountWindowUsage {
+  windowId: string
+  windowLabel: string
+  currentUsedPercent: number
+  resetsAt: string | null
+  totalAttributedPercent: number
+  externalPercent: number
+  remainingPercent: number
+  segments: AccountWindowSeatShare[]
+}
+
+export interface SeatAccountUsageRow {
+  slot: string
+  slotLabel: string
+  isExternal: boolean
+  turns: number
+  inputTokens: number
+  outputTokens: number
+  cachedReadTokens: number
+  cachedWriteTokens: number
+  totalTokens: number
+  costAmount: number | null
+  costCurrency: string | null
+  windowPercents: Record<string, number>
+  recentAttributions: AcpSeatQuotaAttributionRecord[]
+}
+
+export interface AccountUsageGroup {
+  provider: string
+  accountKey: string
+  accountLabel: string
+  plan: string | null
+  lastSampledAt: string | null
+  windows: AccountWindowUsage[]
+  seats: SeatAccountUsageRow[]
+  totalTokens: number
+  totalCostAmount: number | null
+  costCurrency: string | null
+  totalTurns: number
+}
+
+export interface SeatUsageSummaryResponse {
+  systemUser: string
+  range: UsageRangePreset
+  generatedAt: string
+  accounts: AccountUsageGroup[]
+}

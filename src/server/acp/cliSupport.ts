@@ -152,40 +152,58 @@ export interface SessionUsageTracker {
  * running total of the Claude Code query; a total lower than the last one
  * means a new query (a rewind or restart), so its whole amount is new spend.
  */
-export function applyUsageUpdate(tracker: SessionUsageTracker, update: Rec): void {
+export function applyUsageUpdate(
+  tracker: SessionUsageTracker,
+  update: Rec
+): { costDelta: number; costCurrency: string | null } {
   const used = num(update.used)
   const size = num(update.size)
   if (used !== undefined) tracker.usage.contextUsed = used
   if (size !== undefined) tracker.usage.contextSize = size
   const cost = asRecord(update.cost)
   const amount = num(cost?.amount)
+  let costDelta = 0
   if (amount !== undefined) {
     const last = tracker.lastCostAmount
-    const delta = last !== null && amount >= last ? amount - last : amount
-    tracker.usage.costAmount = (tracker.usage.costAmount ?? 0) + delta
+    costDelta = last !== null && amount >= last ? amount - last : amount
+    tracker.usage.costAmount = (tracker.usage.costAmount ?? 0) + costDelta
     tracker.lastCostAmount = amount
     tracker.usage.costCurrency = str(cost?.currency) ?? tracker.usage.costCurrency ?? 'USD'
   }
   tracker.usage.updatedAt = new Date().toISOString()
+  return { costDelta, costCurrency: tracker.usage.costCurrency }
 }
 
-/** Adds the `usage` of one prompt response (that turn's tokens) to the tracker. */
-export function applyPromptUsage(tracker: SessionUsageTracker, result: Rec): void {
+/** Adds the `usage` of one prompt response (that turn's tokens) to the tracker and returns the turn delta. */
+export function applyPromptUsage(
+  tracker: SessionUsageTracker,
+  result: Rec
+): ChatTokenUsage | null {
   const usage = asRecord(result.usage)
-  if (!usage) return
-  const tokens: ChatTokenUsage = tracker.usage.tokens
-  tokens.inputTokens += num(usage.inputTokens) ?? 0
-  tokens.outputTokens += num(usage.outputTokens) ?? 0
-  tokens.cachedReadTokens += num(usage.cachedReadTokens) ?? 0
-  tokens.cachedWriteTokens += num(usage.cachedWriteTokens) ?? 0
-  tokens.totalTokens +=
+  if (!usage) return null
+  const inputTokens = num(usage.inputTokens) ?? 0
+  const outputTokens = num(usage.outputTokens) ?? 0
+  const cachedReadTokens = num(usage.cachedReadTokens) ?? 0
+  const cachedWriteTokens = num(usage.cachedWriteTokens) ?? 0
+  const totalTokens =
     num(usage.totalTokens) ??
-    (num(usage.inputTokens) ?? 0) +
-      (num(usage.outputTokens) ?? 0) +
-      (num(usage.cachedReadTokens) ?? 0) +
-      (num(usage.cachedWriteTokens) ?? 0)
+    inputTokens + outputTokens + cachedReadTokens + cachedWriteTokens
+
+  const tokens: ChatTokenUsage = tracker.usage.tokens
+  tokens.inputTokens += inputTokens
+  tokens.outputTokens += outputTokens
+  tokens.cachedReadTokens += cachedReadTokens
+  tokens.cachedWriteTokens += cachedWriteTokens
+  tokens.totalTokens += totalTokens
   tracker.usage.turns += 1
   tracker.usage.updatedAt = new Date().toISOString()
+  return {
+    inputTokens,
+    outputTokens,
+    cachedReadTokens,
+    cachedWriteTokens,
+    totalTokens,
+  }
 }
 
 /** A user message of a replayed session with the cursor announced before it. */

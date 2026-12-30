@@ -99,13 +99,26 @@ export class AcpCliCommands {
     return result
   }
 
-  /** /cost: what the agent reported for the chat's live session, or null before anything. */
+  /** /cost: what the agent reported for the chat's live session, falling back to persisted ledger totals across restarts. */
   usage(chatId: string, systemUser: string): { usage: ChatSessionUsage | null } | null {
     const chat = this.chat(chatId, systemUser)
     if (!chat) return null
-    if (!chat.acpSessionId) return { usage: null }
+    const persisted = this.service.usageLedger.getChatPersistedUsage(chatId)
+    if (!chat.acpSessionId) return { usage: persisted }
     const proc = this.service.chatProcess(chat)
-    return { usage: proc.running ? proc.getSessionUsage(chat.acpSessionId) : null }
+    const live = proc.running ? proc.getSessionUsage(chat.acpSessionId) : null
+    if (!live) return { usage: persisted }
+    if (!persisted || live.turns >= persisted.turns) {
+      return { usage: live }
+    }
+    return {
+      usage: {
+        ...persisted,
+        contextUsed: live.contextUsed ?? persisted.contextUsed,
+        contextSize: live.contextSize ?? persisted.contextSize,
+        updatedAt: live.updatedAt > persisted.updatedAt ? live.updatedAt : persisted.updatedAt,
+      },
+    }
   }
 
   /** /login: the terminal login methods the agent offers. */

@@ -4,6 +4,7 @@
  */
 import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import type { Database as SQLiteDatabase } from 'bun:sqlite'
 import {
@@ -28,9 +29,17 @@ import {
   type ChatStreamLoadFrame,
   type ChatTurnDiffPayload,
   type QueuedChatMessage,
+  type SeatUsageSummaryResponse,
+  type UsageRangePreset,
 } from '../../shared/acp'
-import type { AgentNotificationKind } from '../../shared/types'
+import type { AgentNotificationKind, SubscriptionQuotasResponse } from '../../shared/types'
 import { logger } from '../logger'
+import {
+  getSubscriptionQuotas,
+  resolveSubscriptionAccountIdentity,
+  type QuotaFetchOptions,
+  type ResolvedAccountIdentity,
+} from '../subscriptionQuota'
 import {
   isActiveTaskStatus,
   readClaudeSubagentTranscript,
@@ -61,6 +70,7 @@ import {
 } from './registry'
 import { AcpChatStore, type StoredAcpChat } from './store'
 import { ActiveTurn, compactChatParts, type StreamListener } from './turns'
+import { UsageLedgerStore } from './usageLedger'
 
 const MAX_INLINE_ACP_IMAGE_BYTES = 8 * 1024 * 1024
 const IMAGE_MIME_BY_EXT: Record<string, string> = {
@@ -215,9 +225,22 @@ export class AcpChatService {
   readonly sharedTasks: SharedTaskStore
   /** Croner-powered scheduled automation manager & runner. */
   readonly automations: AutomationScheduler
+  /** Persistent SQLite ledger for seat-level ACP usage & subscription quota attribution. */
+  readonly usageLedger: UsageLedgerStore
   /** Local CLI commands answered by the agent (/status, /cost, /login, /logout, /rewind). */
   readonly cli: AcpCliCommands = new AcpCliCommands(this)
   private readonly specs = new Map<string, AcpAgentSpec>()
+  private readonly quotaFetcher: (options: QuotaFetchOptions) => Promise<SubscriptionQuotasResponse>
+  private readonly accountIdentityResolver: (
+    agentId: string,
+    systemUser: string
+  ) => ResolvedAccountIdentity
+  private readonly lastQuotaSampleAt = new Map<string, number>()
+  private readonly inFlightQuotaSamples = new Map<
+    string,
+    Promise<{ sampledProviders: string[]; skipped: boolean }>
+  >()
+  private readonly pendingSampleTimers = new Map<string, ReturnType<typeof setTimeout>>()
   private readonly processes = new Map<string, AcpProcess>()
   private readonly activeTurns = new Map<string, ActiveTurn>()
   private readonly activeTurnRefs = new Map<string, ActiveTurnRef>()
@@ -254,11 +277,22 @@ export class AcpChatService {
       specs?: AcpAgentSpec[]
       onNotify?: AcpNotifyCallback
       onChatStatusChange?: AcpChatStatusCallback
+      quotaFetcher?: (options: QuotaFetchOptions) => Promise<SubscriptionQuotasResponse>
+      accountIdentityResolver?: (agentId: string, systemUser: string) => ResolvedAccountIdentity
     } = {}
   ) {
     this.store = new AcpChatStore(sqlite)
     this.projections = new ChatProjectionRegistry(this.store)
     this.sharedTasks = new SharedTaskStore(sqlite)
+    this.usageLedger = new UsageLedgerStore(sqlite)
+    this.quotaFetcher = options.quotaFetcher ?? getSubscriptionQuotas
+    this.accountIdentityResolver =
+      options.accountIdentityResolver ??
+      ((agentId, systemUser) => {
+        const localUser = os.userInfo().username
+        const homeDir = systemUser !== localUser ? path.posix.join('/home', systemUser) : undefined
+        return resolveSubscriptionAccountIdentity(agentId, { homeDir })
+      })
     this.automations = new AutomationScheduler(sqlite, {
       hasOwnedChat: (chatId, systemUser) => {
         const chat = this.store.getChat(chatId)
@@ -1974,8 +2008,12 @@ export class AcpChatService {
       this.drainingSince = new Date().toISOString()
       this.drainCompleted = false
       this.processIdleSince.clear()
-      // Pause scheduled automations on draining generations so only the new primary fires them.
+      // Pause scheduled automations & quota samplers on draining generations so only the new primary runs them.
       this.automations.pause()
+      for (const timer of this.pendingSampleTimers.values()) {
+        clearTimeout(timer)
+      }
+      this.pendingSampleTimers.clear()
       logger.info('acp_service_drain_started', {
         graceMs: this.drainGraceMs,
         initialOwnedChats: this.getOwnedChatIds().length,
@@ -2095,6 +2133,10 @@ export class AcpChatService {
 
   async shutdown(): Promise<void> {
     this.automations.shutdown()
+    for (const timer of this.pendingSampleTimers.values()) {
+      clearTimeout(timer)
+    }
+    this.pendingSampleTimers.clear()
     clearInterval(this.reapTimer)
     if (this.drainTimer) {
       clearInterval(this.drainTimer)
@@ -2477,8 +2519,138 @@ export class AcpChatService {
       this.armAutonomousTimer(match, sessionId, turn)
       return turn
     }
+    proc.onUsageRecorded = (sessionId, delta) => {
+      const match = this.store
+        .listChats({ systemUser, includeArchived: true })
+        .find((c) => c.acpSessionId === sessionId)
+      if (!match) return
+      const identity = this.accountIdentityResolver(match.agentId, systemUser)
+      this.usageLedger.recordUsageEvent({
+        systemUser: match.systemUser,
+        slot: match.slot,
+        chatId: match.id,
+        agentId: match.agentId,
+        accountKey: identity.accountKey,
+        accountLabel: identity.accountLabel,
+        model: delta.model ?? null,
+        inputTokens: delta.tokens.inputTokens,
+        outputTokens: delta.tokens.outputTokens,
+        cachedReadTokens: delta.tokens.cachedReadTokens,
+        cachedWriteTokens: delta.tokens.cachedWriteTokens,
+        totalTokens: delta.tokens.totalTokens,
+        costAmount: delta.costDelta,
+        costCurrency: delta.costCurrency,
+      })
+      if (match.agentId !== 'dsh') {
+        this.scheduleQuotaSample(systemUser)
+      }
+    }
     this.processes.set(key, proc)
     return proc
+  }
+
+  getSeatUsageSummary(
+    systemUser: string,
+    options?: { range?: UsageRangePreset; now?: Date }
+  ): SeatUsageSummaryResponse {
+    return this.usageLedger.getSeatUsageSummary(systemUser, options)
+  }
+
+  /**
+   * Samples subscription quotas for `systemUser` and attributes any positive
+   * deltas since the last sample to active seats. Throttled (60s auto, 15s
+   * forced floor) to protect upstream OAuth quota endpoints from 429s.
+   */
+  async sampleSubscriptionQuotas(
+    systemUser: string,
+    options: { force?: boolean; range?: UsageRangePreset; minIntervalMs?: number } = {}
+  ): Promise<{
+    summary: SeatUsageSummaryResponse
+    sampledProviders: string[]
+    skipped: boolean
+  }> {
+    if (this.draining) {
+      return {
+        summary: this.usageLedger.getSeatUsageSummary(systemUser, { range: options.range }),
+        sampledProviders: [],
+        skipped: true,
+      }
+    }
+
+    const minIntervalMs =
+      options.minIntervalMs ?? (options.force ? 0 : 60_000)
+    const nowMs = Date.now()
+    const lastAt = this.lastQuotaSampleAt.get(systemUser) ?? 0
+    if (minIntervalMs > 0 && nowMs - lastAt < minIntervalMs) {
+      return {
+        summary: this.usageLedger.getSeatUsageSummary(systemUser, { range: options.range }),
+        sampledProviders: [],
+        skipped: true,
+      }
+    }
+
+    let inFlight = this.inFlightQuotaSamples.get(systemUser)
+    if (!inFlight) {
+      const localUser = os.userInfo().username
+      const homeDir = systemUser !== localUser ? path.posix.join('/home', systemUser) : undefined
+      inFlight = (async () => {
+        try {
+          const response = await this.quotaFetcher({
+            systemUser,
+            homeDir,
+            forceRefresh: Boolean(options.force),
+            cacheTtlMs: 60_000,
+          })
+          this.lastQuotaSampleAt.set(systemUser, Date.now())
+          const sampledProviders: string[] = []
+          const sampledAt = response.fetchedAt || new Date().toISOString()
+          for (const provider of Object.values(response.providers)) {
+            if (!provider || provider.status !== 'ok' || provider.windows.length === 0) continue
+            const fallbackId = this.accountIdentityResolver(provider.provider, systemUser)
+            const accountKey = provider.accountKey || fallbackId.accountKey
+            const accountLabel = provider.accountLabel || fallbackId.accountLabel
+            this.usageLedger.recordQuotaSnapshotAndAttribute({
+              systemUser,
+              provider: provider.provider,
+              accountKey,
+              accountLabel,
+              plan: provider.plan ?? fallbackId.plan,
+              windows: provider.windows,
+              sampledAt,
+            })
+            sampledProviders.push(provider.provider)
+          }
+          return { sampledProviders, skipped: false }
+        } catch (err) {
+          logger.warn('acp_quota_sample_failed', {
+            systemUser,
+            error: err instanceof Error ? err.message : String(err),
+          })
+          return { sampledProviders: [], skipped: false }
+        } finally {
+          this.inFlightQuotaSamples.delete(systemUser)
+        }
+      })()
+      this.inFlightQuotaSamples.set(systemUser, inFlight)
+    }
+
+    const result = await inFlight
+    return {
+      summary: this.usageLedger.getSeatUsageSummary(systemUser, { range: options.range }),
+      sampledProviders: result.sampledProviders,
+      skipped: result.skipped,
+    }
+  }
+
+  private scheduleQuotaSample(systemUser: string): void {
+    if (this.draining || this.pendingSampleTimers.has(systemUser)) return
+    const timer = setTimeout(() => {
+      this.pendingSampleTimers.delete(systemUser)
+      if (this.draining) return
+      void this.sampleSubscriptionQuotas(systemUser, { force: false, minIntervalMs: 60_000 })
+    }, 1500)
+    if (typeof timer.unref === 'function') timer.unref()
+    this.pendingSampleTimers.set(systemUser, timer)
   }
 
   private applyAgentTitle(chatId: string, rawTitle: string, activeTurn?: ActiveTurn): void {

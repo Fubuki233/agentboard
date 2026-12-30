@@ -380,6 +380,8 @@ export interface SubscriptionQuotaProvider {
   provider: QuotaProviderId
   status: SubscriptionQuotaStatus
   plan?: string | null
+  accountKey?: string | null
+  accountLabel?: string | null
   windows: SubscriptionQuotaWindow[]
   note?: string | null
   error?: string | null

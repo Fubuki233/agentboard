@@ -14,6 +14,7 @@ import type {
   ChatLoginMethod,
   ChatPart,
   ChatSessionUsage,
+  ChatTokenUsage,
 } from '../../shared/acp'
 import { logger } from '../logger'
 import {
@@ -154,6 +155,9 @@ export interface LiveAcpSession {
   tasks: SessionTaskTracker
   /** Cost and tokens from `usage_update` notifications and prompt responses. */
   usage?: SessionUsageTracker
+  /** Cost delta accumulated from `usage_update` during the current turn, flushed on prompt completion. */
+  pendingCostDelta?: number
+  pendingCostCurrency?: string | null
   /** Set while a `session/load` of the live session collects rewind cursors. */
   rewindScan?: RewindCursorCollector | null
 }
@@ -213,6 +217,19 @@ export class AcpProcess {
     | null = null
   /** The turn that shows a question Claude asks while no prompt is open (background work woke it). */
   onAutonomousQuestion: ((sessionId: string) => ActiveTurn | null) | null = null
+  /** Emitted when a turn finishes or an autonomous cost update arrives. */
+  onUsageRecorded:
+    | ((
+        sessionId: string,
+        delta: {
+          kind: 'prompt' | 'usage_update'
+          tokens: ChatTokenUsage
+          costDelta: number | null
+          costCurrency: string | null
+          model?: string
+        }
+      ) => void)
+    | null = null
 
   constructor(spec: AcpAgentSpec, systemUser: string, options?: AcpProcessOptions) {
     this.spec = spec
@@ -802,11 +819,50 @@ export class AcpProcess {
         { sessionId, prompt: blocks },
         null
       )) as Record<string, unknown> | null
-      if (result) applyPromptUsage(this.usageTracker(session), result)
+      const turnTokens = result ? applyPromptUsage(this.usageTracker(session), result) : null
+      const costDelta =
+        session.pendingCostDelta && session.pendingCostDelta > 0 ? session.pendingCostDelta : null
+      const costCurrency = costDelta !== null ? session.pendingCostCurrency ?? 'USD' : null
+      session.pendingCostDelta = 0
+      session.pendingCostCurrency = null
+      const modelOpt = session.configOptions.find(
+        (o) => o.type === 'select' && (o.category === 'model' || o.id === 'model')
+      )
+      this.onUsageRecorded?.(sessionId, {
+        kind: 'prompt',
+        tokens: turnTokens ?? {
+          inputTokens: 0,
+          outputTokens: 0,
+          cachedReadTokens: 0,
+          cachedWriteTokens: 0,
+          totalTokens: 0,
+        },
+        costDelta,
+        costCurrency,
+        model: modelOpt?.type === 'select' ? modelOpt.currentValue : undefined,
+      })
       return result ?? {}
     } catch (err) {
       throw new AcpAgentError(this.formatError(err))
     } finally {
+      if (session.pendingCostDelta && session.pendingCostDelta > 0) {
+        const flushedCost = session.pendingCostDelta
+        const flushedCurrency = session.pendingCostCurrency ?? 'USD'
+        session.pendingCostDelta = 0
+        session.pendingCostCurrency = null
+        this.onUsageRecorded?.(sessionId, {
+          kind: 'usage_update',
+          tokens: {
+            inputTokens: 0,
+            outputTokens: 0,
+            cachedReadTokens: 0,
+            cachedWriteTokens: 0,
+            totalTokens: 0,
+          },
+          costDelta: flushedCost,
+          costCurrency: flushedCurrency,
+        })
+      }
       const ownedTurn = turnRef ? turnRef.current : turn
       if (session.turn === ownedTurn) {
         session.turn = null
@@ -1180,7 +1236,28 @@ export class AcpProcess {
     }
 
     if (kind === 'usage_update') {
-      if (!session.loading) applyUsageUpdate(this.usageTracker(session), updateRec)
+      if (!session.loading) {
+        const { costDelta, costCurrency } = applyUsageUpdate(this.usageTracker(session), updateRec)
+        if (costDelta > 0) {
+          if (session.turn) {
+            session.pendingCostDelta = (session.pendingCostDelta ?? 0) + costDelta
+            session.pendingCostCurrency = costCurrency ?? session.pendingCostCurrency ?? 'USD'
+          } else {
+            this.onUsageRecorded?.(sessionId, {
+              kind: 'usage_update',
+              tokens: {
+                inputTokens: 0,
+                outputTokens: 0,
+                cachedReadTokens: 0,
+                cachedWriteTokens: 0,
+                totalTokens: 0,
+              },
+              costDelta,
+              costCurrency,
+            })
+          }
+        }
+      }
       return
     }
 

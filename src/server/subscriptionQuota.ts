@@ -27,11 +27,188 @@ export interface QuotaFetchOptions {
   claudeConfigDir?: string
   codexHomeDir?: string
   agyHomeDir?: string
+  dshHomeDir?: string
   fetchImpl?: FetchLike
   now?: () => number
   forceRefresh?: boolean
   cacheTtlMs?: number
   systemUser?: string
+}
+
+export interface ResolvedAccountIdentity {
+  provider: string
+  accountKey: string
+  accountLabel: string
+  plan: string | null
+}
+
+function decodeJwtPayload(token: string): Record<string, unknown> | null {
+  const parts = token.split('.')
+  if (parts.length < 2 || !parts[1]) return null
+  try {
+    const json = Buffer.from(parts[1], 'base64url').toString('utf8')
+    const parsed: unknown = JSON.parse(json)
+    if (typeof parsed !== 'object' || parsed === null || Array.isArray(parsed)) return null
+    return parsed as Record<string, unknown>
+  } catch {
+    return null
+  }
+}
+
+function nonEmptyString(value: unknown): string | null {
+  return typeof value === 'string' && value.trim() ? value.trim() : null
+}
+
+function resolveClaudeAccountIdentity(homeDir: string, claudeDir: string): ResolvedAccountIdentity {
+  const claudeJson = readJsonFile(path.join(homeDir, '.claude.json'))
+  const oauthAccount =
+    claudeJson && typeof claudeJson.oauthAccount === 'object' && claudeJson.oauthAccount !== null
+      ? (claudeJson.oauthAccount as Record<string, unknown>)
+      : null
+  const creds = readJsonFile(path.join(claudeDir, '.credentials.json'))
+  const oauth =
+    creds && typeof creds.claudeAiOauth === 'object' && creds.claudeAiOauth !== null
+      ? (creds.claudeAiOauth as Record<string, unknown>)
+      : null
+
+  const email = nonEmptyString(oauthAccount?.emailAddress)
+  const accountUuid = nonEmptyString(oauthAccount?.accountUuid)
+  const orgName = nonEmptyString(oauthAccount?.organizationName)
+  const plan =
+    nonEmptyString(oauthAccount?.planDisplayName) ??
+    formatPlanName(oauth?.subscriptionType) ??
+    null
+  const keyPart = email ?? accountUuid ?? 'default'
+  const label = email ?? (orgName ? `Claude (${orgName})` : 'Claude 账号')
+  return {
+    provider: 'claude',
+    accountKey: `claude:${keyPart}`,
+    accountLabel: label,
+    plan,
+  }
+}
+
+function resolveCodexAccountIdentity(codexDir: string): ResolvedAccountIdentity {
+  const auth = readJsonFile(path.join(codexDir, 'auth.json'))
+  const tokens =
+    auth && typeof auth.tokens === 'object' && auth.tokens !== null
+      ? (auth.tokens as Record<string, unknown>)
+      : null
+  const idToken = nonEmptyString(tokens?.id_token)
+  const jwt = idToken ? decodeJwtPayload(idToken) : null
+  const email = nonEmptyString(jwt?.email)
+  const accountId = nonEmptyString(tokens?.account_id) ?? nonEmptyString(auth?.account_id)
+  const hasApiKey = Boolean(nonEmptyString(auth?.OPENAI_API_KEY))
+  if (email || accountId) {
+    return {
+      provider: 'codex',
+      accountKey: `codex:${email ?? accountId}`,
+      accountLabel: email ?? `Codex (${accountId!.slice(0, 8)})`,
+      plan: null,
+    }
+  }
+  if (hasApiKey) {
+    return {
+      provider: 'codex',
+      accountKey: 'codex:api-key',
+      accountLabel: 'Codex API Key',
+      plan: 'API Key',
+    }
+  }
+  return {
+    provider: 'codex',
+    accountKey: 'codex:default',
+    accountLabel: 'Codex 账号',
+    plan: null,
+  }
+}
+
+function resolveAgyAccountIdentity(agyDir: string, homeDir: string): ResolvedAccountIdentity {
+  const candidates = [
+    path.join(agyDir, 'antigravity-oauth-token-unified'),
+    path.join(agyDir, 'antigravity-oauth-token'),
+    path.join(agyDir, 'oauth_creds.json'),
+    path.join(agyDir, 'credentials.json'),
+    path.join(agyDir, 'acp_token.json'),
+    path.join(agyDir, 'auth.json'),
+    path.join(homeDir, '.gemini', 'oauth_creds.json'),
+  ]
+  for (const filePath of candidates) {
+    const data = readJsonFile(filePath)
+    if (!data) continue
+    const nestedToken =
+      typeof data.token === 'object' && data.token !== null && !Array.isArray(data.token)
+        ? (data.token as Record<string, unknown>)
+        : null
+    const idToken =
+      nonEmptyString(nestedToken?.id_token) ?? nonEmptyString(data.id_token)
+    const jwt = idToken ? decodeJwtPayload(idToken) : null
+    const email =
+      nonEmptyString(data.id_token_email) ??
+      nonEmptyString(data.email) ??
+      nonEmptyString(jwt?.email)
+    const projectId = nonEmptyString(data.project_id) ?? nonEmptyString(data.projectId)
+    if (email || projectId) {
+      return {
+        provider: 'agy',
+        accountKey: `agy:${email ?? projectId}`,
+        accountLabel: email ?? `Antigravity (${projectId})`,
+        plan: null,
+      }
+    }
+  }
+  return {
+    provider: 'agy',
+    accountKey: 'agy:default',
+    accountLabel: 'Antigravity 账号',
+    plan: null,
+  }
+}
+
+export function resolveSubscriptionAccountIdentity(
+  agentId: string,
+  options: Pick<
+    QuotaFetchOptions,
+    'homeDir' | 'claudeConfigDir' | 'codexHomeDir' | 'agyHomeDir' | 'dshHomeDir'
+  > = {}
+): ResolvedAccountIdentity {
+  const homeDir = options.homeDir || process.env.HOME || os.homedir()
+  const claudeDir =
+    options.claudeConfigDir ||
+    process.env.CLAUDE_CONFIG_DIR?.trim() ||
+    path.join(homeDir, '.claude')
+  const codexDir =
+    options.codexHomeDir ||
+    process.env.CODEX_HOME?.trim() ||
+    path.join(homeDir, '.codex')
+  const agyDir =
+    options.agyHomeDir ||
+    process.env.AGY_HOME?.trim() ||
+    path.join(homeDir, '.gemini', 'antigravity-cli')
+
+  if (agentId === 'claude') {
+    return resolveClaudeAccountIdentity(homeDir, claudeDir)
+  }
+  if (agentId === 'codex') {
+    return resolveCodexAccountIdentity(codexDir)
+  }
+  if (agentId === 'agy') {
+    return resolveAgyAccountIdentity(agyDir, homeDir)
+  }
+  if (agentId === 'dsh') {
+    return {
+      provider: 'dsh',
+      accountKey: 'dsh:deepseek',
+      accountLabel: 'DeepSeek (按量计费)',
+      plan: '按量计费',
+    }
+  }
+  return {
+    provider: agentId,
+    accountKey: `${agentId}:default`,
+    accountLabel: agentId,
+    plan: null,
+  }
 }
 
 interface CacheEntry {
@@ -629,6 +806,7 @@ function findAgyOAuthCredentials(
   homeDir: string
 ): { accessToken: string; projectId?: string } | null {
   const candidates = [
+    path.join(agyDir, 'antigravity-oauth-token-unified'),
     path.join(agyDir, 'antigravity-oauth-token'),
     path.join(agyDir, 'oauth_creds.json'),
     path.join(agyDir, 'credentials.json'),
@@ -784,11 +962,34 @@ export async function getSubscriptionQuotas(
 
   const fetchImpl = options.fetchImpl ?? fetch
 
-  const [claude, codex, agy] = await Promise.all([
+  const [claudeRaw, codexRaw, agyRaw] = await Promise.all([
     fetchClaudeQuota(claudeDir, fetchImpl, fetchedAt, cached?.response.providers.claude),
     fetchCodexQuota(codexDir, fetchImpl, fetchedAt),
     fetchAgyQuota(agyDir, homeDir, fetchImpl, fetchedAt),
   ])
+
+  const claudeId = resolveClaudeAccountIdentity(homeDir, claudeDir)
+  const codexId = resolveCodexAccountIdentity(codexDir)
+  const agyId = resolveAgyAccountIdentity(agyDir, homeDir)
+
+  const claude: SubscriptionQuotaProvider = {
+    ...claudeRaw,
+    accountKey: claudeId.accountKey,
+    accountLabel: claudeId.accountLabel,
+    plan: claudeRaw.plan ?? claudeId.plan,
+  }
+  const codex: SubscriptionQuotaProvider = {
+    ...codexRaw,
+    accountKey: codexId.accountKey,
+    accountLabel: codexId.accountLabel,
+    plan: codexRaw.plan ?? codexId.plan,
+  }
+  const agy: SubscriptionQuotaProvider = {
+    ...agyRaw,
+    accountKey: agyId.accountKey,
+    accountLabel: agyId.accountLabel,
+    plan: agyRaw.plan ?? agyId.plan,
+  }
 
   const response: SubscriptionQuotasResponse = {
     systemUser,

@@ -10,6 +10,7 @@ import { progressRoot, readProgressJobs } from './progressJobs'
 import { readQuestionAnswers } from './questions'
 import { SharedTaskError, isSharedTaskStatus } from './sharedTasks'
 import type { AcpChatService } from './service'
+import { isUsageRangePreset } from './usageLedger'
 
 const DEFAULT_DETAIL_MESSAGE_LIMIT = 30
 const GZIP_MIN_BYTES = 2048
@@ -66,6 +67,42 @@ export function createAcpRoutes(deps: AcpRoutesDeps): Hono {
     const systemUser = getUser(c.req.query('systemUser'))
     if (!systemUser) return c.json({ error: 'System user is not allowed.' }, 403)
     return c.json(deps.chatService.getRuntimeStatus())
+  })
+
+  app.get('/acp/usage/seats', (c) => {
+    const systemUser = getUser(c.req.query('systemUser'))
+    if (!systemUser) return c.json({ error: 'System user is not allowed.' }, 403)
+    const rawRange = c.req.query('range')
+    if (rawRange !== undefined && rawRange !== '' && !isUsageRangePreset(rawRange)) {
+      return c.json({ error: 'Invalid range preset. Expected cycle, today, 7d, 30d, or all.' }, 400)
+    }
+    const range = rawRange && isUsageRangePreset(rawRange) ? rawRange : 'cycle'
+    return c.json(deps.chatService.getSeatUsageSummary(systemUser, { range }))
+  })
+
+  app.post('/acp/usage/seats/sample', async (c) => {
+    let body: Record<string, unknown> = {}
+    try {
+      const parsed = (await c.req.json()) as unknown
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        body = parsed as Record<string, unknown>
+      }
+    } catch {
+      body = {}
+    }
+    const systemUser = getBodyOrQueryUser(body.systemUser, c)
+    if (!systemUser) return c.json({ error: 'System user is not allowed.' }, 403)
+    const rawRange = typeof body.range === 'string' ? body.range : c.req.query('range')
+    if (rawRange !== undefined && rawRange !== '' && !isUsageRangePreset(rawRange)) {
+      return c.json({ error: 'Invalid range preset. Expected cycle, today, 7d, 30d, or all.' }, 400)
+    }
+    const range = rawRange && isUsageRangePreset(rawRange) ? rawRange : 'cycle'
+    const force = body.force === true || c.req.query('force') === '1'
+    const result = await deps.chatService.sampleSubscriptionQuotas(systemUser, {
+      force,
+      range,
+    })
+    return c.json(result)
   })
 
   app.get('/acp/automations', (c) => {

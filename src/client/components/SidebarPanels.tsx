@@ -106,7 +106,7 @@ export default function SidebarPanels({
       {view === 'ports' && <PortsPanelContent canEmbedPreview={canEmbedPreview} onSelectSession={onSelectSession} />}
       {view === 'monitor' && (
         <Suspense fallback={<PanelHeader title={t('workspace.activity.monitor')} />}>
-          <MonitorPanel />
+          <MonitorPanel systemUser={systemUser} />
         </Suspense>
       )}
       {view === 'automations' && (
