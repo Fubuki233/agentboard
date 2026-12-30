@@ -283,6 +283,21 @@ describe('fileTabMenu and FileTab dirty indicator & context menu', () => {
     expect(closeSpy).toHaveBeenCalledTimes(1)
     registerFileTabSaveHandler('tab-1', null)
   })
+
+  test('MonacoFilePreview loads Monaco contextmenu/clipboard/find/multicursor contributions and enables contextmenu', async () => {
+    const fs = await import('node:fs')
+    const path = await import('node:path')
+    const source = fs.readFileSync(
+      path.resolve(import.meta.dir, '../components/MonacoFilePreview.tsx'),
+      'utf8'
+    )
+    expect(source).toContain('monaco-editor/editor/contrib/contextmenu/browser/contextmenu.js')
+    expect(source).toContain('monaco-editor/editor/contrib/clipboard/browser/clipboard.js')
+    expect(source).toContain('monaco-editor/editor/contrib/find/browser/findController.js')
+    expect(source).toContain('monaco-editor/editor/contrib/multicursor/browser/multicursor.js')
+    expect(source).toContain('contextmenu: true')
+    expect(source).toContain('fixedOverflowWidgets: true')
+  })
 })
 
 describe('chatPromptInsert and sessionMenu', () => {

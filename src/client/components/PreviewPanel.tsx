@@ -17,7 +17,14 @@ import { useAppTranslation } from '../i18n/useAppTranslation'
 import { openPortInNewTab, requestPortTicket } from '../lib/portForwardApi'
 import { usePortForwardStore } from '../stores/portForwardStore'
 import PaneDim from './PaneDim'
+import { ExplorerContextMenu, type MenuEntry } from './explorer/ExplorerContextMenu'
 import type { PreviewTabParams } from './workspaceContext'
+import {
+  closeAllTabs,
+  closeOtherTabs,
+  closeTabsToRight,
+  splitTabRight,
+} from './workspaceHooks'
 
 export function PreviewPanel({ api, params }: IDockviewPanelProps<PreviewTabParams>) {
   const { t } = useAppTranslation()
@@ -191,14 +198,34 @@ export function PreviewPanel({ api, params }: IDockviewPanelProps<PreviewTabPara
 
 export function PreviewTab({ api, containerApi, params }: IDockviewPanelHeaderProps<PreviewTabParams>) {
   const { t } = useAppTranslation()
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null)
+  const closeMenu = useCallback(() => setMenu(null), [])
   const entry = usePortForwardStore((state) => state.ports.find((item) => item.port === params.port))
   const close = () => containerApi.getPanel(api.id) && api.close()
   const title = entry?.label ? `${entry.label} (${params.port})` : `:${params.port}`
+
+  const groupPanels = api.group?.panels ?? []
+  const myIndex = groupPanels.findIndex((panel) => panel.id === api.id)
+  const entries: MenuEntry[] = menu
+    ? [
+        { label: '关闭', onSelect: close },
+        { label: '关闭其他', disabled: groupPanels.length <= 1, onSelect: () => closeOtherTabs(api) },
+        { label: '关闭右侧', disabled: myIndex < 0 || myIndex >= groupPanels.length - 1, onSelect: () => closeTabsToRight(api) },
+        { label: '全部关闭', onSelect: () => closeAllTabs(api) },
+        'separator',
+        { label: '向右拆分', onSelect: () => splitTabRight(api, containerApi) },
+      ]
+    : []
 
   return (
     <div
       className="ab-tab flex h-full items-center gap-[7px] pl-[12px] pr-[6px]"
       data-testid={`preview-tab-${params.port}`}
+      onContextMenu={(event) => {
+        event.preventDefault()
+        event.stopPropagation?.()
+        setMenu({ x: event.clientX, y: event.clientY })
+      }}
       onAuxClick={(event) => {
         if (event.button === 1) close()
       }}
@@ -218,6 +245,14 @@ export function PreviewTab({ api, containerApi, params }: IDockviewPanelHeaderPr
       >
         <XCloseIcon width={16} height={16} />
       </button>
+      {menu && (
+        <ExplorerContextMenu
+          x={menu.x}
+          y={menu.y}
+          entries={entries}
+          onClose={closeMenu}
+        />
+      )}
     </div>
   )
 }

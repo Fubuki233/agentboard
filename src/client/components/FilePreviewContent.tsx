@@ -24,6 +24,7 @@ import MarkdownDocumentContent from './MarkdownDocumentContent'
 import MediaFilePreview from './MediaFilePreview'
 import OfficeFilePreview from './OfficeFilePreview'
 import { FileDialogHeader, FileTabActions, type FileViewSwitch } from './FilePreviewActions'
+import { ExplorerContextMenu, type MenuEntry } from './explorer/ExplorerContextMenu'
 import type { EditorSelectionPayload } from './MonacoFilePreview'
 import { appPath } from '../lib/basePath'
 import { startDownload } from '../stores/downloadStore'
@@ -220,6 +221,7 @@ export default function FilePreviewContent({
   const [richTextView, setRichTextView] = useState<'preview' | 'source'>(line ? 'source' : 'preview')
   const [htmlReloadKey, setHtmlReloadKey] = useState(0)
   const [enlargedImage, setEnlargedImage] = useState<{ src: string; alt: string } | null>(null)
+  const [readerMenu, setReaderMenu] = useState<{ x: number; y: number; selectionText: string } | null>(null)
   const htmlPreviewVisible = descriptor.kind === 'text' && html && htmlView === 'preview'
   const svgOfficeVisible = descriptor.kind === 'text' && svg && richTextView === 'preview'
   const spreadsheetOfficeVisible = descriptor.kind === 'text' && spreadsheetText && richTextView === 'preview'
@@ -268,6 +270,7 @@ export default function FilePreviewContent({
     setOfficeDirty(false)
     setMediaError(false)
     setEnlargedImage(null)
+    setReaderMenu(null)
     setConflict(null)
     setBinaryConflict(null)
     setSaveError(null)
@@ -842,7 +845,16 @@ export default function FilePreviewContent({
             </Suspense>
           )}
           {descriptor.kind === 'text' && markdown && markdownView === 'reader' && !loading && !error && (
-            <article className="min-h-full p-4 md:p-8" data-testid="markdown-reader">
+            <article
+              className="min-h-full p-4 md:p-8"
+              data-testid="markdown-reader"
+              onContextMenu={(event) => {
+                event.preventDefault()
+                event.stopPropagation()
+                const selected = window.getSelection?.()?.toString().trim() ?? ''
+                setReaderMenu({ x: event.clientX, y: event.clientY, selectionText: selected })
+              }}
+            >
               <MarkdownDocumentContent
                 content={canEditText ? draftContent : textContent}
                 className="min-w-0"
@@ -851,6 +863,87 @@ export default function FilePreviewContent({
               />
             </article>
           )}
+          {readerMenu && (() => {
+            const targetPath = resolvedPath ?? path
+            const relativePath = toRelativeWorkspacePath(targetPath, sessionRoot)
+            const hasSelection = readerMenu.selectionText.length > 0
+            const entries: MenuEntry[] = [
+              ...(hasSelection
+                ? [
+                    {
+                      label: '复制选中内容',
+                      shortcut: 'Ctrl+C',
+                      onSelect: () => {
+                        void navigator.clipboard?.writeText(readerMenu.selectionText).catch(() => {})
+                      },
+                    },
+                    'separator' as const,
+                  ]
+                : []),
+              {
+                label: hasSelection ? '将选中内容添加到当前聊天' : '添加到当前聊天',
+                onSelect: () =>
+                  dispatchChatPromptInsert({
+                    text: formatEditorChatSnippet({
+                      path: targetPath,
+                      relativePath,
+                      selectionText: readerMenu.selectionText || undefined,
+                      action: 'add',
+                    }),
+                  }),
+              },
+              ...(hasSelection
+                ? [
+                    {
+                      label: '解释选中内容',
+                      onSelect: () =>
+                        dispatchChatPromptInsert({
+                          text: formatEditorChatSnippet({
+                            path: targetPath,
+                            relativePath,
+                            selectionText: readerMenu.selectionText,
+                            action: 'explain',
+                          }),
+                        }),
+                    },
+                    {
+                      label: '审查选中内容',
+                      onSelect: () =>
+                        dispatchChatPromptInsert({
+                          text: formatEditorChatSnippet({
+                            path: targetPath,
+                            relativePath,
+                            selectionText: readerMenu.selectionText,
+                            action: 'review',
+                          }),
+                        }),
+                    },
+                  ]
+                : []),
+              'separator',
+              {
+                label: '复制路径',
+                onSelect: () => void navigator.clipboard?.writeText(targetPath).catch(() => {}),
+              },
+              {
+                label: '复制相对路径',
+                onSelect: () => void navigator.clipboard?.writeText(relativePath).catch(() => {}),
+              },
+              'separator',
+              {
+                label: '切换到源码编辑',
+                onSelect: () => setMarkdownView('source'),
+              },
+            ]
+            return (
+              <ExplorerContextMenu
+                x={readerMenu.x}
+                y={readerMenu.y}
+                entries={entries}
+                onClose={() => setReaderMenu(null)}
+              />
+            )
+          })()}
           {descriptor.kind === 'image' && resolvedPath && !error && (
             <div className="h-full min-h-[60dvh] w-full p-2 md:p-4">
               <ZoomableImageCanvas

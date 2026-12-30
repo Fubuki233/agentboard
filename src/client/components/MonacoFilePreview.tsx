@@ -1,6 +1,22 @@
 import { useEffect, useRef } from 'react'
 import * as monaco from 'monaco-editor/editor/editor.api.js'
 import EditorWorker from 'monaco-editor/editor/editor.worker.js?worker'
+// Core VS Code editor contributions (bare editor.api.js omits these, leaving
+// right-click to fall back to the browser's default context menu).
+import 'monaco-editor/editor/browser/coreCommands.js'
+import 'monaco-editor/editor/contrib/contextmenu/browser/contextmenu.js'
+import 'monaco-editor/editor/contrib/clipboard/browser/clipboard.js'
+import 'monaco-editor/editor/contrib/find/browser/findController.js'
+import 'monaco-editor/editor/contrib/multicursor/browser/multicursor.js'
+import 'monaco-editor/editor/contrib/comment/browser/comment.js'
+import 'monaco-editor/editor/contrib/linesOperations/browser/linesOperations.js'
+import 'monaco-editor/editor/contrib/folding/browser/folding.js'
+import 'monaco-editor/editor/contrib/bracketMatching/browser/bracketMatching.js'
+import 'monaco-editor/editor/contrib/wordHighlighter/browser/wordHighlighter.js'
+import 'monaco-editor/editor/browser/widget/diffEditor/diffEditor.contribution.js'
+import 'monaco-editor/editor/standalone/browser/quickAccess/standaloneCommandsQuickAccess.js'
+import 'monaco-editor/editor/standalone/browser/quickAccess/standaloneGotoLineQuickAccess.js'
+import 'monaco-editor/editor/standalone/browser/quickAccess/standaloneGotoSymbolQuickAccess.js'
 import 'monaco-editor/languages/definitions/cpp/register.js'
 import 'monaco-editor/languages/definitions/csharp/register.js'
 import 'monaco-editor/languages/definitions/css/register.js'
@@ -182,6 +198,8 @@ export default function MonacoFilePreview({
       domReadOnly: readOnly,
       ariaLabel,
       automaticLayout: true,
+      contextmenu: true,
+      fixedOverflowWidgets: true,
       wordWrap: 'on',
       scrollBeyondLastLine: false,
       minimap: { enabled: false },

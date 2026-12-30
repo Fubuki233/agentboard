@@ -138,6 +138,7 @@ export default function FileTab({ api, containerApi, params }: IDockviewPanelHea
       }}
       onContextMenu={(event) => {
         event.preventDefault()
+        event.stopPropagation?.()
         setMenu({ x: event.clientX, y: event.clientY })
       }}
       onAuxClick={(event) => {

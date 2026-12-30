@@ -50,6 +50,7 @@ export default function ChatTab({ params, api, containerApi }: IDockviewPanelHea
       }}
       onContextMenu={(event) => {
         event.preventDefault()
+        event.stopPropagation?.()
         setMenu({ x: event.clientX, y: event.clientY })
       }}
       title={chat ? `${title} (${chat.cwd})` : title}

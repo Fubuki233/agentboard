@@ -87,6 +87,7 @@ export default function TerminalTab({ api, containerApi, params }: IDockviewPane
       onDoubleClick={() => (params.preview ? pin() : toggleMaximize())}
       onContextMenu={(event) => {
         event.preventDefault()
+        event.stopPropagation?.()
         setMenu({ x: event.clientX, y: event.clientY })
       }}
       onAuxClick={(event) => {
