@@ -83,17 +83,26 @@ describe('ActivityBar', () => {
     expect(find(render({ onToggleTerminal: () => {} }), 'toggle-bottom-terminal')).toHaveLength(1)
   })
 
-  test('the monitor dot is absent for normal readings', () => {
-    useHostMetricsStore.setState({ hosts: [HOST], metrics: { local: sample(20) } })
-    expect(find(render(), 'activity-monitor-dot')).toHaveLength(0)
-  })
+  test('the monitor button never shows an alert dot and renders live local CPU gauge when available', () => {
+    // Before metrics arrive: fallback icon without CPU gauge or alert dot
+    const emptyRoot = render()
+    expect(find(emptyRoot, 'activity-monitor-dot')).toHaveLength(0)
+    expect(find(emptyRoot, 'activity-monitor-cpu')).toHaveLength(0)
 
-  test.each([
-    ['a reading is high', HOST, sample(96)],
-    ['a machine is offline', { ...HOST, status: 'error' as const }, sample(20)],
-  ])('the monitor dot is present when %s', (_label, host, metrics) => {
-    useHostMetricsStore.setState({ hosts: [host], metrics: { local: metrics } })
-    expect(find(render(), 'activity-monitor-dot')).toHaveLength(1)
+    // Normal local CPU reading: shows percentage inside button, no alert dot
+    useHostMetricsStore.setState({ hosts: [HOST], metrics: { local: sample(24) }, samples: { local: [sample(18), sample(24)] } })
+    const normalRoot = render()
+    expect(find(normalRoot, 'activity-monitor-dot')).toHaveLength(0)
+    expect(find(normalRoot, 'activity-monitor-cpu')[0]!.children).toEqual(['24', '%'])
+    expect(find(normalRoot, 'activity-monitor')[0]!.props.title).toContain('CPU 24%')
+
+    // High CPU or offline host: still never shows an alert dot, turns gauge reading danger tone
+    useHostMetricsStore.setState({ hosts: [HOST], metrics: { local: sample(96) }, samples: { local: [sample(96)] } })
+    const highRoot = render()
+    expect(find(highRoot, 'activity-monitor-dot')).toHaveLength(0)
+    const highCpu = find(highRoot, 'activity-monitor-cpu')[0]!
+    expect(highCpu.children).toEqual(['96', '%'])
+    expect(String(highCpu.props.className)).toContain('text-danger')
   })
 
   test('the settings item calls onOpenSettings', () => {

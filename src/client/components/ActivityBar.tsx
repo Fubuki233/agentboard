@@ -14,12 +14,12 @@ import {
   SunIcon,
   TerminalIcon,
 } from '@untitledui-icons/react/line'
-import { useMonitorAlert } from '../hooks/useMonitorAlert'
+import { meterTone } from '../lib/systemMetrics'
+import { LOCAL_HOST_ID, useHostMetricsStore } from '../stores/hostMetricsStore'
 import { useThemeStore } from '../stores/themeStore'
 import type { SidebarView } from '../stores/workspaceStore'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import AccountMenu, { type AccountMenuProps } from './AccountMenu'
-import { ALERT_DOT } from './monitor/monitorStyles'
 
 interface ItemProps {
   icon: ComponentType<SVGProps<SVGSVGElement>>
@@ -56,14 +56,136 @@ function Item({ icon: Icon, label, testId, onClick, open, filled = false, childr
   )
 }
 
-function MonitorDot() {
-  const alert = useMonitorAlert()
-  if (!alert) return null
+const CPU_SPARK_WIDTH = 28
+const CPU_SPARK_HEIGHT = 10
+const CPU_SPARK_SAMPLES = 16
+
+function buildCpuSparkline(values: readonly number[]): { line: string; area: string } {
+  const series = values.length === 1 ? [values[0]!, values[0]!] : values
+  const count = series.length
+  const points = series.map((raw, idx) => {
+    const clamped = Math.max(0, Math.min(100, raw))
+    const x = count > 1 ? (idx / (count - 1)) * CPU_SPARK_WIDTH : CPU_SPARK_WIDTH
+    // Keep stroke within [1, height - 1] so 0% and 100% remain visible inside the box.
+    const y = CPU_SPARK_HEIGHT - 1 - (clamped / 100) * (CPU_SPARK_HEIGHT - 2)
+    return `${x.toFixed(1)},${y.toFixed(1)}`
+  })
+  const line = `M ${points.join(' L ')}`
+  const area = `${line} L ${CPU_SPARK_WIDTH},${CPU_SPARK_HEIGHT} L 0,${CPU_SPARK_HEIGHT} Z`
+  return { line, area }
+}
+
+function MonitorCpuItem({
+  label,
+  testId,
+  open,
+  onClick,
+}: {
+  label: string
+  testId: string
+  open: boolean
+  onClick: () => void
+}) {
+  const localHostId = useHostMetricsStore(
+    (state) => state.hosts.find((host) => host.source === 'local')?.id ?? LOCAL_HOST_ID
+  )
+  const metrics = useHostMetricsStore((state) => state.metrics[localHostId] ?? null)
+  const samples = useHostMetricsStore((state) => state.samples[localHostId])
+
+  const cpuPercent =
+    metrics?.cpu && Number.isFinite(metrics.cpu.percent)
+      ? Math.max(0, Math.min(100, Math.round(metrics.cpu.percent)))
+      : null
+  const tone = meterTone(cpuPercent)
+
+  const recentCpu: number[] = []
+  if (samples && samples.length > 0) {
+    const slice = samples.slice(-CPU_SPARK_SAMPLES)
+    for (const item of slice) {
+      if (item.cpu && Number.isFinite(item.cpu.percent)) {
+        recentCpu.push(item.cpu.percent)
+      }
+    }
+  }
+  if (recentCpu.length === 0 && cpuPercent !== null) {
+    recentCpu.push(cpuPercent)
+  }
+
+  const textTone =
+    tone === 'danger'
+      ? 'text-danger'
+      : tone === 'warn'
+        ? 'text-[color:var(--warn)]'
+        : open
+          ? 'text-primary'
+          : 'text-secondary group-hover:text-primary'
+
+  const sparkTone =
+    tone === 'danger'
+      ? 'text-danger'
+      : tone === 'warn'
+        ? 'text-[color:var(--warn)]'
+        : 'text-accent'
+
+  const title = cpuPercent !== null ? `${label} (CPU ${cpuPercent}%)` : label
+
   return (
-    <span
-      data-testid="activity-monitor-dot"
-      className={`absolute left-[35px] top-[9px] size-[8px] rounded-full ring-2 ring-sidebar md:left-[31px] md:size-[7px] ${ALERT_DOT[alert]}`}
-    />
+    <button
+      type="button"
+      onClick={onClick}
+      aria-label={label}
+      aria-pressed={open}
+      title={title}
+      data-testid={testId}
+      className={`group relative flex h-[48px] w-full shrink-0 items-center justify-center transition-colors md:h-[44px] ${
+        open ? 'text-primary' : 'text-muted hover:text-primary'
+      }`}
+    >
+      {open && <span className="absolute left-0 top-[10px] h-[28px] w-[2px] bg-primary md:top-[8px]" />}
+      {cpuPercent === null ? (
+        <span className="flex size-[34px] items-center justify-center rounded-[6px]">
+          <ActivityIcon className="size-[24px] md:size-[22px]" />
+        </span>
+      ) : (
+        <span
+          className={`flex h-[32px] w-[36px] flex-col items-center justify-between overflow-hidden rounded-[6px] border pt-[3px] transition-colors md:h-[30px] md:w-[34px] ${
+            open
+              ? 'border-primary/35 bg-hover/70'
+              : 'border-border/80 bg-surface/60 group-hover:border-primary/25'
+          }`}
+        >
+          <span
+            data-testid="activity-monitor-cpu"
+            className={`px-[1px] font-semibold leading-none tracking-tight tabular-nums ${
+              cpuPercent >= 100 ? 'text-[9px]' : 'text-[10px]'
+            } ${textTone}`}
+          >
+            {cpuPercent}%
+          </span>
+          {(() => {
+            const { line, area } = buildCpuSparkline(recentCpu)
+            return (
+              <svg
+                aria-hidden="true"
+                viewBox={`0 0 ${CPU_SPARK_WIDTH} ${CPU_SPARK_HEIGHT}`}
+                preserveAspectRatio="none"
+                className={`h-[11px] w-full shrink-0 ${sparkTone}`}
+              >
+                <path d={area} fill="currentColor" fillOpacity="0.22" />
+                <path
+                  d={line}
+                  fill="none"
+                  stroke="currentColor"
+                  strokeWidth="1.25"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                />
+              </svg>
+            )
+          })()}
+        </span>
+      )}
+    </button>
   )
 }
 
@@ -117,9 +239,7 @@ export default function ActivityBar({
       </Item>
       <Item icon={FolderIcon} {...viewProps('files')} />
       <Item icon={Globe01Icon} {...viewProps('ports')} />
-      <Item icon={ActivityIcon} {...viewProps('monitor')}>
-        <MonitorDot />
-      </Item>
+      <MonitorCpuItem {...viewProps('monitor')} />
       <Item icon={ClockIcon} {...viewProps('automations')} />
       {onToggleTerminal && (
         <>
