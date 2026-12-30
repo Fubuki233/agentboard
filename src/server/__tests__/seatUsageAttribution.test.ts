@@ -454,6 +454,13 @@ describe('AC-3: UsageLedgerStore SQLite ledger', () => {
 
   test('AC-3b: getSeatUsageSummary resolves workspace_slot_profiles names and filters cycle/today/7d/30d/all', () => {
     db.exec(`
+      CREATE TABLE workspace_slots (
+        system_user TEXT NOT NULL,
+        slot_id TEXT NOT NULL,
+        name TEXT NOT NULL,
+        created_at TEXT NOT NULL,
+        PRIMARY KEY (system_user, slot_id)
+      );
       CREATE TABLE workspace_slot_profiles (
         system_user TEXT NOT NULL,
         slot_id TEXT NOT NULL,
@@ -462,8 +469,17 @@ describe('AC-3: UsageLedgerStore SQLite ledger', () => {
       );
     `)
     db.prepare(
+      `INSERT INTO workspace_slots (system_user, slot_id, name, created_at) VALUES (?, ?, ?, ?)`
+    ).run('alice', 'slot-eng', 'eng-fallback', '2026-12-01T00:00:00.000Z')
+    db.prepare(
+      `INSERT INTO workspace_slots (system_user, slot_id, name, created_at) VALUES (?, ?, ?, ?)`
+    ).run('alice', 'sa7b482bb', 'mzt', '2026-12-01T00:00:00.000Z')
+    db.prepare(
       `INSERT INTO workspace_slot_profiles (system_user, slot_id, display_name) VALUES (?, ?, ?)`
     ).run('alice', 'slot-eng', '前端主席位')
+    db.prepare(
+      `INSERT INTO workspace_slot_profiles (system_user, slot_id, display_name) VALUES (?, ?, ?)`
+    ).run('alice', 'sa7b482bb', '')
 
     const now = new Date('2026-12-30T12:00:00.000Z')
     const resetOld = '2026-12-20T05:00:00.000Z'
@@ -578,6 +594,23 @@ describe('AC-3: UsageLedgerStore SQLite ledger', () => {
       .getSeatUsageSummary('alice', { range: '7d', now })
       .accounts[0]!.seats.find((s) => s.slot === DEFAULT_SLOT_ID)
     expect(renamedDefault?.slotLabel).toBe('默认工作区')
+
+    // Regression: when workspace_slot_profiles.display_name is empty, fall back to workspace_slots.name (column slot_id)
+    ledger.recordUsageEvent({
+      systemUser: 'alice',
+      slot: 'sa7b482bb',
+      chatId: 'c-mzt',
+      agentId: 'claude',
+      accountKey: 'claude:alice@example.com',
+      accountLabel: 'alice@example.com',
+      inputTokens: 100,
+      outputTokens: 50,
+      createdAt: '2026-12-30T10:00:00.000Z',
+    })
+    const mztSeat = ledger
+      .getSeatUsageSummary('alice', { range: 'today', now })
+      .accounts[0]!.seats.find((s) => s.slot === 'sa7b482bb')
+    expect(mztSeat?.slotLabel).toBe('mzt')
   })
 })
 

@@ -990,12 +990,12 @@ export class UsageLedgerStore {
     // 1. Optional workspace_slots fallback names (created by main server)
     try {
       const slotRows = this.db
-        .prepare<{ id: string; name: string }, [string]>(
-          `SELECT id, name FROM workspace_slots WHERE system_user = ?`
+        .prepare<{ slot_id: string; name: string }, [string]>(
+          `SELECT slot_id, name FROM workspace_slots WHERE system_user = ?`
         )
         .all(systemUser)
       for (const row of slotRows) {
-        if (row.name?.trim()) names.set(row.id, row.name.trim())
+        if (row.name?.trim()) names.set(row.slot_id, row.name.trim())
       }
     } catch {
       // Table may not exist in isolated unit test databases
