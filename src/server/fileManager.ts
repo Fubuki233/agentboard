@@ -11,6 +11,7 @@ import { STAGED_UPLOAD_MAX_BYTES, STAGED_UPLOAD_MIN_BYTES } from '../shared/stag
 import { STAGED_DOWNLOAD_MAX_BYTES, STAGED_DOWNLOAD_MIN_BYTES } from '../shared/stagedDownload'
 import type { UploadStagingStore } from './uploadStaging'
 import { StagedUploads } from './stagedUploads'
+import { fileBody } from './fileResponse'
 import { StagedDownloads } from './stagedDownloads'
 
 const MAX_FILE_ENTRIES = 500
@@ -1063,10 +1064,9 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
       const resolved = await localExisting(target.root, requestedPath)
       const stats = await fs.stat(resolved.path)
       if (!stats.isFile()) throw new FileManagerError('not_found', 'Path is not a file', 404)
-      const file = Bun.file(resolved.path)
-      return new Response(file.stream(), {
+      return new Response(fileBody(resolved.path, 0, stats.size), {
         headers: {
-          'Content-Type': file.type || 'application/octet-stream',
+          'Content-Type': Bun.file(resolved.path).type || 'application/octet-stream',
           'Content-Length': String(stats.size),
           'Content-Disposition': fileNameHeader(path.basename(resolved.path)),
           'Cache-Control': 'no-store',
@@ -1125,8 +1125,7 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
         throw new FileManagerError('too_large', 'File is too large to preview', 413)
       }
       const contentLength = Math.min(stats.size, previewLimit)
-      const file = Bun.file(resolved.path).slice(0, contentLength)
-      return new Response(file.stream(), {
+      return new Response(fileBody(resolved.path, 0, contentLength), {
         headers: previewHeaders(
           path.basename(resolved.path),
           descriptor.contentType,
@@ -1320,8 +1319,7 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
       if (!stats.isFile()) throw new FileManagerError('not_found', 'Path is not a file', 404)
 
       const fileName = path.basename(resolved.path)
-      const file = Bun.file(resolved.path)
-      const contentType = renderContentType(fileName) || file.type || 'application/octet-stream'
+      const contentType = renderContentType(fileName) || Bun.file(resolved.path).type || 'application/octet-stream'
       const totalSize = stats.size
       const rangeHeader = c.req.header('range')
 
@@ -1356,7 +1354,7 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
           })
         }
         const chunkLength = end - start + 1
-        return new Response(file.slice(start, end + 1).stream(), {
+        return new Response(fileBody(resolved.path, start, end + 1), {
           status: 206,
           headers: {
             'Content-Type': contentType,
@@ -1370,7 +1368,7 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
         })
       }
 
-      return new Response(file.stream(), {
+      return new Response(fileBody(resolved.path, 0, totalSize), {
         headers: {
           'Content-Type': contentType,
           'Content-Length': String(totalSize),

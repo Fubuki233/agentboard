@@ -125,6 +125,7 @@ import {
   type DirectoryCreateResult,
 } from './directoryCreate'
 import { registerFileManagerRoutes } from './fileManager'
+import { setResponseHeaders } from './fileResponse'
 import { AgySessionTitleStore } from './agySessionTitles'
 import {
   reconcileLiveAgySession,
@@ -600,17 +601,17 @@ app.use('*', async (c, next) => {
   const framedPdf = pathname === '/api/files/preview' &&
     c.res.headers.get('content-type')?.startsWith('application/pdf')
   const framedHtmlRender = pathname.startsWith('/api/files/render/')
-  c.header('Content-Security-Policy', framedHtmlRender
-    ? "frame-ancestors 'self'"
-    : framedPdf
-      ? "frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
-      : `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' http: https: ws: wss:; frame-src ${previewFrameSrcTargets}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' http: https:`)
-  c.header('Referrer-Policy', 'strict-origin-when-cross-origin')
-  c.header('X-Content-Type-Options', 'nosniff')
-  c.header('X-Frame-Options', framedPdf || framedHtmlRender ? 'SAMEORIGIN' : 'DENY')
-  if (config.tlsCert && config.tlsKey) {
-    c.header('Strict-Transport-Security', 'max-age=31536000')
-  }
+  setResponseHeaders(c, {
+    'Content-Security-Policy': framedHtmlRender
+      ? "frame-ancestors 'self'"
+      : framedPdf
+        ? "frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+        : `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' http: https: ws: wss:; frame-src ${previewFrameSrcTargets}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' http: https:`,
+    'Referrer-Policy': 'strict-origin-when-cross-origin',
+    'X-Content-Type-Options': 'nosniff',
+    'X-Frame-Options': framedPdf || framedHtmlRender ? 'SAMEORIGIN' : 'DENY',
+    ...(config.tlsCert && config.tlsKey ? { 'Strict-Transport-Security': 'max-age=31536000' } : {}),
+  })
 })
 
 app.use('/api/*', async (c, next) => {
@@ -646,7 +647,7 @@ app.use('/api/*', async (c, next) => {
     return c.json({ error: 'Authentication required.' }, 401)
   }
   await next()
-  if (auth.required) c.header('Cache-Control', 'no-store')
+  if (auth.required) setResponseHeaders(c, { 'Cache-Control': 'no-store' })
 })
 const slotStore = createWorkspaceSlotStore(db.db)
 const seatIdentity = startSeatIdentityService({
