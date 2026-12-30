@@ -14,7 +14,12 @@ import AgentIcon from '../AgentIcon'
 import SessionMenu, { type MenuAnchor } from '../SessionMenu'
 import StatusGlyph from '../StatusGlyph'
 import { useWorkspaceActions, type ChatTabParams } from '../workspaceContext'
-import { closeOtherTabs } from '../workspaceHooks'
+import {
+  closeAllTabs,
+  closeOtherTabs,
+  closeTabsToRight,
+  splitTabRight,
+} from '../workspaceHooks'
 import EndChatDialog from './EndChatDialog'
 
 export default function ChatTab({ params, api, containerApi }: IDockviewPanelHeaderProps<ChatTabParams>) {
@@ -102,7 +107,10 @@ export default function ChatTab({ params, api, containerApi }: IDockviewPanelHea
               actions={{
                 closeTab: close,
                 closeOthers: () => closeOtherTabs(api),
+                closeRight: () => closeTabsToRight(api),
+                closeAll: () => closeAllTabs(api),
                 pinTab: params.preview ? pin : undefined,
+                splitRight: () => splitTabRight(api, containerApi),
                 ...(chat && chatMenuActions(chat, {
                   onRename: () => setRenameValue(chat.title),
                   onTogglePin: () => void updateChat(chat.id, { systemUser: actions.systemUser, pinned: !chat.pinned }),

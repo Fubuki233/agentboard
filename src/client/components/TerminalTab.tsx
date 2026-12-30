@@ -6,7 +6,13 @@ import { createPortal } from 'react-dom'
 import type { IDockviewPanelHeaderProps } from 'dockview-react'
 import { LayoutBottomIcon, Maximize02Icon, Minimize02Icon, XCloseIcon } from '@untitledui-icons/react/line'
 import { useSessionStore } from '../stores/sessionStore'
-import { closeOtherTabs, useRemoteControl } from './workspaceHooks'
+import {
+  closeAllTabs,
+  closeOtherTabs,
+  closeTabsToRight,
+  splitTabRight,
+  useRemoteControl,
+} from './workspaceHooks'
 import { getBoardColumn } from '../lib/sessionBoard'
 import { terminalMenuActions } from '../lib/sessionMenu'
 import { getPathLeaf, getSessionDisplayName } from '../utils/sessionLabel'
@@ -160,7 +166,10 @@ export default function TerminalTab({ api, containerApi, params }: IDockviewPane
               actions={{
                 closeTab: close,
                 closeOthers: () => closeOtherTabs(api),
+                closeRight: () => closeTabsToRight(api),
+                closeAll: () => closeAllTabs(api),
                 pinTab: params.preview ? pin : undefined,
+                splitRight: () => splitTabRight(api, containerApi),
                 ...(live && {
                   moveToBottom: actions.onMoveToBottom && (() => actions.onMoveToBottom?.(params.sessionId)),
                   ...terminalMenuActions(live, {

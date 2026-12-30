@@ -33,8 +33,11 @@ import { AcpCliCommands } from './cliCommands'
 import { AcpAgentError, AcpProcess, type ActiveTurnRef, type LiveAcpSession } from './process'
 import { flattenOptionChoices } from './options'
 import {
+  buildDshModesState,
+  defaultDshPermissionMode,
   getRegisteredAcpAgents,
   isAgentCommandAvailable,
+  isDshPermissionMode,
   type AcpAgentSpec,
 } from './registry'
 import { AcpChatStore, type StoredAcpChat } from './store'
@@ -125,7 +128,11 @@ export interface AcpChatStatusCallback {
   (payload: AcpChatStatusPayload): void
 }
 
-function poolKey(systemUser: string, agentId: string): string {
+function poolKey(systemUser: string, agentId: string, modeId?: string | null): string {
+  if (agentId === 'dsh') {
+    const resolved = isDshPermissionMode(modeId) ? modeId : defaultDshPermissionMode()
+    return `${systemUser}\u0000${agentId}\u0000${resolved}`
+  }
   return `${systemUser}\u0000${agentId}`
 }
 
@@ -225,17 +232,20 @@ export class AcpChatService {
   listAgents(systemUser: string): AcpAgentSummary[] {
     const out: AcpAgentSummary[] = []
     for (const spec of this.specs.values()) {
-      const proc = this.processes.get(poolKey(systemUser, spec.id))
-      const cached = this.cachedAgentOptions.get(poolKey(systemUser, spec.id))
+      const matchingProcs = Array.from(this.processes.values()).filter(
+        (p) => p.systemUser === systemUser && p.spec.id === spec.id
+      )
+      const cached = this.cachedAgentOptions.get(`${systemUser}\u0000${spec.id}`)
+      const defaultModes = spec.id === 'dsh' ? buildDshModesState() : null
       out.push({
         id: spec.id,
         name: spec.name,
         available: isAgentCommandAvailable(spec.command),
-        running: proc?.running ?? false,
-        busy: proc?.busy ?? false,
+        running: matchingProcs.some((p) => p.running),
+        busy: matchingProcs.some((p) => p.busy),
         command: spec.command,
         configOptions: cached?.configOptions,
-        modes: cached?.modes ?? null,
+        modes: cached?.modes ?? defaultModes,
       })
     }
     return out
@@ -313,7 +323,8 @@ export class AcpChatService {
     if (!spec) {
       throw new AcpAgentError(`Unknown ACP agent: ${input.agentId}`)
     }
-    const cached = this.cachedAgentOptions.get(poolKey(input.systemUser, spec.id))
+    const cached = this.cachedAgentOptions.get(`${input.systemUser}\u0000${spec.id}`)
+    const defaultModes = spec.id === 'dsh' ? buildDshModesState() : undefined
     const stored = this.store.createChat({
       systemUser: input.systemUser,
       slot: input.slot ?? null,
@@ -321,8 +332,9 @@ export class AcpChatService {
       cwd: input.cwd,
       title: input.title,
       acpSessionId: input.acpSessionId ?? null,
+      modeId: defaultModes?.current ?? null,
       configOptions: cached?.configOptions,
-      modes: cached?.modes,
+      modes: cached?.modes ?? defaultModes,
     })
     return this.toSummary(stored)
   }
@@ -383,8 +395,25 @@ export class AcpChatService {
       }
       this.pendingConfigPatches.set(chatId, pending)
       activeTurn.emit({ type: 'config', config: updatedConfigOptions, modes: updatedModes })
+    } else if (
+      isConfigChange &&
+      chat.agentId === 'dsh' &&
+      !chat.acpSessionId &&
+      patch.modeId !== undefined &&
+      patch.configOption === undefined &&
+      isDshPermissionMode(patch.modeId)
+    ) {
+      // Pre-session dsh permission switch: store the chosen mode so the first
+      // message opens directly on that DSH_PERMISSION_MODE process pool.
+      updatedModes = buildDshModesState(patch.modeId)
+      nextModeId = updatedModes.current
+      this.pendingConfigPatches.delete(chatId)
     } else if (isConfigChange) {
-      const proc = this.getOrCreateProcess(systemUser, chat.agentId)
+      const effectiveMode =
+        chat.agentId === 'dsh' && patch.modeId !== undefined && !chat.acpSessionId
+          ? patch.modeId
+          : chat.modeId
+      const proc = this.findProcessForChat(chat) ?? this.getOrCreateProcess(systemUser, chat.agentId, effectiveMode)
       const opened = await proc.openSession(chat.cwd, chat.acpSessionId)
       if (opened.sessionId !== chat.acpSessionId) {
         this.store.updateChat(chatId, { acpSessionId: opened.sessionId, touchUpdatedAt: false })
@@ -428,7 +457,7 @@ export class AcpChatService {
       touchUpdatedAt: isConfigChange,
     })
     if (patch.archived === true && updated?.acpSessionId) {
-      const proc = this.processes.get(poolKey(systemUser, updated.agentId))
+      const proc = this.findProcessForChat(updated)
       if (proc?.running) {
         await proc.closeSession(updated.acpSessionId)
       }
@@ -443,7 +472,7 @@ export class AcpChatService {
     this.pendingConfigPatches.delete(chatId)
     this.stopTurn(chatId, systemUser)
     if (chat.acpSessionId) {
-      const proc = this.processes.get(poolKey(systemUser, chat.agentId))
+      const proc = this.findProcessForChat(chat)
       if (proc?.running) {
         void proc.closeSession(chat.acpSessionId)
       }
@@ -457,7 +486,7 @@ export class AcpChatService {
 
     let forkedAcpSessionId: string | null = null
     if (source.acpSessionId) {
-      const proc = this.processes.get(poolKey(systemUser, source.agentId))
+      const proc = this.findProcessForChat(source)
       if (proc?.running) {
         forkedAcpSessionId = await proc.forkSession(source.acpSessionId, source.cwd)
       }
@@ -491,7 +520,7 @@ export class AcpChatService {
     }
 
     if (chat.acpSessionId) {
-      const proc = this.processes.get(poolKey(systemUser, chat.agentId))
+      const proc = this.findProcessForChat(chat)
       if (proc?.running) {
         await proc.closeSession(chat.acpSessionId)
       }
@@ -536,7 +565,7 @@ export class AcpChatService {
 
     let remoteSessions: AcpRemoteSession[] = []
     try {
-      const proc = this.getOrCreateProcess(systemUser, chat.agentId)
+      const proc = this.findProcessForChat(chat) ?? this.getOrCreateProcess(systemUser, chat.agentId, chat.modeId)
       remoteSessions = await proc.listSessions(options?.allCwds ? undefined : chat.cwd)
     } catch {
       remoteSessions = []
@@ -630,7 +659,7 @@ export class AcpChatService {
       throw new AcpAgentError('请提供要恢复的会话 ID')
     }
     const targetCwd = input.cwd?.trim() || chat.cwd
-    const proc = this.getOrCreateProcess(systemUser, chat.agentId)
+    const proc = this.findProcessForChat(chat) ?? this.getOrCreateProcess(systemUser, chat.agentId, chat.modeId)
     const opened = await proc.openSession(targetCwd, sessionId, { captureHistory: true })
     if (opened.contextLost || opened.sessionId !== sessionId) {
       throw new AcpAgentError('无法加载该历史会话，请确认该会话仍存在')
@@ -1005,7 +1034,7 @@ export class AcpChatService {
     if (!acpSessionId) {
       return { status: 'queue' }
     }
-    const proc = this.processes.get(poolKey(latestChat.systemUser, latestChat.agentId))
+    const proc = this.findProcessForChat(latestChat)
     if (!proc || !proc.running) {
       return { status: 'queue' }
     }
@@ -1226,7 +1255,7 @@ export class AcpChatService {
     const latestChat = this.store.getChat(chat.id)
     const acpSessionId = latestChat?.acpSessionId ?? chat.acpSessionId
     if (acpSessionId) {
-      const proc = this.processes.get(poolKey(chat.systemUser, chat.agentId))
+      const proc = this.findProcessForChat(latestChat ?? chat)
       proc?.cancel(acpSessionId, turn)
     }
   }
@@ -1298,7 +1327,7 @@ export class AcpChatService {
   } | null> {
     const chat = this.store.getChat(chatId)
     if (!chat || chat.systemUser !== systemUser || !chat.acpSessionId) return null
-    const proc = this.processes.get(poolKey(chat.systemUser, chat.agentId))
+    const proc = this.findProcessForChat(chat)
     if (!proc) return null
     const tasks = proc.getSessionTasks(chat.acpSessionId)
     const task = tasks.find((t) => t.id === taskId)
@@ -1367,7 +1396,7 @@ export class AcpChatService {
     if (!chat.acpSessionId) {
       return { stopped: false, tasks: [] }
     }
-    const proc = this.processes.get(poolKey(chat.systemUser, chat.agentId))
+    const proc = this.findProcessForChat(chat)
     if (!proc || !proc.running) {
       return { stopped: false, tasks: [] }
     }
@@ -1391,7 +1420,7 @@ export class AcpChatService {
   }
 
   chatProcess(chat: StoredAcpChat): AcpProcess {
-    return this.getOrCreateProcess(chat.systemUser, chat.agentId)
+    return this.findProcessForChat(chat) ?? this.getOrCreateProcess(chat.systemUser, chat.agentId, chat.modeId)
   }
 
   chatSummary(chat: StoredAcpChat): AcpChatSummary {
@@ -1409,7 +1438,7 @@ export class AcpChatService {
     sessionId: string
     contextLost: boolean
   }> {
-    const proc = this.getOrCreateProcess(chat.systemUser, chat.agentId)
+    const proc = this.findProcessForChat(chat) ?? this.getOrCreateProcess(chat.systemUser, chat.agentId, chat.modeId)
     const opened = await proc.openSession(chat.cwd, chat.acpSessionId)
     if (opened.contextLost) {
       return { proc, sessionId: opened.sessionId, contextLost: true }
@@ -1719,7 +1748,10 @@ export class AcpChatService {
     this.activeTurnRefs.set(chat.id, turnRef)
     let savedMessage: ChatMessage | undefined
     try {
-      const proc = this.getOrCreateProcess(chat.systemUser, chat.agentId)
+      const latestBeforeRun = this.store.getChat(chat.id) ?? chat
+      const proc =
+        this.findProcessForChat(latestBeforeRun) ??
+        this.getOrCreateProcess(latestBeforeRun.systemUser, latestBeforeRun.agentId, latestBeforeRun.modeId)
       const preboundSession = options?.preboundSessionId
         ? proc.getSession(options.preboundSessionId)
         : undefined
@@ -1793,7 +1825,7 @@ export class AcpChatService {
         }
         if (session.commands.length > 0) {
           this.cachedCommands.set(chat.id, session.commands)
-          this.cachedAgentCommands.set(poolKey(chat.systemUser, chat.agentId), session.commands)
+          this.cachedAgentCommands.set(`${chat.systemUser}\u0000${chat.agentId}`, session.commands)
           turnRef.current.emit({ type: 'commands', commands: session.commands })
         }
         if (session.configOptions.length > 0 || session.modes) {
@@ -1927,18 +1959,46 @@ export class AcpChatService {
     }
   }
 
-  private getOrCreateProcess(systemUser: string, agentId: string): AcpProcess {
-    const key = poolKey(systemUser, agentId)
+  private findProcessForChat(chat: StoredAcpChat): AcpProcess | undefined {
+    if (chat.acpSessionId) {
+      for (const proc of this.processes.values()) {
+        if (
+          proc.systemUser === chat.systemUser &&
+          proc.spec.id === chat.agentId &&
+          proc.getSession(chat.acpSessionId)
+        ) {
+          return proc
+        }
+      }
+    }
+    return this.processes.get(poolKey(chat.systemUser, chat.agentId, chat.modeId))
+  }
+
+  private getOrCreateProcess(systemUser: string, agentId: string, modeId?: string | null): AcpProcess {
+    const key = poolKey(systemUser, agentId, modeId)
     const existing = this.processes.get(key)
     if (existing) return existing
 
-    const spec = this.specs.get(agentId)
-    if (!spec) {
+    const baseSpec = this.specs.get(agentId)
+    if (!baseSpec) {
       throw new AcpAgentError(`Unknown ACP agent: ${agentId}`)
     }
+    const spec: AcpAgentSpec =
+      agentId === 'dsh'
+        ? {
+            ...baseSpec,
+            env: {
+              ...baseSpec.env,
+              DSH_PERMISSION_MODE: isDshPermissionMode(modeId)
+                ? modeId
+                : defaultDshPermissionMode(),
+            },
+          }
+        : baseSpec
     const proc = new AcpProcess(spec, systemUser)
     proc.onAgentOptionsCached = (id, configOptions, modes) => {
-      this.cachedAgentOptions.set(poolKey(systemUser, id), { configOptions, modes })
+      const cacheModes = id === 'dsh' ? buildDshModesState() : modes
+      this.cachedAgentOptions.set(`${systemUser}\u0000${id}`, { configOptions, modes: cacheModes })
     }
     proc.onSessionMetaUpdate = (sessionId, patch) => {
       const chats = this.store.listChats({ systemUser, includeArchived: true })
@@ -1947,7 +2007,7 @@ export class AcpChatService {
       if (patch.commands) {
         this.cachedCommands.set(match.id, patch.commands)
         if (patch.commands.length > 0) {
-          this.cachedAgentCommands.set(poolKey(systemUser, match.agentId), patch.commands)
+          this.cachedAgentCommands.set(`${systemUser}\u0000${match.agentId}`, patch.commands)
         }
       }
       if (patch.configOptions !== undefined || patch.modes !== undefined) {
@@ -2057,7 +2117,7 @@ export class AcpChatService {
     //   wait for explicit `end` / tool completion (10 min safety cap only).
     // - Tool calls finished but no text yet (model thinking between steps): 30s.
     // - Assistant text produced with no open tools/task: 8s idle settle.
-    const proc = this.processes.get(poolKey(match.systemUser, match.agentId))
+    const proc = this.findProcessForChat(match)
     const hasActiveAutonomousTask = Boolean(
       proc
         ?.getSessionTasks(sessionId)
@@ -2177,7 +2237,7 @@ export class AcpChatService {
 
   private getVisibleBackgroundTasks(chat: StoredAcpChat): ChatBackgroundTask[] {
     if (!chat.acpSessionId) return []
-    const proc = this.processes.get(poolKey(chat.systemUser, chat.agentId))
+    const proc = this.findProcessForChat(chat)
     if (!proc) return []
     return proc.getSessionTasks(chat.acpSessionId).filter((t) => t.kind !== 'autonomous')
   }
@@ -2205,7 +2265,7 @@ export class AcpChatService {
       modes: chat.modes,
       commands:
         this.cachedCommands.get(chat.id) ??
-        this.cachedAgentCommands.get(poolKey(chat.systemUser, chat.agentId)) ??
+        this.cachedAgentCommands.get(`${chat.systemUser}\u0000${chat.agentId}`) ??
         [],
       liveStatus,
       activeBackgroundTaskCount: activeBackgroundTaskCount > 0 ? activeBackgroundTaskCount : undefined,

@@ -59,7 +59,7 @@ interface RemoteResult {
 }
 
 const REMOTE_FILE_SCRIPT = String.raw`
-import json, os, shutil, sys
+import json, os, shutil, sys, time
 
 action, requested_root, requested_path = sys.argv[1:4]
 root = os.path.realpath(os.path.expanduser(requested_root))
@@ -229,8 +229,48 @@ try:
     elif action == "stat":
         if not os.path.isfile(target):
             fail("not_found", "Path is not a file", 4)
-        size = os.path.getsize(target)
-        print(json.dumps({"path": target, "name": os.path.basename(target), "size": size}))
+        st = os.stat(target)
+        print(json.dumps({"path": target, "name": os.path.basename(target), "size": st.st_size, "mtimeMs": st.st_mtime * 1000.0}))
+    elif action == "write_content":
+        root_prefix = root if root.endswith(os.sep) else root + os.sep
+        if target != root and not target.startswith(root_prefix):
+            fail("forbidden", "Path is outside session root", 3)
+        if not os.path.isfile(target):
+            fail("not_found", "Path is not a file", 4)
+        expected_raw = sys.argv[4] if len(sys.argv) > 4 else ""
+        force_flag = (sys.argv[5] if len(sys.argv) > 5 else "0") == "1"
+        st = os.stat(target)
+        disk_mtime_ms = st.st_mtime * 1000.0
+        if expected_raw and not force_flag:
+            expected_ms = float(expected_raw)
+            if abs(disk_mtime_ms - expected_ms) > 1.0:
+                with open(target, "rb") as src:
+                    disk_bytes = src.read(${MAX_TEXT_PREVIEW_BYTES})
+                print(json.dumps({
+                    "error": "conflict",
+                    "message": "File was modified on disk since it was loaded",
+                    "diskMtimeMs": disk_mtime_ms,
+                    "diskContent": disk_bytes.decode("utf-8", errors="replace"),
+                }))
+                sys.exit(5)
+        data = sys.stdin.buffer.read()
+        tmp_path = os.path.join(os.path.dirname(target), f".agentboard-edit-{os.getpid()}-{int(time.time() * 1000)}.tmp")
+        try:
+            with open(tmp_path, "wb") as out:
+                out.write(data)
+            try:
+                os.chmod(tmp_path, st.st_mode & 0o777)
+            except OSError:
+                pass
+            os.replace(tmp_path, target)
+        except BaseException:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+            raise
+        new_st = os.stat(target)
+        print(json.dumps({"ok": True, "path": target, "mtimeMs": new_st.st_mtime * 1000.0, "size": new_st.st_size}))
     elif action == "read":
         if not os.path.isfile(target):
             fail("not_found", "Path is not a file", 4)
@@ -420,9 +460,10 @@ function previewHeaders(
   name: string,
   contentType: string,
   contentLength: number,
-  truncated: boolean
+  truncated: boolean,
+  mtimeMs?: number
 ): HeadersInit {
-  return {
+  const headers: Record<string, string> = {
     'Content-Type': contentType,
     'Content-Length': String(contentLength),
     'Content-Disposition': inlineFileNameHeader(name),
@@ -430,6 +471,10 @@ function previewHeaders(
     'X-Content-Type-Options': 'nosniff',
     'X-Agentboard-Preview-Truncated': truncated ? 'true' : 'false',
   }
+  if (mtimeMs !== undefined && Number.isFinite(mtimeMs)) {
+    headers['X-Agentboard-File-Mtime-Ms'] = String(mtimeMs)
+  }
+  return headers
 }
 
 type FolderConflictPolicy = 'fail' | 'existOk' | 'rename'
@@ -1045,7 +1090,7 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
         : MAX_BINARY_PREVIEW_BYTES
 
       if (target.remote) {
-        const info = parseRemoteJson<{ name: string; size: number }>(
+        const info = parseRemoteJson<{ name: string; size: number; mtimeMs?: number }>(
           await runRemote(target.remote, 'stat', target.root, requestedPath)
         )
         if (descriptor.kind !== 'text' && info.size > previewLimit) {
@@ -1067,7 +1112,8 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
             info.name,
             descriptor.contentType,
             contentLength,
-            info.size > previewLimit
+            info.size > previewLimit,
+            info.mtimeMs
           ),
         })
       }
@@ -1085,8 +1131,125 @@ export function registerFileManagerRoutes(app: Hono, dependencies: FileManagerDe
           path.basename(resolved.path),
           descriptor.contentType,
           contentLength,
-          stats.size > previewLimit
+          stats.size > previewLimit,
+          stats.mtimeMs
         ),
+      })
+    } catch (error) {
+      return respondError(c, error)
+    }
+  })
+
+  app.put('/api/files/content', async (c) => {
+    try {
+      const body = await c.req.json().catch(() => null) as {
+        sessionId?: unknown
+        systemUser?: unknown
+        path?: unknown
+        content?: unknown
+        expectedMtimeMs?: unknown
+        force?: unknown
+      } | null
+      if (!body || typeof body !== 'object') {
+        throw new FileManagerError('invalid_request', 'Invalid request body', 400)
+      }
+      const sessionId = typeof body.sessionId === 'string' ? body.sessionId : ''
+      const systemUser = typeof body.systemUser === 'string' ? body.systemUser : ''
+      const requestedPath = typeof body.path === 'string' ? body.path.trim() : ''
+      if (!requestedPath) {
+        throw new FileManagerError('invalid_request', 'File path is required', 400)
+      }
+      if (typeof body.content !== 'string') {
+        throw new FileManagerError('invalid_request', 'File content must be a string', 400)
+      }
+      const contentBytes = Buffer.byteLength(body.content, 'utf8')
+      if (contentBytes > MAX_TEXT_PREVIEW_BYTES) {
+        throw new FileManagerError('too_large', 'File content exceeds editable size limit', 413)
+      }
+      const expectedMtimeMs =
+        typeof body.expectedMtimeMs === 'number' && Number.isFinite(body.expectedMtimeMs)
+          ? body.expectedMtimeMs
+          : undefined
+      const force = body.force === true
+
+      const target = resolveTarget(sessionId, systemUser)
+      if (target.remote) {
+        const proc = spawnRemote(
+          target.remote,
+          [
+            'write_content',
+            target.root,
+            requestedPath,
+            expectedMtimeMs !== undefined ? String(expectedMtimeMs) : '',
+            force ? '1' : '0',
+          ],
+          new Blob([body.content]).stream()
+        )
+        const result = await collectRemote(proc, REMOTE_TIMEOUT_MS)
+        const text = new TextDecoder().decode(result.stdout)
+        let parsed: Record<string, unknown> | null = null
+        try {
+          parsed = JSON.parse(text) as Record<string, unknown>
+        } catch {
+          parsed = null
+        }
+        if (parsed?.error === 'conflict') {
+          return c.json(parsed, 409)
+        }
+        const payload = parseRemoteJson<{ ok: boolean; path: string; mtimeMs: number; size: number }>(result)
+        return c.json(payload)
+      }
+
+      const canonicalRoot = await fs.realpath(target.root)
+      const rootPrefix = canonicalRoot.endsWith(path.sep) ? canonicalRoot : `${canonicalRoot}${path.sep}`
+      const expandedRequested = requestedPath === '~'
+        ? os.homedir()
+        : requestedPath.startsWith(`~${path.sep}`)
+          ? path.join(os.homedir(), requestedPath.slice(2))
+          : requestedPath
+      const lexicalAbsolute = path.resolve(canonicalRoot, expandedRequested)
+      if (lexicalAbsolute !== canonicalRoot && !lexicalAbsolute.startsWith(rootPrefix)) {
+        throw new FileManagerError('forbidden', 'Path is outside session root', 403)
+      }
+
+      const resolved = await localExisting(target.root, requestedPath)
+      if (resolved.path !== resolved.root && !resolved.path.startsWith(rootPrefix)) {
+        throw new FileManagerError('forbidden', 'Path is outside session root', 403)
+      }
+      const stats = await fs.stat(resolved.path)
+      if (!stats.isFile()) {
+        throw new FileManagerError('not_found', 'Path is not a file', 404)
+      }
+
+      if (expectedMtimeMs !== undefined && !force && Math.abs(stats.mtimeMs - expectedMtimeMs) > 1) {
+        const diskBytes = await Bun.file(resolved.path).slice(0, MAX_TEXT_PREVIEW_BYTES).arrayBuffer()
+        const diskContent = new TextDecoder('utf-8', { fatal: false }).decode(diskBytes)
+        return c.json(
+          {
+            error: 'conflict',
+            message: 'File was modified on disk since it was loaded',
+            diskMtimeMs: stats.mtimeMs,
+            diskContent,
+          },
+          409
+        )
+      }
+
+      const tmpName = `.agentboard-edit-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}.tmp`
+      const tmpPath = path.join(path.dirname(resolved.path), tmpName)
+      try {
+        await fs.writeFile(tmpPath, body.content, { encoding: 'utf8', mode: stats.mode & 0o777 })
+        await fs.rename(tmpPath, resolved.path)
+      } catch (err) {
+        await fs.rm(tmpPath, { force: true }).catch(() => {})
+        throw err
+      }
+      const nextStats = await fs.stat(resolved.path)
+      return c.json({
+        ok: true,
+        path: resolved.path,
+        mtimeMs: nextStats.mtimeMs,
+        size: nextStats.size,
       })
     } catch (error) {
       return respondError(c, error)

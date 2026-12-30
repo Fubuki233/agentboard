@@ -25,6 +25,7 @@ import 'monaco-editor/languages/definitions/swift/register.js'
 import 'monaco-editor/languages/definitions/typescript/register.js'
 import 'monaco-editor/languages/definitions/xml/register.js'
 import 'monaco-editor/languages/definitions/yaml/register.js'
+import type { EditorChatAction } from '../lib/chatPromptInsert'
 import { terminalThemes, useThemeStore } from '../stores/themeStore'
 
 type MonacoWorkerScope = typeof self & {
@@ -39,12 +40,28 @@ type MonacoWorkerScope = typeof self & {
   },
 }
 
-interface MonacoFilePreviewProps {
+export interface EditorSelectionPayload {
+  selectionText: string
+  startLine: number
+  endLine: number
+}
+
+export interface MonacoFilePreviewProps {
   value: string
   filePath: string
   line?: number
   column?: number
   ariaLabel: string
+  /** Defaults to true for floating previews; tab editors pass false. */
+  readOnly?: boolean
+  onChange?: (nextValue: string) => void
+  onSave?: () => void
+  /**
+   * When set (VS Code 409 save-conflict Compare mode), renders a side-by-side
+   * Monaco Diff Editor: left = read-only disk version, right = editable draft.
+   */
+  diffOriginalValue?: string | null
+  onEditorChatAction?: (action: EditorChatAction, selection: EditorSelectionPayload) => void
 }
 
 function languageForPath(filePath: string): string | undefined {
@@ -69,30 +86,100 @@ monaco.editor.defineTheme('agentboard-dark', {
   colors: { 'editor.background': terminalThemes.dark.background },
 })
 
+function readSelectionInfo(editor: monaco.editor.ICodeEditor): EditorSelectionPayload {
+  const model = editor.getModel()
+  const sel = editor.getSelection()
+  if (!model || !sel) {
+    return { selectionText: '', startLine: 1, endLine: 1 }
+  }
+  const hasSelection = !sel.isEmpty()
+  return {
+    selectionText: hasSelection ? model.getValueInRange(sel) : '',
+    startLine: sel.startLineNumber,
+    endLine: sel.endLineNumber,
+  }
+}
+
+function attachEditorActions(
+  editor: monaco.editor.IStandaloneCodeEditor,
+  readOnly: boolean,
+  refs: {
+    onSaveRef: { current: (() => void) | undefined }
+    onChatActionRef: { current: MonacoFilePreviewProps['onEditorChatAction'] }
+  }
+): void {
+  if (!readOnly) {
+    editor.addAction({
+      id: 'agentboard.saveFile',
+      label: '保存文件',
+      keybindings: [monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS],
+      contextMenuGroupId: 'navigation',
+      contextMenuOrder: 0.5,
+      run: () => {
+        refs.onSaveRef.current?.()
+      },
+    })
+  }
+
+  const addChatAction = (
+    id: string,
+    label: string,
+    action: EditorChatAction,
+    order: number,
+    precondition?: string
+  ) => {
+    editor.addAction({
+      id,
+      label,
+      precondition,
+      contextMenuGroupId: '1_agentboard_chat',
+      contextMenuOrder: order,
+      run: (ed) => {
+        refs.onChatActionRef.current?.(action, readSelectionInfo(ed))
+      },
+    })
+  }
+
+  addChatAction('agentboard.addFileToChat', '添加到当前聊天', 'add', 1)
+  addChatAction('agentboard.explainSelection', '解释选中代码', 'explain', 2, 'editorHasSelection')
+  addChatAction('agentboard.reviewSelection', '审查选中代码', 'review', 3, 'editorHasSelection')
+  addChatAction('agentboard.copyPathAndLine', '复制路径与行号', 'copy_location', 4)
+}
+
 export default function MonacoFilePreview({
   value,
   filePath,
   line,
   column,
   ariaLabel,
+  readOnly = true,
+  onChange,
+  onSave,
+  diffOriginalValue = null,
+  onEditorChatAction,
 }: MonacoFilePreviewProps) {
   const containerRef = useRef<HTMLDivElement>(null)
-  const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null)
+  const modifiedModelRef = useRef<monaco.editor.ITextModel | null>(null)
+  const onChangeRef = useRef(onChange)
+  const onSaveRef = useRef(onSave)
+  const onChatActionRef = useRef(onEditorChatAction)
+  const latestValueRef = useRef(value)
+  onChangeRef.current = onChange
+  onSaveRef.current = onSave
+  onChatActionRef.current = onEditorChatAction
+  latestValueRef.current = value
+
   const theme = useThemeStore((state) => state.theme)
+  const isDiffMode = diffOriginalValue !== null
 
   useEffect(() => {
     const container = containerRef.current
     if (!container) return
 
-    const model = monaco.editor.createModel(
-      value,
-      languageForPath(filePath),
-      monaco.Uri.file(filePath).with({ query: `preview=${++previewInstances}` })
-    )
-    const editor = monaco.editor.create(container, {
-      model,
-      readOnly: true,
-      domReadOnly: true,
+    const lang = languageForPath(filePath)
+    const baseOptions: monaco.editor.IStandaloneEditorConstructionOptions = {
+      readOnly,
+      domReadOnly: readOnly,
       ariaLabel,
       automaticLayout: true,
       wordWrap: 'on',
@@ -103,10 +190,62 @@ export default function MonacoFilePreview({
       lineHeight: 21,
       lineNumbersMinChars: 3,
       renderWhitespace: 'selection',
-      renderLineHighlight: line ? 'all' : 'none',
+      renderLineHighlight: line ? 'all' : 'line',
       padding: { top: 14, bottom: 14 },
+    }
+
+    if (isDiffMode) {
+      const originalModel = monaco.editor.createModel(
+        diffOriginalValue,
+        lang,
+        monaco.Uri.file(filePath).with({ query: `disk=${++previewInstances}` })
+      )
+      const modifiedModel = monaco.editor.createModel(
+        latestValueRef.current,
+        lang,
+        monaco.Uri.file(filePath).with({ query: `draft=${++previewInstances}` })
+      )
+      modifiedModelRef.current = modifiedModel
+
+      const diffEditor = monaco.editor.createDiffEditor(container, {
+        ...baseOptions,
+        originalEditable: false,
+        renderSideBySide: true,
+        enableSplitViewResizing: true,
+      })
+      diffEditor.setModel({ original: originalModel, modified: modifiedModel })
+
+      const modifiedEditor = diffEditor.getModifiedEditor()
+      attachEditorActions(modifiedEditor, readOnly, { onSaveRef, onChatActionRef })
+      const changeSub = modifiedModel.onDidChangeContent(() => {
+        onChangeRef.current?.(modifiedModel.getValue())
+      })
+
+      return () => {
+        changeSub.dispose()
+        modifiedModelRef.current = null
+        diffEditor.dispose()
+        originalModel.dispose()
+        modifiedModel.dispose()
+      }
+    }
+
+    const model = monaco.editor.createModel(
+      latestValueRef.current,
+      lang,
+      monaco.Uri.file(filePath).with({ query: `preview=${++previewInstances}` })
+    )
+    modifiedModelRef.current = model
+
+    const editor = monaco.editor.create(container, {
+      ...baseOptions,
+      model,
     })
-    editorRef.current = editor
+
+    attachEditorActions(editor, readOnly, { onSaveRef, onChatActionRef })
+    const changeSub = model.onDidChangeContent(() => {
+      onChangeRef.current?.(model.getValue())
+    })
 
     if (line) {
       const position = {
@@ -115,21 +254,33 @@ export default function MonacoFilePreview({
       }
       const validated = model.validatePosition(position)
       editor.setPosition(validated)
-      editor.setSelection(new monaco.Selection(
-        validated.lineNumber,
-        validated.column,
-        validated.lineNumber,
-        validated.column
-      ))
+      editor.setSelection(
+        new monaco.Selection(
+          validated.lineNumber,
+          validated.column,
+          validated.lineNumber,
+          validated.column
+        )
+      )
       editor.revealPositionNearTop(validated, monaco.editor.ScrollType.Immediate)
     }
 
     return () => {
-      editorRef.current = null
+      changeSub.dispose()
+      modifiedModelRef.current = null
       editor.dispose()
       model.dispose()
     }
-  }, [ariaLabel, column, filePath, line, value])
+  }, [ariaLabel, column, diffOriginalValue, filePath, isDiffMode, line, readOnly])
+
+  // Sync external reloads/reverts into the existing Monaco model without resetting cursor on user typing.
+  useEffect(() => {
+    const model = modifiedModelRef.current
+    if (!model) return
+    if (model.getValue() !== value) {
+      model.setValue(value)
+    }
+  }, [value])
 
   useEffect(() => {
     monaco.editor.setTheme(theme === 'dark' ? 'agentboard-dark' : 'vs')
@@ -139,7 +290,8 @@ export default function MonacoFilePreview({
     <div
       ref={containerRef}
       className="h-full min-h-0 w-full"
-      data-testid="monaco-file-preview"
+      data-testid={isDiffMode ? 'monaco-file-diff' : 'monaco-file-preview'}
+      data-readonly={readOnly ? 'true' : 'false'}
       role="region"
       aria-label={ariaLabel}
     />

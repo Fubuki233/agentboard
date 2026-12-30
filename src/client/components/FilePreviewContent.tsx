@@ -1,15 +1,24 @@
-// FilePreviewContent.tsx - A file's preview: text in Monaco, Markdown, images, PDF. Shown
-// in a floating dialog (FilePreviewModal) or a workspace tab.
-import { lazy, Suspense, useEffect, useMemo, useRef, useState, type HTMLAttributes, type MouseEvent } from 'react'
+// FilePreviewContent.tsx - A file's preview and editor: editable Monaco in workspace
+// tabs (with VS Code-style 409 save-conflict Compare/Overwrite/Revert), read-only
+// previews for floating dialogs, Markdown, images, and PDF.
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type HTMLAttributes, type MouseEvent } from 'react'
 import { createPortal } from 'react-dom'
 import { describeFilePreview, isHtmlFileName, isMarkdownFileName } from '@shared/filePreview'
 import { useAppTranslation } from '../i18n/useAppTranslation'
+import {
+  dispatchChatPromptInsert,
+  formatEditorChatSnippet,
+  toRelativeWorkspacePath,
+  type EditorChatAction,
+} from '../lib/chatPromptInsert'
 import { FileIcon } from './LocalIcons'
 import ImageLightbox, { ZoomableImageCanvas } from './ImageLightbox'
 import MarkdownDocumentContent from './MarkdownDocumentContent'
 import { FileDialogHeader, FileTabActions, type FileViewSwitch } from './FilePreviewActions'
+import type { EditorSelectionPayload } from './MonacoFilePreview'
 import { appPath } from '../lib/basePath'
 import { startDownload } from '../stores/downloadStore'
+import { useSessionStore } from '../stores/sessionStore'
 
 const MonacoFilePreview = lazy(() => import('./MonacoFilePreview'))
 
@@ -18,6 +27,12 @@ export interface FilePreviewTarget {
   name?: string
   line?: number
   column?: number
+}
+
+export interface FileSaveConflict {
+  diskMtimeMs: number
+  diskContent: string
+  comparing: boolean
 }
 
 export interface FilePreviewContentProps {
@@ -42,6 +57,10 @@ export interface FilePreviewContentProps {
   onOpenDirectory?: (path: string) => void
   /** Offers a button that reveals the resolved file in the file manager. */
   onShowInFileManager?: (path: string) => void
+  /** Notifies the tab host when unsaved edit state changes. */
+  onDirtyChange?: (dirty: boolean) => void
+  /** Registers an async save callback so closing a dirty tab can Save & Close. */
+  onRegisterSave?: (save: (() => Promise<boolean>) | null) => void
 }
 
 export interface ResolvedFileReference {
@@ -130,8 +149,13 @@ export default function FilePreviewContent({
   onOpenPath,
   onOpenDirectory,
   onShowInFileManager,
+  onDirtyChange,
+  onRegisterSave,
 }: FilePreviewContentProps) {
   const { t } = useAppTranslation()
+  const sessionRoot = useSessionStore(
+    (state) => state.sessions.find((item) => item.id === sessionId)?.projectPath
+  )
   const onOpenDirectoryRef = useRef(onOpenDirectory)
   onOpenDirectoryRef.current = onOpenDirectory
   const [resolvedPath, setResolvedPath] = useState<string | null>(path.startsWith('/') ? path : null)
@@ -163,9 +187,14 @@ export default function FilePreviewContent({
     [path, resolvedPath, sessionId, systemUser]
   )
   const [textContent, setTextContent] = useState('')
+  const [draftContent, setDraftContent] = useState('')
+  const [fileMtimeMs, setFileMtimeMs] = useState<number | undefined>(undefined)
   const [loading, setLoading] = useState(descriptor.kind !== 'unsupported')
   const [truncated, setTruncated] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [saving, setSaving] = useState(false)
+  const [saveError, setSaveError] = useState<string | null>(null)
+  const [conflict, setConflict] = useState<FileSaveConflict | null>(null)
   const [markdownView, setMarkdownView] = useState<'reader' | 'source'>('reader')
   const [htmlView, setHtmlView] = useState<'preview' | 'source'>(line ? 'source' : 'preview')
   const [htmlReloadKey, setHtmlReloadKey] = useState(0)
@@ -176,11 +205,25 @@ export default function FilePreviewContent({
     (!markdown || markdownView === 'source') &&
     (!html || htmlView === 'source')
 
+  const canEdit = variant === 'tab' && descriptor.kind === 'text' && !truncated
+  const dirty = canEdit && draftContent !== textContent
+
+  const draftContentRef = useRef(draftContent)
+  draftContentRef.current = draftContent
+  const fileMtimeRef = useRef(fileMtimeMs)
+  fileMtimeRef.current = fileMtimeMs
+
+  useEffect(() => {
+    onDirtyChange?.(dirty)
+  }, [dirty, onDirtyChange])
+
   useEffect(() => {
     setMarkdownView('reader')
     setHtmlView(line ? 'source' : 'preview')
     setHtmlReloadKey(0)
     setEnlargedImage(null)
+    setConflict(null)
+    setSaveError(null)
   }, [path, line])
 
   useEffect(() => {
@@ -202,7 +245,11 @@ export default function FilePreviewContent({
     setLoading(true)
     setError(null)
     setTextContent('')
+    setDraftContent('')
+    setFileMtimeMs(undefined)
     setTruncated(false)
+    setConflict(null)
+    setSaveError(null)
     void fetch(resolveUrl, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) {
@@ -241,6 +288,8 @@ export default function FilePreviewContent({
       setLoading(descriptor.kind !== 'unsupported')
       setError(null)
       setTextContent('')
+      setDraftContent('')
+      setFileMtimeMs(undefined)
       setTruncated(false)
       return
     }
@@ -249,7 +298,11 @@ export default function FilePreviewContent({
     setLoading(true)
     setError(null)
     setTextContent('')
+    setDraftContent('')
+    setFileMtimeMs(undefined)
     setTruncated(false)
+    setConflict(null)
+    setSaveError(null)
     void fetch(previewUrl, { signal: controller.signal })
       .then(async (response) => {
         if (!response.ok) {
@@ -262,8 +315,14 @@ export default function FilePreviewContent({
           }
           throw new Error(message)
         }
-        setTruncated(response.headers.get('x-agentboard-preview-truncated') === 'true')
-        setTextContent(await response.text())
+        const isTruncated = response.headers.get('x-agentboard-preview-truncated') === 'true'
+        const rawMtime = response.headers.get('x-agentboard-file-mtime-ms')
+        const parsedMtime = rawMtime !== null && rawMtime !== '' ? Number(rawMtime) : undefined
+        const loadedText = await response.text()
+        setTruncated(isTruncated)
+        setFileMtimeMs(parsedMtime !== undefined && Number.isFinite(parsedMtime) ? parsedMtime : undefined)
+        setTextContent(loadedText)
+        setDraftContent(loadedText)
       })
       .catch((previewError: unknown) => {
         if (controller.signal.aborted) return
@@ -274,6 +333,101 @@ export default function FilePreviewContent({
       })
     return () => controller.abort()
   }, [descriptor.kind, htmlPreviewVisible, previewUrl, resolvedPath, t])
+
+  const saveFile = useCallback(
+    async (options?: { force?: boolean }): Promise<boolean> => {
+      if (!canEdit || !resolvedPath) return false
+      setSaving(true)
+      setSaveError(null)
+      const contentToSave = draftContentRef.current
+      try {
+        const response = await fetch(appPath('/api/files/content'), {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            sessionId,
+            systemUser,
+            path: resolvedPath,
+            content: contentToSave,
+            expectedMtimeMs: options?.force ? undefined : fileMtimeRef.current,
+            force: options?.force === true,
+          }),
+        })
+        if (response.status === 409) {
+          const payload = (await response.json().catch(() => null)) as {
+            diskMtimeMs?: unknown
+            diskContent?: unknown
+            message?: unknown
+          } | null
+          if (typeof payload?.diskContent === 'string' && typeof payload?.diskMtimeMs === 'number') {
+            setConflict({
+              diskMtimeMs: payload.diskMtimeMs,
+              diskContent: payload.diskContent,
+              comparing: false,
+            })
+            return false
+          }
+          setSaveError(typeof payload?.message === 'string' ? payload.message : '文件已在磁盘被修改，保存冲突')
+          return false
+        }
+        if (!response.ok) {
+          const payload = (await response.json().catch(() => null)) as { message?: string } | null
+          setSaveError(payload?.message || '保存失败')
+          return false
+        }
+        const payload = (await response.json()) as { mtimeMs?: number }
+        setTextContent(contentToSave)
+        if (typeof payload.mtimeMs === 'number' && Number.isFinite(payload.mtimeMs)) {
+          setFileMtimeMs(payload.mtimeMs)
+        }
+        setConflict(null)
+        setSaveError(null)
+        return true
+      } catch (err) {
+        setSaveError(err instanceof Error ? err.message : '保存失败')
+        return false
+      } finally {
+        setSaving(false)
+      }
+    },
+    [canEdit, resolvedPath, sessionId, systemUser]
+  )
+
+  useEffect(() => {
+    if (!onRegisterSave) return
+    onRegisterSave(canEdit ? () => saveFile() : null)
+    return () => onRegisterSave(null)
+  }, [canEdit, onRegisterSave, saveFile])
+
+  const handleRevertToDisk = useCallback(() => {
+    if (!conflict) return
+    setTextContent(conflict.diskContent)
+    setDraftContent(conflict.diskContent)
+    setFileMtimeMs(conflict.diskMtimeMs)
+    setConflict(null)
+    setSaveError(null)
+  }, [conflict])
+
+  const handleEditorChatAction = useCallback(
+    (action: EditorChatAction, selection: EditorSelectionPayload) => {
+      const targetPath = resolvedPath ?? path
+      const relativePath = toRelativeWorkspacePath(targetPath, sessionRoot)
+      const snippet = formatEditorChatSnippet({
+        path: targetPath,
+        relativePath,
+        selectionText: selection.selectionText,
+        startLine: selection.startLine,
+        endLine: selection.endLine,
+        action,
+      })
+      if (action === 'copy_location') {
+        void navigator.clipboard?.writeText(snippet).catch(() => {})
+        return
+      }
+      dispatchChatPromptInsert({ text: snippet })
+    },
+    [path, resolvedPath, sessionRoot]
+  )
 
   const finishMediaLoad = () => {
     setLoading(false)
@@ -317,6 +471,13 @@ export default function FilePreviewContent({
     downloadUrl,
     onDownload: handleDownloadClick,
     onShowInFileManager: onShowInFileManager && (() => onShowInFileManager(resolvedPath ?? path)),
+    save: canEdit
+      ? {
+          dirty,
+          saving,
+          onSave: () => void saveFile(),
+        }
+      : undefined,
     view,
   }
 
@@ -334,6 +495,64 @@ export default function FilePreviewContent({
           />
         ) : (
           actionsSlot && createPortal(<FileTabActions {...actions} />, actionsSlot)
+        )}
+
+        {conflict && (
+          <div
+            role="alert"
+            data-testid="file-conflict-banner"
+            className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-approval/40 bg-approval/10 px-3 py-2 text-xs text-primary"
+          >
+            <span className="font-medium">
+              文件已在磁盘被修改（可能是 Agent 或外部进程写入），保存已中止以避免覆盖。
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="file-conflict-compare"
+                onClick={() =>
+                  setConflict((curr) => (curr ? { ...curr, comparing: !curr.comparing } : null))
+                }
+                className="rounded-md border border-border bg-elevated px-2.5 py-1 text-xs font-medium text-primary hover:bg-hover"
+              >
+                {conflict.comparing ? '退出对比' : '对比差异'}
+              </button>
+              <button
+                type="button"
+                data-testid="file-conflict-overwrite"
+                disabled={saving}
+                onClick={() => void saveFile({ force: true })}
+                className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-accent-foreground hover:bg-accent/90 disabled:opacity-50"
+              >
+                覆盖保存
+              </button>
+              <button
+                type="button"
+                data-testid="file-conflict-revert"
+                onClick={handleRevertToDisk}
+                className="rounded-md border border-border bg-surface px-2.5 py-1 text-xs text-secondary hover:bg-hover hover:text-primary"
+              >
+                采用磁盘版本
+              </button>
+            </div>
+          </div>
+        )}
+
+        {saveError && !conflict && (
+          <div
+            role="alert"
+            data-testid="file-save-error"
+            className="flex shrink-0 items-center justify-between gap-2 border-b border-danger/40 bg-danger/10 px-3 py-1.5 text-xs text-danger"
+          >
+            <span>{saveError}</span>
+            <button
+              type="button"
+              onClick={() => setSaveError(null)}
+              className="rounded px-1.5 py-0.5 text-xs hover:bg-danger/15"
+            >
+              关闭
+            </button>
+          </div>
         )}
 
         <div className={`relative min-h-0 min-w-0 flex-1 bg-base/70 ${sourceEditorVisible || htmlPreviewVisible ? 'overflow-hidden' : 'mobile-scroll-y overflow-auto'}`}>
@@ -360,18 +579,23 @@ export default function FilePreviewContent({
               )}
             >
               <MonacoFilePreview
-                value={textContent}
+                value={canEdit ? draftContent : textContent}
                 filePath={resolvedPath}
                 line={line}
                 column={column}
                 ariaLabel={t('files.codePreview', { name: resolvedName })}
+                readOnly={!canEdit}
+                onChange={canEdit ? setDraftContent : undefined}
+                onSave={canEdit ? () => void saveFile() : undefined}
+                diffOriginalValue={conflict?.comparing ? conflict.diskContent : null}
+                onEditorChatAction={handleEditorChatAction}
               />
             </Suspense>
           )}
           {descriptor.kind === 'text' && markdown && markdownView === 'reader' && !loading && !error && (
             <article className="min-h-full p-4 md:p-8" data-testid="markdown-reader">
               <MarkdownDocumentContent
-                content={textContent}
+                content={canEdit ? draftContent : textContent}
                 className="min-w-0"
                 resolveImageUrl={resolveMarkdownImageUrl}
                 onImageOpen={(src, alt) => setEnlargedImage({ src, alt })}

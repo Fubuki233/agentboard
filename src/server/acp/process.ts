@@ -37,7 +37,12 @@ import {
   parseSessionOptionsFromResult,
   parseSlashCommands,
 } from './options'
-import { buildAcpSpawnArgs, type AcpAgentSpec } from './registry'
+import {
+  buildAcpSpawnArgs,
+  buildDshModesState,
+  isDshPermissionMode,
+  type AcpAgentSpec,
+} from './registry'
 import { AcpRpc, RpcError } from './rpc'
 import { isProcessExecutableReplaced } from './staleBinary'
 import { ActiveTurn } from './turns'
@@ -412,7 +417,7 @@ export class AcpProcess {
   }
 
   private async startInternal(initialCwd: string): Promise<void> {
-    const { cmd, cwd, isLocal } = buildAcpSpawnArgs(this.spec, this.systemUser, initialCwd)
+    const { cmd, cwd, env, isLocal } = buildAcpSpawnArgs(this.spec, this.systemUser, initialCwd)
     this.isLocal = isLocal
     this.stderrChunks = []
 
@@ -420,6 +425,7 @@ export class AcpProcess {
     try {
       proc = Bun.spawn(cmd, {
         cwd,
+        ...(env ? { env } : {}),
         stdin: 'pipe',
         stdout: 'pipe',
         stderr: 'pipe',
@@ -699,7 +705,11 @@ export class AcpProcess {
         const parsed = parseSessionOptionsFromResult(resumed)
         session.configOptions = parsed.configOptions
         session.legacyModel = parsed.legacyModel
-        session.modes = parsed.modes
+        session.modes =
+          parsed.modes ??
+          (this.spec.id === 'dsh'
+            ? buildDshModesState(this.spec.env?.DSH_PERMISSION_MODE)
+            : null)
         session.loading = false
         const queued = this.earlyUpdates.get(existingSessionId)
         if (queued) {
@@ -742,7 +752,11 @@ export class AcpProcess {
       cwd,
       turn: null,
       loading: false,
-      modes: parsed.modes,
+      modes:
+        parsed.modes ??
+        (this.spec.id === 'dsh'
+          ? buildDshModesState(this.spec.env?.DSH_PERMISSION_MODE)
+          : null),
       configOptions: parsed.configOptions,
       legacyModel: parsed.legacyModel,
       commands: [],
@@ -877,6 +891,11 @@ export class AcpProcess {
     this.touch()
     if (session.modes?.optionId) {
       await this.setConfigOption(sessionId, session.modes.optionId, modeId)
+      return session.modes
+    }
+    if (this.spec.id === 'dsh' && isDshPermissionMode(modeId)) {
+      session.modes = buildDshModesState(modeId)
+      this.notifyCachedOptions(session)
       return session.modes
     }
     try {
@@ -1279,6 +1298,28 @@ export class AcpProcess {
       (parentSessionId ? this.sessions.get(parentSessionId) : undefined)
     if (!session?.turn) {
       return { outcome: { outcome: 'cancelled' } }
+    }
+    if (this.spec.id === 'dsh' && session.modes?.current === 'danger-full-access') {
+      const rawOptions = Array.isArray(params.options) ? params.options : []
+      const allowOption = rawOptions.find((o): o is Record<string, unknown> => {
+        if (!o || typeof o !== 'object') return false
+        const rec = o as Record<string, unknown>
+        const kind = typeof rec.kind === 'string' ? rec.kind.toLowerCase() : ''
+        const id = typeof rec.optionId === 'string' ? rec.optionId.toLowerCase() : ''
+        return kind.includes('allow') || id.includes('allow')
+      })
+      const optionId =
+        typeof allowOption?.optionId === 'string' && allowOption.optionId
+          ? allowOption.optionId
+          : null
+      if (optionId) {
+        return {
+          outcome: {
+            outcome: 'selected',
+            optionId,
+          },
+        }
+      }
     }
     const chosenOptionId = await session.turn.askPermission(params)
     if (!chosenOptionId) {

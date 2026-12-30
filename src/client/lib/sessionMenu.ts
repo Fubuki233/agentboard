@@ -8,7 +8,7 @@ import type { AcpChatSummary } from '@shared/acp'
 import type { Session } from '@shared/types'
 
 const GROUPS = [
-  ['closeTab', 'closeOthers', 'pinTab', 'openInTab', 'moveToBottom'],
+  ['closeTab', 'closeOthers', 'closeRight', 'closeAll', 'pinTab', 'splitRight', 'openInTab', 'moveToBottom'],
   ['rename', 'togglePin', 'toAcp', 'toTmux', 'duplicate', 'fork', 'resume', 'exportMarkdown', 'hibernate', 'moveToSlot'],
   ['end'],
 ] as const
@@ -22,7 +22,10 @@ export type SessionMenuActions = Partial<Record<SessionMenuId, (() => void) | un
 const LABELS: Record<SessionMenuId, ParseKeys> = {
   closeTab: 'workspace.closeTab',
   closeOthers: 'workspace.closeOthers',
+  closeRight: 'workspace.closeRight',
+  closeAll: 'workspace.closeAll',
   pinTab: 'workspace.pinTab',
+  splitRight: 'workspace.splitRight',
   openInTab: 'sessionMenu.openInTab',
   moveToBottom: 'sessionMenu.moveToBottom',
   rename: 'session.rename',

@@ -5,6 +5,7 @@
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import type { AcpModesState } from '../../shared/acp'
 import { config } from '../config'
 import { shellQuote } from '../shellQuote'
 import { buildSystemUserSshTarget } from '../systemUsers'
@@ -14,7 +15,52 @@ export interface AcpAgentSpec {
   name: string
   command: string[]
   idleMinutes: number
+  /** Extra environment variables passed to the agent subprocess. */
+  env?: Record<string, string>
 }
+
+export const DSH_PERMISSION_MODE_IDS = [
+  'workspace-write',
+  'danger-full-access',
+  'read-only',
+] as const
+
+export type DshPermissionModeId = (typeof DSH_PERMISSION_MODE_IDS)[number]
+
+export function isDshPermissionMode(value: string | null | undefined): value is DshPermissionModeId {
+  return Boolean(value && (DSH_PERMISSION_MODE_IDS as readonly string[]).includes(value))
+}
+
+export function defaultDshPermissionMode(): DshPermissionModeId {
+  const envVal = process.env.DSH_PERMISSION_MODE?.trim()
+  return isDshPermissionMode(envVal) ? envVal : 'workspace-write'
+}
+
+export function buildDshModesState(current?: string | null): AcpModesState {
+  const resolved = isDshPermissionMode(current) ? current : defaultDshPermissionMode()
+  return {
+    current: resolved,
+    available: [
+      {
+        id: 'workspace-write',
+        name: '工作区可写',
+        description: '允许工作区内读写，越界或高风险操作需要审批',
+      },
+      {
+        id: 'danger-full-access',
+        name: '完全访问',
+        description: '完整文件与命令访问且免审批自动执行',
+      },
+      {
+        id: 'read-only',
+        name: '只读模式',
+        description: '仅限只读检查，写入和命令执行需要审批',
+      },
+    ],
+  }
+}
+
+export const DSH_PERMISSION_MODES: AcpModesState = buildDshModesState()
 
 // 0 disables idle reaping by default so long-running background shells,
 // monitors, and subagents are never killed while waiting between turns.
@@ -170,20 +216,29 @@ export function buildAcpSpawnArgs(
   spec: AcpAgentSpec,
   systemUser: string,
   cwd: string
-): { cmd: string[]; cwd?: string; isLocal: boolean } {
+): { cmd: string[]; cwd?: string; env?: Record<string, string>; isLocal: boolean } {
+  const extraEnv = spec.env && Object.keys(spec.env).length > 0 ? spec.env : undefined
   if (systemUser === config.localSystemUser) {
     return {
       cmd: spec.command,
       cwd: fs.existsSync(cwd) ? cwd : undefined,
+      env: extraEnv ? { ...(process.env as Record<string, string>), ...extraEnv } : undefined,
       isLocal: true,
     }
   }
 
   const target = buildSystemUserSshTarget(systemUser, config.systemUserSshHost)
   const sshOpts = config.systemUserSshOpts ? splitCommandArgs(config.systemUserSshOpts) : []
+  const envPrefix = extraEnv
+    ? [
+        'env',
+        ...Object.entries(extraEnv).map(([k, v]) => `${k}=${shellQuote(v)}`),
+      ]
+    : []
   const remoteCmd = [
     `cd ${shellQuote(cwd)} 2>/dev/null || true;`,
     'exec',
+    ...envPrefix,
     ...spec.command.map(shellQuote),
   ].join(' ')
 

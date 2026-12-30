@@ -5,8 +5,10 @@
 import type { ComponentType, SVGProps } from 'react'
 import {
   ArchiveIcon,
+  ArrowRightIcon,
   ArrowUpRightIcon,
   ClockRewindIcon,
+  Columns03Icon,
   Copy01Icon,
   Download01Icon,
   Edit02Icon,
@@ -28,7 +30,10 @@ import { buildSessionMenu, type SessionMenuActions, type SessionMenuId, type Ses
 const ICONS: Record<SessionMenuId, ComponentType<SVGProps<SVGSVGElement>>> = {
   closeTab: XCloseIcon,
   closeOthers: MinusSquareIcon,
+  closeRight: ArrowRightIcon,
+  closeAll: XSquareIcon,
   pinTab: Pin02Icon,
+  splitRight: Columns03Icon,
   openInTab: ArrowUpRightIcon,
   moveToBottom: LayoutBottomIcon,
   rename: Edit02Icon,

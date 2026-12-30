@@ -26,6 +26,10 @@ import type {
   QueuedChatMessage,
 } from '@shared/acp'
 import { useSpeechEnabled, useVoiceInput } from '../../hooks/useVoiceInput'
+import {
+  INSERT_CHAT_PROMPT_EVENT,
+  type ChatPromptInsertPayload,
+} from '../../lib/chatPromptInsert'
 import ComposerOptionPicker, { normalizeOptionGroups, resolveOptionKind } from './ComposerOptionPicker'
 
 export { normalizeOptionGroups, resolveOptionKind }
@@ -190,6 +194,26 @@ export default function ChatComposer({
     setText(prefill.text)
     textareaRef.current?.focus()
   }, [prefill])
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return
+    const handleInsert = (event: Event) => {
+      const detail = (event as CustomEvent<ChatPromptInsertPayload>).detail
+      if (!detail?.text) return
+      const el = textareaRef.current
+      if (!el || disabled) return
+      // In Dockview, hidden tabs keep mounted DOM nodes with offsetParent === null.
+      if (el.offsetParent === null) return
+      setText((prev) => {
+        if (!prev.trim()) return detail.text
+        const sep = prev.endsWith('\n') || prev.endsWith(' ') ? '' : '\n'
+        return `${prev}${sep}${detail.text}`
+      })
+      el.focus()
+    }
+    window.addEventListener(INSERT_CHAT_PROMPT_EVENT, handleInsert)
+    return () => window.removeEventListener(INSERT_CHAT_PROMPT_EVENT, handleInsert)
+  }, [disabled])
 
   const speechEnabled = useSpeechEnabled()
   const voice = useVoiceInput({

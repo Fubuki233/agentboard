@@ -33,6 +33,7 @@ import {
   type CapturedDrop,
 } from '../../lib/uploadEntries'
 import { copyText } from '../../utils/copyText'
+import { consumePendingRevealInExplorer, REVEAL_IN_EXPLORER_EVENT } from '../../lib/chatPromptInsert'
 import { useAppTranslation } from '../../i18n/useAppTranslation'
 import { ExplorerCache } from './explorerCache'
 import {
@@ -135,6 +136,49 @@ export function useExplorerTree(ctx: FileApiContext, root: string, openPreview: 
       offFolder()
     }
   }, [cache, ctx.sessionId])
+
+  useEffect(() => {
+    let cancelled = false
+    const reveal = async (targetPath: string) => {
+      if (!targetPath || !isSameOrInside(targetPath, root)) return
+      const ancestors: string[] = []
+      let current = parentPath(targetPath)
+      while (isSameOrInside(current, root) && current !== root) {
+        ancestors.unshift(current)
+        const next = parentPath(current)
+        if (next === current) break
+        current = next
+      }
+      await cache.load(root)
+      for (const dir of ancestors) {
+        if (cancelled) return
+        const item = treeRef.current?.getItemInstance(dir)
+        if (item && !item.isExpanded()) item.expand()
+        await cache.load(dir)
+      }
+      if (cancelled) return
+      const instance = treeRef.current
+      if (!instance) return
+      instance.setSelectedItems([targetPath])
+      instance.getItemInstance(targetPath).setFocused()
+      instance.updateDomFocus()
+      scrollToRef.current?.(targetPath)
+    }
+
+    const pending = consumePendingRevealInExplorer()
+    if (pending) void reveal(pending)
+
+    const onReveal = (event: Event) => {
+      const detail = (event as CustomEvent<{ path?: string }>).detail
+      const targetPath = consumePendingRevealInExplorer() || detail?.path
+      if (targetPath) void reveal(targetPath)
+    }
+    window.addEventListener(REVEAL_IN_EXPLORER_EVENT, onReveal)
+    return () => {
+      cancelled = true
+      window.removeEventListener(REVEAL_IN_EXPLORER_EVENT, onReveal)
+    }
+  }, [cache, root])
 
   const entry = (path: string) => cache.entry(path)
   const isFolder = (path: string) => entry(path).kind === 'directory'

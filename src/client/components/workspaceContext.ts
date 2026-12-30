@@ -60,7 +60,7 @@ export interface TerminalTabParams {
   preview: boolean
 }
 
-/** A file preview tab; it reads the file through its session. */
+/** A file preview/editor tab; it reads and saves the file through its session. */
 export interface FileTabParams {
   sessionId: string
   kind: 'file'
@@ -70,6 +70,8 @@ export interface FileTabParams {
   column?: number
   /** Replaced by the next file opened in its group until pinned. */
   preview: boolean
+  /** True when the tab has unsaved edits in Monaco. */
+  dirty?: boolean
 }
 
 /** An embedded frontend preview tab for a forwarded local port. */

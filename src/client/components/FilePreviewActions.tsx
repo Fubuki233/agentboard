@@ -11,6 +11,7 @@ import {
   FolderIcon as FolderLineIcon,
   LinkExternal01Icon,
   RefreshCw01Icon,
+  Save01Icon,
 } from '@untitledui-icons/react/line'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import { DownloadIcon, FileIcon, FolderIcon, XCloseIcon } from './LocalIcons'
@@ -26,18 +27,25 @@ export interface FileViewSwitch {
   onReload?: () => void
 }
 
+export interface FileSaveAction {
+  dirty: boolean
+  saving: boolean
+  onSave: () => void
+}
+
 interface FileActions {
   name: string
   downloadUrl: string
   onDownload: (event: MouseEvent<HTMLAnchorElement>) => void
   onShowInFileManager?: () => void
+  save?: FileSaveAction
   view: FileViewSwitch | null
 }
 
 const iconButton =
   'flex size-[28px] shrink-0 items-center justify-center rounded-[6px] text-muted transition-colors hover:bg-hover hover:text-primary'
 
-export function FileTabActions({ name, downloadUrl, onDownload, onShowInFileManager, view }: FileActions) {
+export function FileTabActions({ name, downloadUrl, onDownload, onShowInFileManager, save, view }: FileActions) {
   const { t } = useAppTranslation()
   const icon = (Icon: ComponentType<SVGProps<SVGSVGElement>>) => <Icon width={15} height={15} />
   const button = (label: string, Icon: ComponentType<SVGProps<SVGSVGElement>>, onClick: () => void, testId: string) => (
@@ -47,6 +55,20 @@ export function FileTabActions({ name, downloadUrl, onDownload, onShowInFileMana
   )
   return (
     <div className="flex items-center gap-[2px] pr-[8px]" data-testid="file-tab-actions">
+      {save?.dirty && (
+        <button
+          type="button"
+          disabled={save.saving}
+          onClick={save.onSave}
+          data-testid="file-save"
+          title={save.saving ? '正在保存…' : '保存 (Ctrl+S)'}
+          aria-label={save.saving ? '正在保存' : '保存'}
+          className="flex h-[26px] shrink-0 items-center gap-1 rounded-[6px] bg-accent/15 px-2 text-xs font-medium text-accent transition-colors hover:bg-accent/25 disabled:opacity-50"
+        >
+          <Save01Icon width={13} height={13} />
+          <span>{save.saving ? '保存中…' : '保存'}</span>
+        </button>
+      )}
       {view?.onReload && button(t('files.reload'), RefreshCw01Icon, view.onReload, 'file-reload')}
       {view?.pageUrl && (
         <a
