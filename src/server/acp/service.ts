@@ -20,6 +20,8 @@ import type {
   ChatMessage,
   ChatPart,
   ChatQuestionAnswers,
+  ChatSessionProjection,
+  ChatTurnDiffPayload,
   QueuedChatMessage,
 } from '../../shared/acp'
 import type { AgentNotificationKind } from '../../shared/types'
@@ -31,6 +33,7 @@ import {
 } from './backgroundTasks'
 import { AcpCliCommands } from './cliCommands'
 import { AcpAgentError, AcpProcess, type ActiveTurnRef, type LiveAcpSession } from './process'
+import { ChatProjectionRegistry } from './projections'
 import { flattenOptionChoices } from './options'
 import {
   buildDshModesState,
@@ -173,6 +176,8 @@ interface SendMessageResult {
 
 export class AcpChatService {
   readonly store: AcpChatStore
+  /** Server-side incremental session projections (turn outline, deliverables, uncompacted diffs). */
+  readonly projections: ChatProjectionRegistry
   /** Local CLI commands answered by the agent (/status, /cost, /login, /logout, /rewind). */
   readonly cli: AcpCliCommands = new AcpCliCommands(this)
   private readonly specs = new Map<string, AcpAgentSpec>()
@@ -215,6 +220,11 @@ export class AcpChatService {
     } = {}
   ) {
     this.store = new AcpChatStore(sqlite)
+    this.projections = new ChatProjectionRegistry(this.store)
+    this.store.addObserver({
+      onMessageAppended: (chatId, message) => this.projections.onMessageAppended(chatId, message),
+      onChatInvalidated: (chatId) => this.projections.invalidate(chatId),
+    })
     this.onNotify = options.onNotify
     this.onChatStatusChange = options.onChatStatusChange
     const specs = options.specs ?? getRegisteredAcpAgents()
@@ -309,6 +319,22 @@ export class AcpChatService {
       hasMore: page.hasMore,
       total: page.total,
     }
+  }
+
+  getChatProjection(chatId: string, systemUser: string): ChatSessionProjection | null {
+    const chat = this.store.getChat(chatId)
+    if (!chat || chat.systemUser !== systemUser) return null
+    return this.projections.getProjection(chatId, this.activeTurns.get(chatId) ?? null)
+  }
+
+  getTurnDiffs(
+    chatId: string,
+    messageId: string,
+    systemUser: string
+  ): ChatTurnDiffPayload | null {
+    const chat = this.store.getChat(chatId)
+    if (!chat || chat.systemUser !== systemUser) return null
+    return this.projections.getTurnDiffs(chatId, messageId, this.activeTurns.get(chatId) ?? null)
   }
 
   createChat(input: {

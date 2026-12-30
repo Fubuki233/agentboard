@@ -9,6 +9,7 @@ export const MAX_PANES = 9
 const FILE_PANEL_PREFIX = 'file:'
 const PREVIEW_PANEL_PREFIX = 'preview:'
 const CHAT_PANEL_PREFIX = 'chat:'
+const DIFF_REVIEW_PANEL_PREFIX = 'diff-review:'
 
 /** Files and ports used to be workspace panels; layouts saved back then still name them. */
 export const RETIRED_PANEL_IDS: readonly string[] = ['explorer', 'ports']
@@ -65,13 +66,36 @@ export function isFilePanelId(id: string): boolean {
   return parseFilePanelId(id) !== null
 }
 
-/** Panels that are not terminal sessions: file, preview, chat and new-session tabs. */
+export function diffReviewPanelId(chatId: string, turnKey: string): string {
+  return `${DIFF_REVIEW_PANEL_PREFIX}${JSON.stringify([chatId, turnKey])}`
+}
+
+export function parseDiffReviewPanelId(id: string): { chatId: string; turnKey: string } | null {
+  if (!id.startsWith(DIFF_REVIEW_PANEL_PREFIX)) return null
+  try {
+    const value: unknown = JSON.parse(id.slice(DIFF_REVIEW_PANEL_PREFIX.length))
+    if (!Array.isArray(value) || value.length !== 2) return null
+    const [chatId, turnKey] = value
+    return typeof chatId === 'string' && typeof turnKey === 'string' && chatId.length > 0 && turnKey.length > 0
+      ? { chatId, turnKey }
+      : null
+  } catch {
+    return null
+  }
+}
+
+export function isDiffReviewPanelId(id: string): boolean {
+  return parseDiffReviewPanelId(id) !== null
+}
+
+/** Panels that are not terminal sessions: file, preview, chat, diff-review and new-session tabs. */
 export function isToolPanelId(id: string): boolean {
   return (
     id === NEW_SESSION_PANEL_ID ||
     isFilePanelId(id) ||
     isPreviewPanelId(id) ||
-    isChatPanelId(id)
+    isChatPanelId(id) ||
+    isDiffReviewPanelId(id)
   )
 }
 
@@ -87,7 +111,14 @@ export function terminalPaneCount(ids: readonly string[]): number {
 export function keepPanes(ids: readonly string[], validIds: ReadonlySet<string>): string[] {
   let terminals = 0
   return ids.filter((id) => {
-    if (id === NEW_SESSION_PANEL_ID || isPreviewPanelId(id) || isChatPanelId(id)) return true
+    if (
+      id === NEW_SESSION_PANEL_ID ||
+      isPreviewPanelId(id) ||
+      isChatPanelId(id) ||
+      isDiffReviewPanelId(id)
+    ) {
+      return true
+    }
     const file = parseFilePanelId(id)
     if (file) return isChatPanelId(file.sessionId) || validIds.has(file.sessionId)
     if (!validIds.has(id) || terminals >= MAX_PANES) return false

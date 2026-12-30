@@ -3,6 +3,7 @@
  * Dockview renders them through portals, which keep this React context.
  */
 import { createContext, useContext } from 'react'
+import type { ChatTurnDiffFile } from '@shared/acp'
 import type { AgentSession, SessionKillSource } from '@shared/types'
 
 /** What the new-session page needs from the app shell, wherever it is shown. */
@@ -96,11 +97,27 @@ export interface NewSessionTabParams {
   preview?: false
 }
 
+/** A single-turn Diff Review tab showing uncompacted per-file diffs in Monaco. */
+export interface DiffReviewTabParams {
+  kind: 'diff-review'
+  chatId: string
+  systemUser: string
+  cwd: string
+  messageId?: string
+  turnIndex?: number
+  title?: string
+  initialFile?: string
+  diffs?: ChatTurnDiffFile[]
+  outputPaths?: string[]
+  preview?: false
+}
+
 export type TabParams =
   | TerminalTabParams
   | FileTabParams
   | PreviewTabParams
   | ChatTabParams
   | NewSessionTabParams
+  | DiffReviewTabParams
 
 export const hibernatingPanelId = (sessionId: string) => `hibernating:${sessionId}`

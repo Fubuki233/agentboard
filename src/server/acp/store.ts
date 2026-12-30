@@ -140,13 +140,27 @@ function rowToMessage(row: MessageRow): ChatMessage {
   }
 }
 
+export interface AcpStoreMutationObserver {
+  onMessageAppended?: (chatId: string, message: ChatMessage) => void
+  onChatInvalidated?: (chatId: string) => void
+}
+
 export class AcpChatStore {
+  private readonly observers = new Set<AcpStoreMutationObserver>()
+
   constructor(private readonly db: SQLiteDatabase) {
     this.db.exec('PRAGMA foreign_keys = ON')
     this.db.exec(CREATE_ACP_TABLES_SQL)
     const columns = this.db.prepare('PRAGMA table_info(acp_chats)').all() as Array<{ name: string }>
     if (!columns.some((col) => col.name === 'title_locked')) {
       this.db.exec('ALTER TABLE acp_chats ADD COLUMN title_locked INTEGER NOT NULL DEFAULT 0')
+    }
+  }
+
+  addObserver(observer: AcpStoreMutationObserver): () => void {
+    this.observers.add(observer)
+    return () => {
+      this.observers.delete(observer)
     }
   }
 
@@ -308,6 +322,9 @@ export class AcpChatStore {
     const result = this.db
       .prepare('DELETE FROM acp_chats WHERE id = $id')
       .run({ $id: chatId })
+    if (result.changes > 0) {
+      for (const observer of this.observers) observer.onChatInvalidated?.(chatId)
+    }
     return result.changes > 0
   }
 
@@ -424,7 +441,7 @@ export class AcpChatStore {
       touchUpdatedAt: true,
     })
 
-    return {
+    const message: ChatMessage = {
       id,
       chatId: input.chatId,
       role: input.role,
@@ -434,6 +451,8 @@ export class AcpChatStore {
       meta: input.meta,
       createdAt,
     }
+    for (const observer of this.observers) observer.onMessageAppended?.(input.chatId, message)
+    return message
   }
 
   /**
@@ -464,6 +483,7 @@ export class AcpChatStore {
     this.db
       .prepare('UPDATE acp_chats SET last_message_preview = $preview WHERE id = $id')
       .run({ $preview: preview || null, $id: chatId })
+    for (const observer of this.observers) observer.onChatInvalidated?.(chatId)
     return ids
   }
 

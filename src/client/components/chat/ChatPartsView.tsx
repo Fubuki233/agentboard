@@ -14,8 +14,10 @@ import {
   TerminalIcon,
 } from '@untitledui-icons/react/line'
 import type { ChatDiffBlock, ChatPart } from '@shared/acp'
+import { extractTurnDeliverables } from '../../lib/turnDeliverables'
 import MarkdownContent from '../MarkdownContent'
 import ChatQuestionCard, { type ChatQuestionCardProps } from './ChatQuestionCard'
+import TurnDeliverablesCard from './TurnDeliverablesCard'
 
 export interface ChatPartsViewProps {
   parts: ChatPart[]
@@ -325,6 +327,8 @@ function ChatPartsView({
 }: ChatPartsViewProps) {
   // The card shows the question; the tool call that asked it would only repeat its raw input.
   const askedByTool = new Set(parts.map((part) => (part.type === 'question' ? part.toolCallId : undefined)))
+  const deliverables = extractTurnDeliverables(parts)
+  const hasDeliverables = deliverables.allPaths.length > 0
   return (
     <div className="space-y-1.5">
       {parts.map((part) => {
@@ -369,26 +373,8 @@ function ChatPartsView({
               />
             )
           case 'outputs':
-            return (
-              <div
-                key={part.id}
-                className="mt-2 flex flex-wrap items-center gap-1.5 rounded-md border border-border-subtle bg-surface/40 px-2.5 py-1.5 text-xs"
-              >
-                <span className="text-[11px] text-muted">已修改文件</span>
-                {part.paths.map((filePath) => (
-                  <button
-                    key={filePath}
-                    type="button"
-                    onClick={() => onOpenFile?.(filePath)}
-                    className="inline-flex items-center gap-1 rounded border border-border bg-base px-2 py-0.5 font-mono text-[11px] text-accent hover:bg-hover"
-                    title={filePath}
-                  >
-                    <File02Icon className="h-3 w-3 shrink-0" />
-                    <span>{basename(filePath)}</span>
-                  </button>
-                ))}
-              </div>
-            )
+            // Rendered once at the bottom of the turn by TurnDeliverablesCard.
+            return null
           case 'error':
             return (
               <div
@@ -403,6 +389,9 @@ function ChatPartsView({
             return null
         }
       })}
+      {hasDeliverables && (
+        <TurnDeliverablesCard deliverables={deliverables} onOpenFile={onOpenFile} />
+      )}
     </div>
   )
 }

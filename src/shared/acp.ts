@@ -376,3 +376,50 @@ export interface ChatRewindResult {
   removedMessageIds: string[]
   chat?: AcpChatSummary
 }
+
+export interface ChatTurnDiffSummary {
+  path: string
+  added: number
+  removed: number
+  status: 'added' | 'modified'
+  edits: number
+}
+
+export type ChatTurnStatus = 'completed' | 'running' | 'interrupted' | 'error' | 'pending'
+
+export interface ChatTurnOutlineEntry {
+  turnIndex: number
+  userMessageId: string
+  assistantMessageId?: string
+  promptPreview: string
+  createdAt: string
+  completedAt?: string
+  seconds?: number
+  status: ChatTurnStatus
+  toolCount: number
+  modifiedFiles: ChatTurnDiffSummary[]
+  outputPaths: string[]
+}
+
+export interface ChatSessionProjection {
+  chatId: string
+  version: number
+  totalMessages: number
+  turnCount: number
+  turns: ChatTurnOutlineEntry[]
+  deliverables: ChatTurnDiffSummary[]
+}
+
+export interface ChatTurnDiffFile extends ChatTurnDiffSummary {
+  oldText: string
+  newText: string
+}
+
+export interface ChatTurnDiffPayload {
+  chatId: string
+  messageId: string
+  turnIndex: number
+  promptPreview: string
+  files: ChatTurnDiffFile[]
+  outputPaths: string[]
+}

@@ -155,6 +155,26 @@ export function createAcpRoutes(deps: AcpRoutesDeps): Hono {
     return jsonMaybeGzip(c, page)
   })
 
+  app.get('/chats/:id/projection', (c) => {
+    const systemUser = getUser(c.req.query('systemUser'))
+    if (!systemUser) return c.json({ error: 'System user is not allowed.' }, 403)
+    const projection = deps.chatService.getChatProjection(c.req.param('id'), systemUser)
+    if (!projection) return c.json({ error: 'Chat not found.' }, 404)
+    return jsonMaybeGzip(c, { projection })
+  })
+
+  app.get('/chats/:id/turns/:messageId/diffs', (c) => {
+    const systemUser = getUser(c.req.query('systemUser'))
+    if (!systemUser) return c.json({ error: 'System user is not allowed.' }, 403)
+    const diff = deps.chatService.getTurnDiffs(
+      c.req.param('id'),
+      c.req.param('messageId'),
+      systemUser
+    )
+    if (!diff) return c.json({ error: 'Turn not found.' }, 404)
+    return jsonMaybeGzip(c, { diff })
+  })
+
   app.patch('/chats/:id', async (c) => {
     let body: {
       systemUser?: unknown

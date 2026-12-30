@@ -15,6 +15,7 @@ import {
 } from 'react'
 import type { ChatMessage } from '@shared/acp'
 import { firstPaintStart, screenfulEnd } from '../lib/chatFirstPaint'
+import { JUMP_CHAT_MESSAGE_EVENT, type JumpChatMessagePayload } from '../lib/chatNavigation'
 
 /** Extend once less than this many screens are left before an edge... */
 const EDGE_SCREENS = 1.5
@@ -155,6 +156,22 @@ export function useMessageWindow({
   }
   const actionsRef = useRef({ showNewest, trim })
   actionsRef.current = { showNewest, trim }
+
+  const messagesRef = useRef(messages)
+  messagesRef.current = messages
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.addEventListener !== 'function') return
+    const onJump = (event: Event) => {
+      const detail = (event as CustomEvent<JumpChatMessagePayload>).detail
+      if (!detail || detail.chatId !== chatId || !detail.messageId) return
+      const list = messagesRef.current
+      if (list.length === 0) return
+      if (!list.some((message) => message.id === detail.messageId)) return
+      setRange(openRange(chatId, list, detail.messageId))
+    }
+    window.addEventListener(JUMP_CHAT_MESSAGE_EVENT, onJump)
+    return () => window.removeEventListener(JUMP_CHAT_MESSAGE_EVENT, onJump)
+  }, [chatId])
 
   return {
     mounted,

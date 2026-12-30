@@ -34,15 +34,19 @@ import HibernatingSessionView from './HibernatingSessionView'
 import FileActionsSlot from './FileActionsSlot'
 import FilePanel from './FilePanel'
 import FileTab, { fileTabTitle } from './FileTab'
+import DiffReviewPanel from './DiffReviewPanel'
+import DiffReviewTab from './DiffReviewTab'
 import { PreviewPanel, PreviewTab } from './PreviewPanel'
 import ChatPane from './chat/ChatPane'
 import ChatTab from './chat/ChatTab'
 import { EmptyWorkspacePage, NewSessionPanel, NewSessionTab } from './chat/NewSessionTab'
 import { useChatStore } from '../stores/chatStore'
+import { OPEN_DIFF_REVIEW_EVENT, type DiffReviewRequest } from '../lib/chatNavigation'
 import {
   NEW_SESSION_PANEL_ID,
   RETIRED_PANEL_IDS,
   chatPanelId,
+  diffReviewPanelId,
   filePanelId,
   isToolPanelId,
   parseChatPanelId,
@@ -58,6 +62,7 @@ import {
   hibernatingPanelId,
   useWorkspaceActions,
   type ChatTabParams,
+  type DiffReviewTabParams,
   type FileTabParams,
   type NewSessionTabParams,
   type PreviewTabParams,
@@ -142,6 +147,7 @@ const COMPONENTS = {
   chat: ChatDockPanel,
   'new-session': NewSessionPanel,
   file: FilePanel,
+  'diff-review': DiffReviewPanel,
   explorer: RetiredPanel,
   ports: RetiredPanel,
   preview: PreviewPanel,
@@ -151,6 +157,7 @@ const TAB_COMPONENTS = {
   chat: ChatTab,
   'new-session': NewSessionTab,
   file: FileTab,
+  'diff-review': DiffReviewTab,
   explorer: RetiredPanel,
   ports: RetiredPanel,
   preview: PreviewTab,
@@ -306,8 +313,8 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
       }
       const params = panel.params as unknown as TabParams | undefined
       if (!params) return
-      // File and preview tabs leave the selected session alone.
-      if (params.kind === 'file' || params.kind === 'preview') return
+      // File, preview, and diff-review tabs leave the selected session alone.
+      if (params.kind === 'file' || params.kind === 'preview' || params.kind === 'diff-review') return
       if (params.kind === 'chat') {
         if (sessionStore.selectedSessionId !== null) sessionStore.setSelectedSessionId(null)
         useChatStore.getState().setSelectedChatId(params.chatId)
@@ -540,6 +547,50 @@ export default function TerminalWorkspace({ sessions, selectedHibernatingSession
     window.addEventListener(CLOSE_ACTIVE_TAB_EVENT, closeActive)
     return () => window.removeEventListener(CLOSE_ACTIVE_TAB_EVENT, closeActive)
   }, [])
+
+  useEffect(() => {
+    if (!ready) return
+    const onOpenDiffReview = (event: Event) => {
+      const req = (event as CustomEvent<DiffReviewRequest>).detail
+      const api = apiRef.current
+      if (!req || !api) return
+      const turnKey = req.messageId || (req.turnIndex ? `turn-${req.turnIndex}` : 'latest')
+      const id = diffReviewPanelId(req.chatId, turnKey)
+      const title = req.title || (req.turnIndex ? `第 ${req.turnIndex} 轮变更` : '单轮变更审查')
+      const nextParams: DiffReviewTabParams = {
+        kind: 'diff-review',
+        chatId: req.chatId,
+        systemUser: req.systemUser,
+        cwd: req.cwd,
+        messageId: req.messageId,
+        turnIndex: req.turnIndex,
+        title,
+        initialFile: req.initialFile,
+        diffs: req.diffs,
+        outputPaths: req.outputPaths,
+        preview: false,
+      }
+      const existing = api.getPanel(id)
+      if (existing) {
+        existing.api.updateParameters(nextParams)
+        existing.api.setActive()
+        return
+      }
+      const activeGroup = api.activeGroup ?? api.groups[0]
+      api.addPanel<DiffReviewTabParams>({
+        id,
+        title,
+        component: 'diff-review',
+        tabComponent: 'diff-review',
+        params: nextParams,
+        position: activeGroup
+          ? { referenceGroup: activeGroup, direction: 'right' }
+          : contentPosition(api),
+      })
+    }
+    window.addEventListener(OPEN_DIFF_REVIEW_EVENT, onOpenDiffReview)
+    return () => window.removeEventListener(OPEN_DIFF_REVIEW_EVENT, onOpenDiffReview)
+  }, [ready])
 
   const handleDrop = useCallback(
     (event: DockviewDidDropEvent) => {
