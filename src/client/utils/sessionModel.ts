@@ -20,6 +20,8 @@ export function getAgentLabel(agentType: AgentType | undefined): string {
       return 'Pi'
     case 'agy':
       return 'Agy'
+    case 'dsh':
+      return 'DSH'
     default:
       return 'Agent'
   }

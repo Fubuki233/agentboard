@@ -1,5 +1,5 @@
 /**
- * Configurable registry of ACP-compatible agents (agy, claude, codex, plus any
+ * Configurable registry of ACP-compatible agents (agy, claude, codex, dsh, plus any
  * custom agents via AGENTBOARD_ACP_AGENTS_JSON).
  */
 import fs from 'node:fs'
@@ -83,6 +83,7 @@ export function getRegisteredAcpAgents(): AcpAgentSpec[] {
   const agyCmdRaw = process.env.AGENTBOARD_ACP_AGY_COMMAND?.trim()
   const claudeCmdRaw = process.env.AGENTBOARD_ACP_CLAUDE_COMMAND?.trim()
   const codexCmdRaw = process.env.AGENTBOARD_ACP_CODEX_COMMAND?.trim()
+  const dshCmdRaw = process.env.AGENTBOARD_ACP_DSH_COMMAND?.trim()
 
   const agyBin = resolveExecutable('agy', [
     path.join(home, '.local', 'bin', 'agy'),
@@ -93,6 +94,10 @@ export function getRegisteredAcpAgents(): AcpAgentSpec[] {
   ])
   const codexAcpBin = resolveExecutable('codex-acp', [
     '/usr/local/bin/codex-acp',
+  ])
+  const dshBin = resolveExecutable('dsh', [
+    path.join(home, '.local', 'bin', 'dsh'),
+    '/usr/local/bin/dsh',
   ])
 
   const specs: AcpAgentSpec[] = [
@@ -112,6 +117,12 @@ export function getRegisteredAcpAgents(): AcpAgentSpec[] {
       id: 'codex',
       name: 'Codex',
       command: codexCmdRaw ? splitCommandArgs(codexCmdRaw) : [codexAcpBin],
+      idleMinutes,
+    },
+    {
+      id: 'dsh',
+      name: 'DeepSeek Harness',
+      command: dshCmdRaw ? splitCommandArgs(dshCmdRaw) : [dshBin, '--profile', 'acp'],
       idleMinutes,
     },
   ]

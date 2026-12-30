@@ -2334,6 +2334,7 @@ registerSlotRoutes(app, {
 })
 
 const acpSocketPath = process.env.AGENTBOARD_ACP_SOCKET?.trim() || ''
+const acpGenerationsPath = process.env.AGENTBOARD_ACP_GENERATIONS_FILE?.trim() || undefined
 const acpChatStore = new AcpChatStore(db.db)
 const broadcastAcpNotification = ({
   kind,
@@ -2391,9 +2392,13 @@ let acpChatService: AcpChatService | null = null
 let unsubscribeAcpDaemon: (() => void) | null = null
 
 if (acpSocketPath) {
-  logger.info('acp_proxy_mode_enabled', { socketPath: acpSocketPath })
+  logger.info('acp_proxy_mode_enabled', {
+    socketPath: acpSocketPath,
+    generationsPath: acpGenerationsPath,
+  })
   unsubscribeAcpDaemon = subscribeAcpDaemonNotifications({
     socketPath: acpSocketPath,
+    generationsPath: acpGenerationsPath,
     onNotify: broadcastAcpNotification,
     onChatStatusChange: broadcastAcpChatStatus,
   })
@@ -2431,6 +2436,7 @@ app.route(
   acpSocketPath
     ? createAcpProxyRoutes({
         socketPath: acpSocketPath,
+        generationsPath: acpGenerationsPath,
         resolveSystemUser: resolveAllowedSystemUser,
       })
     : createAcpRoutes({
@@ -4859,6 +4865,9 @@ function getResumeCommandTemplate(agentType: AgentType): string {
   }
   if (agentType === 'agy') {
     return config.agyResumeCmd
+  }
+  if (agentType === 'dsh') {
+    return 'dsh'
   }
   return config.codexResumeCmd
 }

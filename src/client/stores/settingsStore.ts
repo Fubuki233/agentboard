@@ -141,7 +141,7 @@ export interface CommandPreset {
   label: string
   command: string
   isBuiltIn: boolean
-  agentType?: 'claude' | 'codex' | 'pi' | 'agy'
+  agentType?: 'claude' | 'codex' | 'pi' | 'agy' | 'dsh'
 }
 
 export const DEFAULT_PRESETS: CommandPreset[] = [
@@ -160,7 +160,7 @@ export function isValidPreset(p: unknown): p is CommandPreset {
     typeof obj.label === 'string' && obj.label.trim().length >= 1 && obj.label.length <= 64 &&
     typeof obj.command === 'string' && obj.command.trim().length >= 1 && obj.command.length <= 1024 &&
     typeof obj.isBuiltIn === 'boolean' &&
-    (obj.agentType === undefined || obj.agentType === 'claude' || obj.agentType === 'codex' || obj.agentType === 'pi' || obj.agentType === 'agy')
+    (obj.agentType === undefined || obj.agentType === 'claude' || obj.agentType === 'codex' || obj.agentType === 'pi' || obj.agentType === 'agy' || obj.agentType === 'dsh')
   )
 }
 
@@ -584,7 +584,7 @@ export const useSettingsStore = create<SettingsState>()(
             label: p.label as string,
             command: command || 'claude',
             isBuiltIn: p.isBuiltIn as boolean,
-            agentType: p.agentType as 'claude' | 'codex' | 'pi' | 'agy' | undefined,
+            agentType: p.agentType as 'claude' | 'codex' | 'pi' | 'agy' | 'dsh' | undefined,
           }
         }
 

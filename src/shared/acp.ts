@@ -3,7 +3,7 @@
  * and configuration options used across server and client.
  */
 
-export type AcpAgentId = 'agy' | 'claude' | 'codex' | (string & {})
+export type AcpAgentId = 'agy' | 'claude' | 'codex' | 'dsh' | (string & {})
 
 export interface AcpOptionChoice {
   value: string

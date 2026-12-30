@@ -43,6 +43,7 @@ import { isProcessExecutableReplaced } from './staleBinary'
 import { ActiveTurn } from './turns'
 
 const ACP_PROTOCOL_VERSION = 1
+const DRAIN_SHELL_COMMS = new Set(['bash', 'sh', 'zsh', 'dash'])
 
 export type AcpSteeringMode = 'protocol' | 'concurrent_prompt' | 'none'
 
@@ -278,6 +279,32 @@ export class AcpProcess {
 
   getSession(sessionId: string): LiveAcpSession | undefined {
     return this.sessions.get(sessionId)
+  }
+
+  listOpenSessionIds(): string[] {
+    return Array.from(this.sessions.keys())
+  }
+
+  hasTrackedBackgroundTasks(): boolean {
+    for (const session of this.sessions.values()) {
+      if (session.tasks.activeCount > 0) return true
+    }
+    return false
+  }
+
+  hasLiveShellDescendants(): boolean {
+    if (!this.isLocal || !this.proc?.pid) return false
+    return listLiveDescendantShells(this.proc.pid).some((proc) => DRAIN_SHELL_COMMS.has(proc.comm))
+  }
+
+  /**
+   * True when this process is doing active work that must not be cut short
+   * while draining an older daemon generation (active turns, tracked background
+   * tasks/subagents, or live descendant shells — intentionally excluding idle
+   * permanent MCP server processes).
+   */
+  hasActiveDrainWork(): boolean {
+    return this.busy || this.hasTrackedBackgroundTasks() || this.hasLiveShellDescendants()
   }
 
   getSessionTasks(sessionId: string): ChatBackgroundTask[] {
@@ -539,9 +566,10 @@ export class AcpProcess {
     if (!this.rpc) return []
     this.touch()
     try {
+      const listParams = cwd && path.isAbsolute(cwd) ? { cwd } : {}
       const result = (await this.rpc.request(
         'session/list',
-        cwd ? { cwd } : {},
+        listParams,
         30_000
       )) as { sessions?: unknown } | null
       const rawList = Array.isArray(result?.sessions) ? result.sessions : []
@@ -584,7 +612,18 @@ export class AcpProcess {
     }
     this.touch()
 
-    if (existingSessionId && this.sessions.has(existingSessionId) && !options?.captureHistory) {
+    const sessionCaps =
+      this.capabilities.sessionCapabilities && typeof this.capabilities.sessionCapabilities === 'object'
+        ? (this.capabilities.sessionCapabilities as Record<string, unknown>)
+        : null
+    const canLoad = Boolean(this.capabilities.loadSession || sessionCaps?.load)
+    const canResume = Boolean(sessionCaps?.resume)
+
+    if (
+      existingSessionId &&
+      this.sessions.has(existingSessionId) &&
+      (!options?.captureHistory || !canLoad)
+    ) {
       return {
         sessionId: existingSessionId,
         session: this.sessions.get(existingSessionId)!,
@@ -594,11 +633,6 @@ export class AcpProcess {
     }
 
     const baseParams = { cwd, mcpServers: [] }
-    const sessionCaps =
-      this.capabilities.sessionCapabilities && typeof this.capabilities.sessionCapabilities === 'object'
-        ? (this.capabilities.sessionCapabilities as Record<string, unknown>)
-        : null
-    const canLoad = Boolean(this.capabilities.loadSession || sessionCaps?.load)
 
     if (existingSessionId && canLoad) {
       const collector = options?.captureHistory ? new HistoryReplayCollector() : null
@@ -641,6 +675,50 @@ export class AcpProcess {
       } finally {
         session.loading = false
         session.replayCollector = null
+      }
+    } else if (existingSessionId && canResume) {
+      const session: LiveAcpSession = {
+        sessionId: existingSessionId,
+        cwd,
+        turn: null,
+        loading: true,
+        modes: null,
+        configOptions: [],
+        legacyModel: false,
+        commands: [],
+        tasks: new SessionTaskTracker(),
+      }
+      this.sessions.set(existingSessionId, session)
+      try {
+        const resumed =
+          ((await this.rpc.request(
+            'session/resume',
+            { sessionId: existingSessionId, ...baseParams },
+            60_000
+          )) as Record<string, unknown> | null) ?? {}
+        const parsed = parseSessionOptionsFromResult(resumed)
+        session.configOptions = parsed.configOptions
+        session.legacyModel = parsed.legacyModel
+        session.modes = parsed.modes
+        session.loading = false
+        const queued = this.earlyUpdates.get(existingSessionId)
+        if (queued) {
+          this.earlyUpdates.delete(existingSessionId)
+          for (const update of queued) {
+            this.handleNotification('session/update', { sessionId: existingSessionId, update })
+          }
+        }
+        this.notifyCachedOptions(session)
+        return {
+          sessionId: existingSessionId,
+          session,
+          contextLost: false,
+          reloaded: true,
+        }
+      } catch {
+        this.sessions.delete(existingSessionId)
+      } finally {
+        session.loading = false
       }
     }
 
@@ -864,6 +942,34 @@ export class AcpProcess {
     session.modes = deriveModes(session.configOptions, session.modes)
     this.notifyCachedOptions(session)
     return { configOptions: session.configOptions, modes: session.modes }
+  }
+
+  async closeSession(sessionId: string): Promise<void> {
+    const timer = this.taskEmitTimers.get(sessionId)
+    if (timer) {
+      clearTimeout(timer)
+      this.taskEmitTimers.delete(sessionId)
+    }
+    const hadSession = this.sessions.delete(sessionId)
+    this.earlyUpdates.delete(sessionId)
+    if (!hadSession || !this.rpc || this.rpc.closed) return
+
+    const sessionCaps =
+      this.capabilities.sessionCapabilities && typeof this.capabilities.sessionCapabilities === 'object'
+        ? (this.capabilities.sessionCapabilities as Record<string, unknown>)
+        : null
+    if (!sessionCaps?.close) return
+
+    this.touch()
+    try {
+      await this.rpc.request('session/close', { sessionId }, 15_000)
+    } catch (err) {
+      logger.warn('acp_close_session_failed', {
+        agentId: this.spec.id,
+        sessionId,
+        error: err instanceof Error ? err.message : String(err),
+      })
+    }
   }
 
   async forkSession(sessionId: string, cwd: string): Promise<string | null> {

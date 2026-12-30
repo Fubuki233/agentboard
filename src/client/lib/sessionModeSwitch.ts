@@ -19,11 +19,13 @@ export function mapTmuxAgentToAcpId(agentType?: AgentType, command?: string): st
   if (agentType === 'claude' || agentType === 'claude-rp') return 'claude'
   if (agentType === 'codex') return 'codex'
   if (agentType === 'agy') return 'agy'
+  if (agentType === 'dsh') return 'dsh'
 
   const firstToken = (command ?? '').trim().split(/\s+/)[0]?.toLowerCase() ?? ''
   if (firstToken.includes('claude')) return 'claude'
   if (firstToken.includes('codex')) return 'codex'
   if (firstToken.includes('agy')) return 'agy'
+  if (firstToken === 'dsh' || firstToken.endsWith('/dsh')) return 'dsh'
   return 'agy'
 }
 
@@ -42,6 +44,8 @@ export function buildTmuxCommandForAcpChat(
       return sid ? `claude --resume ${quoteShellArg(sid)}` : 'claude'
     case 'codex':
       return sid ? `codex resume ${quoteShellArg(sid)}` : 'codex'
+    case 'dsh':
+      return 'dsh'
     default:
       return chat.agentId
   }

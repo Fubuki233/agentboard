@@ -180,7 +180,7 @@ export function extractSessionModel(
   filePath: string | undefined,
   agentType?: AgentType
 ): string | null {
-  if (!filePath || agentType === 'agy' || filePath.endsWith('.db')) return null
+  if (!filePath || agentType === 'agy' || agentType === 'dsh' || filePath.endsWith('.db')) return null
 
   try {
     const stat = fs.statSync(filePath)

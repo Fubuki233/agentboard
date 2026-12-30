@@ -171,6 +171,9 @@ export function inferAgentType(command: string): AgentType | undefined {
     if (baseName === 'agy') {
       return 'agy'
     }
+    if (baseName === 'dsh') {
+      return 'dsh'
+    }
 
     // Found a non-skippable command that isn't a known agent
     break

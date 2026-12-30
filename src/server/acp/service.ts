@@ -189,6 +189,15 @@ export class AcpChatService {
   private readonly onNotify?: AcpNotifyCallback
   private readonly onChatStatusChange?: AcpChatStatusCallback
   private readonly lastStatusKeyByChatId = new Map<string, string>()
+  private draining = false
+  private drainingSince: string | null = null
+  private drainGraceMs = 15_000
+  private drainTimer: ReturnType<typeof setInterval> | null = null
+  private readonly processIdleSince = new Map<string, number>()
+  private onOwnershipChange?: (ownedChatIds: string[]) => void
+  private onDrainComplete?: () => void
+  private lastReportedOwnedKey = ''
+  private drainCompleted = false
 
   constructor(
     sqlite: SQLiteDatabase,
@@ -418,6 +427,12 @@ export class AcpChatService {
       modes: updatedModes,
       touchUpdatedAt: isConfigChange,
     })
+    if (patch.archived === true && updated?.acpSessionId) {
+      const proc = this.processes.get(poolKey(systemUser, updated.agentId))
+      if (proc?.running) {
+        await proc.closeSession(updated.acpSessionId)
+      }
+    }
     return updated ? this.toSummary(updated) : null
   }
 
@@ -427,6 +442,12 @@ export class AcpChatService {
     this.queuedMessages.delete(chatId)
     this.pendingConfigPatches.delete(chatId)
     this.stopTurn(chatId, systemUser)
+    if (chat.acpSessionId) {
+      const proc = this.processes.get(poolKey(systemUser, chat.agentId))
+      if (proc?.running) {
+        void proc.closeSession(chat.acpSessionId)
+      }
+    }
     return this.store.deleteChat(chatId)
   }
 
@@ -467,6 +488,13 @@ export class AcpChatService {
     this.queuedMessages.delete(chatId)
     if (this.activeTurns.has(chatId)) {
       this.stopTurn(chatId, systemUser)
+    }
+
+    if (chat.acpSessionId) {
+      const proc = this.processes.get(poolKey(systemUser, chat.agentId))
+      if (proc?.running) {
+        await proc.closeSession(chat.acpSessionId)
+      }
     }
 
     this.store.updateChat(chatId, {
@@ -1404,6 +1432,9 @@ export class AcpChatService {
   getRuntimeStatus(): {
     activeTurns: number
     backgroundTasks: number
+    draining: boolean
+    drainingSince: string | null
+    ownedChatIds: string[]
     chats: Array<{ chatId: string; title: string; agentId: string; elapsedSeconds: number }>
   } {
     const chats: Array<{ chatId: string; title: string; agentId: string; elapsedSeconds: number }> = []
@@ -1422,11 +1453,196 @@ export class AcpChatService {
       if (!proc.running) continue
       backgroundTasks += proc.getActiveBackgroundTaskCount()
     }
-    return { activeTurns: chats.length, backgroundTasks, chats }
+    return {
+      activeTurns: chats.length,
+      backgroundTasks,
+      draining: this.draining,
+      drainingSince: this.drainingSince,
+      ownedChatIds: this.getOwnedChatIds(),
+      chats,
+    }
+  }
+
+  get isDraining(): boolean {
+    return this.draining
+  }
+
+  /**
+   * Chat IDs currently owned by this daemon instance: active turns, queued
+   * messages, and chats whose ACP session is open in a live local process here.
+   */
+  getOwnedChatIds(): string[] {
+    const owned = new Set<string>()
+    for (const [chatId, turn] of this.activeTurns) {
+      if (!turn.done) owned.add(chatId)
+    }
+    for (const [chatId, queue] of this.queuedMessages) {
+      if (queue.length > 0) owned.add(chatId)
+    }
+    for (const proc of this.processes.values()) {
+      if (!proc.running) continue
+      const openSessionIds = new Set(proc.listOpenSessionIds())
+      if (openSessionIds.size === 0) continue
+      const userChats = this.store.listChats({
+        systemUser: proc.systemUser,
+        includeArchived: true,
+      })
+      for (const chat of userChats) {
+        if (chat.agentId === proc.spec.id && chat.acpSessionId && openSessionIds.has(chat.acpSessionId)) {
+          owned.add(chat.id)
+        }
+      }
+    }
+    return Array.from(owned).sort()
+  }
+
+  /**
+   * Enters graceful drain mode (Option A): idle processes are released right
+   * away so their chats move to the new generation, while processes with active
+   * turns, queued messages, tracked background tasks, or live shells remain
+   * running on this frozen generation until they go idle for `graceMs`.
+   */
+  async startDrain(options: {
+    graceMs?: number
+    pollMs?: number
+    onOwnershipChange?: (ownedChatIds: string[]) => void
+    onDrained?: () => void
+  } = {}): Promise<{ draining: boolean; ownedChatIds: string[]; drained: boolean }> {
+    if (options.graceMs !== undefined && Number.isFinite(options.graceMs) && options.graceMs >= 0) {
+      this.drainGraceMs = options.graceMs
+    }
+    if (options.onOwnershipChange) this.onOwnershipChange = options.onOwnershipChange
+    if (options.onDrained) this.onDrainComplete = options.onDrained
+
+    const firstStart = !this.draining
+    if (firstStart) {
+      this.draining = true
+      this.drainingSince = new Date().toISOString()
+      this.drainCompleted = false
+      this.processIdleSince.clear()
+      logger.info('acp_service_drain_started', {
+        graceMs: this.drainGraceMs,
+        initialOwnedChats: this.getOwnedChatIds().length,
+      })
+    }
+
+    const drained = await this.evaluateDrain(firstStart)
+    const ownedChatIds = this.getOwnedChatIds()
+    this.reportOwnedChatIds(ownedChatIds, true)
+
+    if (drained) {
+      this.finishDrain()
+      return { draining: true, ownedChatIds: [], drained: true }
+    }
+
+    if (!this.drainTimer) {
+      const pollMs =
+        options.pollMs !== undefined && Number.isFinite(options.pollMs) && options.pollMs >= 20
+          ? options.pollMs
+          : 2_000
+      this.drainTimer = setInterval(() => {
+        void this.evaluateDrain(false).then((isDone) => {
+          this.reportOwnedChatIds(this.getOwnedChatIds(), false)
+          if (isDone) this.finishDrain()
+        })
+      }, pollMs)
+      if (typeof this.drainTimer.unref === 'function') {
+        this.drainTimer.unref()
+      }
+    }
+
+    return { draining: true, ownedChatIds, drained: false }
+  }
+
+  private hasActiveOrQueuedChatForPool(systemUser: string, agentId: string): boolean {
+    for (const [chatId, turn] of this.activeTurns) {
+      if (turn.done) continue
+      const chat = this.store.getChat(chatId)
+      if (chat && chat.systemUser === systemUser && chat.agentId === agentId) return true
+    }
+    for (const [chatId, queue] of this.queuedMessages) {
+      if (queue.length === 0) continue
+      const chat = this.store.getChat(chatId)
+      if (chat && chat.systemUser === systemUser && chat.agentId === agentId) return true
+    }
+    return false
+  }
+
+  private async evaluateDrain(releaseIdleImmediately: boolean): Promise<boolean> {
+    const now = Date.now()
+    for (const [key, proc] of Array.from(this.processes.entries())) {
+      if (!proc.running) {
+        this.processIdleSince.delete(key)
+        this.processes.delete(key)
+        continue
+      }
+      const busy =
+        proc.hasActiveDrainWork() ||
+        this.hasActiveOrQueuedChatForPool(proc.systemUser, proc.spec.id)
+      if (busy) {
+        this.processIdleSince.delete(key)
+        continue
+      }
+      if (releaseIdleImmediately || this.drainGraceMs === 0) {
+        await this.releaseDrainedProcess(key, proc)
+        continue
+      }
+      const idleSince = this.processIdleSince.get(key)
+      if (idleSince === undefined) {
+        this.processIdleSince.set(key, now)
+        continue
+      }
+      if (now - idleSince >= this.drainGraceMs) {
+        await this.releaseDrainedProcess(key, proc)
+      }
+    }
+
+    const hasActiveTurns = Array.from(this.activeTurns.values()).some((t) => !t.done)
+    const hasQueued = Array.from(this.queuedMessages.values()).some((q) => q.length > 0)
+    const hasRunningProcs = Array.from(this.processes.values()).some((p) => p.running)
+    return !hasActiveTurns && !hasQueued && !hasRunningProcs
+  }
+
+  private async releaseDrainedProcess(key: string, proc: AcpProcess): Promise<void> {
+    this.processIdleSince.delete(key)
+    for (const sessionId of proc.listOpenSessionIds()) {
+      await proc.closeSession(sessionId).catch(() => {})
+    }
+    await proc.stop().catch(() => {})
+    if (this.processes.get(key) === proc) {
+      this.processes.delete(key)
+    }
+    logger.info('acp_drained_process_released', {
+      agentId: proc.spec.id,
+      systemUser: proc.systemUser,
+    })
+  }
+
+  private reportOwnedChatIds(ownedChatIds: string[], force: boolean): void {
+    const key = ownedChatIds.join(',')
+    if (!force && key === this.lastReportedOwnedKey) return
+    this.lastReportedOwnedKey = key
+    this.onOwnershipChange?.(ownedChatIds)
+  }
+
+  private finishDrain(): void {
+    if (this.drainCompleted) return
+    this.drainCompleted = true
+    if (this.drainTimer) {
+      clearInterval(this.drainTimer)
+      this.drainTimer = null
+    }
+    this.reportOwnedChatIds([], true)
+    logger.info('acp_service_drain_complete')
+    this.onDrainComplete?.()
   }
 
   async shutdown(): Promise<void> {
     clearInterval(this.reapTimer)
+    if (this.drainTimer) {
+      clearInterval(this.drainTimer)
+      this.drainTimer = null
+    }
     for (const timer of this.autonomousTurnTimers.values()) {
       clearTimeout(timer)
     }
@@ -1954,6 +2170,9 @@ export class AcpChatService {
       activeBackgroundTaskCount,
       updatedAt: chat.updatedAt,
     })
+    if (this.draining) {
+      this.reportOwnedChatIds(this.getOwnedChatIds(), false)
+    }
   }
 
   private getVisibleBackgroundTasks(chat: StoredAcpChat): ChatBackgroundTask[] {

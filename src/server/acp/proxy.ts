@@ -1,9 +1,20 @@
 /**
  * HTTP + SSE Unix-socket proxy from the main Agentboard web server to the
- * standalone ACP sidecar daemon (`agentboard-acp.service`).
+ * standalone ACP sidecar daemon(s) (`agentboard-acp.service` and versioned
+ * draining generations listed in `acp-generations.json`).
  */
+import fs from 'node:fs'
 import { Hono, type Context } from 'hono'
 import type { AcpDaemonEvent, AcpNotificationPayload } from './daemon'
+import {
+  defaultGenerationsPath,
+  listDrainingGenerations,
+  listNotificationSockets,
+  readGenerationManifest,
+  resolveRouteForRequest,
+  type AcpGenerationEntry,
+  type AcpGenerationManifest,
+} from './generations'
 import type { AcpChatStatusPayload } from './service'
 import { logger } from '../logger'
 
@@ -11,7 +22,33 @@ const GZIP_MIN_BYTES = 2048
 
 export interface AcpProxyDeps {
   socketPath: string
+  /** Optional path to `acp-generations.json` (defaults next to `socketPath`). */
+  generationsPath?: string
   resolveSystemUser: (requested?: string) => string | null
+}
+
+function createManifestCache(manifestPath: string): () => AcpGenerationManifest | null {
+  let lastMtimeMs: number | null = null
+  let lastSize: number | null = null
+  let cached: AcpGenerationManifest | null = null
+
+  return () => {
+    try {
+      const stat = fs.statSync(manifestPath)
+      if (lastMtimeMs === stat.mtimeMs && lastSize === stat.size) {
+        return cached
+      }
+      lastMtimeMs = stat.mtimeMs
+      lastSize = stat.size
+      cached = readGenerationManifest(manifestPath)
+      return cached
+    } catch {
+      lastMtimeMs = null
+      lastSize = null
+      cached = null
+      return null
+    }
+  }
 }
 
 async function resolveProxySystemUser(
@@ -96,8 +133,199 @@ export function relayEventStream(
   })
 }
 
+async function fetchJsonFromSocket<T>(
+  socketPath: string,
+  url: string,
+  headers: Headers,
+  timeoutMs = 2_500
+): Promise<T | null> {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), timeoutMs)
+  if (typeof timer.unref === 'function') timer.unref()
+  try {
+    const res = await fetch(url, {
+      method: 'GET',
+      headers,
+      signal: controller.signal,
+      unix: socketPath,
+    } as RequestInit & { unix: string })
+    if (!res.ok) return null
+    return (await res.json()) as T
+  } catch {
+    return null
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
+async function mergeDrainingChatStatuses(
+  payloadBytes: Uint8Array<ArrayBuffer>,
+  upstreamUrl: string,
+  headers: Headers,
+  draining: AcpGenerationEntry[]
+): Promise<Uint8Array<ArrayBuffer>> {
+  const relevant = draining.filter((g) => g.ownedChatIds.length > 0)
+  if (relevant.length === 0) return payloadBytes
+
+  let primaryBody: { chats?: Array<Record<string, unknown>> }
+  try {
+    primaryBody = JSON.parse(new TextDecoder().decode(payloadBytes)) as {
+      chats?: Array<Record<string, unknown>>
+    }
+  } catch {
+    return payloadBytes
+  }
+  if (!Array.isArray(primaryBody.chats) || primaryBody.chats.length === 0) {
+    return payloadBytes
+  }
+
+  const overlays = new Map<
+    string,
+    { liveStatus: unknown; activeBackgroundTaskCount: unknown }
+  >()
+
+  await Promise.all(
+    relevant.map(async (gen) => {
+      const ownedSet = new Set(gen.ownedChatIds)
+      const data = await fetchJsonFromSocket<{ chats?: Array<Record<string, unknown>> }>(
+        gen.socketPath,
+        upstreamUrl,
+        headers
+      )
+      if (!data || !Array.isArray(data.chats)) return
+      for (const chat of data.chats) {
+        const id = typeof chat.id === 'string' ? chat.id : ''
+        if (!id || !ownedSet.has(id)) continue
+        overlays.set(id, {
+          liveStatus: chat.liveStatus,
+          activeBackgroundTaskCount: chat.activeBackgroundTaskCount,
+        })
+      }
+    })
+  )
+
+  if (overlays.size === 0) return payloadBytes
+
+  const mergedChats = primaryBody.chats.map((chat) => {
+    const id = typeof chat.id === 'string' ? chat.id : ''
+    const overlay = id ? overlays.get(id) : undefined
+    if (!overlay) return chat
+    return {
+      ...chat,
+      ...(overlay.liveStatus !== undefined ? { liveStatus: overlay.liveStatus } : {}),
+      ...(overlay.activeBackgroundTaskCount !== undefined
+        ? { activeBackgroundTaskCount: overlay.activeBackgroundTaskCount }
+        : {}),
+    }
+  })
+
+  return new Uint8Array(new TextEncoder().encode(JSON.stringify({ ...primaryBody, chats: mergedChats })))
+}
+
+interface AcpStatusBody {
+  activeTurns?: number
+  backgroundTasks?: number
+  chats?: Array<{ chatId: string; title: string; agentId: string; elapsedSeconds: number }>
+  draining?: boolean
+  ownedChatIds?: string[]
+}
+
+async function mergeDrainingRuntimeStatus(
+  payloadBytes: Uint8Array<ArrayBuffer>,
+  upstreamUrl: string,
+  headers: Headers,
+  primaryGenId: string | null,
+  manifest: AcpGenerationManifest | null,
+  draining: AcpGenerationEntry[]
+): Promise<Uint8Array<ArrayBuffer>> {
+  if (!manifest || manifest.generations.length === 0) return payloadBytes
+
+  let primaryBody: AcpStatusBody
+  try {
+    primaryBody = JSON.parse(new TextDecoder().decode(payloadBytes)) as AcpStatusBody
+  } catch {
+    return payloadBytes
+  }
+
+  let activeTurns = typeof primaryBody.activeTurns === 'number' ? primaryBody.activeTurns : 0
+  let backgroundTasks =
+    typeof primaryBody.backgroundTasks === 'number' ? primaryBody.backgroundTasks : 0
+  const chats = Array.isArray(primaryBody.chats) ? [...primaryBody.chats] : []
+  const seenChatIds = new Set(chats.map((c) => c.chatId))
+
+  const primaryEntry = primaryGenId
+    ? manifest.generations.find((g) => g.id === primaryGenId)
+    : undefined
+  const generationSummaries: Array<{
+    id: string
+    status: string
+    version?: string
+    pid?: number
+    activeTurns: number
+    backgroundTasks: number
+    ownedChatIds: string[]
+  }> = []
+
+  if (primaryEntry) {
+    generationSummaries.push({
+      id: primaryEntry.id,
+      status: primaryEntry.status,
+      version: primaryEntry.version,
+      pid: primaryEntry.pid,
+      activeTurns,
+      backgroundTasks,
+      ownedChatIds: Array.isArray(primaryBody.ownedChatIds) ? primaryBody.ownedChatIds : [],
+    })
+  }
+
+  const drainingResults = await Promise.all(
+    draining.map(async (gen) => ({
+      gen,
+      status: await fetchJsonFromSocket<AcpStatusBody>(gen.socketPath, upstreamUrl, headers),
+    }))
+  )
+
+  for (const { gen, status } of drainingResults) {
+    const genTurns = typeof status?.activeTurns === 'number' ? status.activeTurns : 0
+    const genTasks = typeof status?.backgroundTasks === 'number' ? status.backgroundTasks : 0
+    activeTurns += genTurns
+    backgroundTasks += genTasks
+    if (Array.isArray(status?.chats)) {
+      for (const chat of status.chats) {
+        if (!seenChatIds.has(chat.chatId)) {
+          seenChatIds.add(chat.chatId)
+          chats.push(chat)
+        }
+      }
+    }
+    generationSummaries.push({
+      id: gen.id,
+      status: gen.status,
+      version: gen.version,
+      pid: gen.pid,
+      activeTurns: genTurns,
+      backgroundTasks: genTasks,
+      ownedChatIds: Array.isArray(status?.ownedChatIds) ? status.ownedChatIds : gen.ownedChatIds,
+    })
+  }
+
+  return new Uint8Array(
+    new TextEncoder().encode(
+      JSON.stringify({
+        ...primaryBody,
+        activeTurns,
+        backgroundTasks,
+        chats,
+        generations: generationSummaries,
+      })
+    )
+  )
+}
+
 export function createAcpProxyRoutes(deps: AcpProxyDeps): Hono {
   const app = new Hono()
+  const manifestPath = deps.generationsPath ?? defaultGenerationsPath(deps.socketPath)
+  const getManifest = createManifestCache(manifestPath)
 
   const forward = async (c: Context): Promise<Response> => {
     const { systemUser, rawBody } = await resolveProxySystemUser(c, deps.resolveSystemUser)
@@ -113,6 +341,9 @@ export function createAcpProxyRoutes(deps: AcpProxyDeps): Hono {
     if (!upstreamUrl.searchParams.has('systemUser')) {
       upstreamUrl.searchParams.set('systemUser', systemUser)
     }
+
+    const manifest = getManifest()
+    const route = resolveRouteForRequest(manifest, deps.socketPath, upstreamPath)
 
     const headers = new Headers()
     const contentType = c.req.header('content-type')
@@ -139,13 +370,14 @@ export function createAcpProxyRoutes(deps: AcpProxyDeps): Hono {
         headers,
         body: rawBody !== null ? rawBody : undefined,
         signal: upstreamAbort.signal,
-        unix: deps.socketPath,
+        unix: route.socketPath,
       } as RequestInit & { unix: string })
     } catch (err) {
       clientSignal.removeEventListener('abort', abortUpstream)
       logger.warn('acp_proxy_unreachable', {
         path: incomingUrl.pathname,
-        socketPath: deps.socketPath,
+        socketPath: route.socketPath,
+        generationId: route.generationId,
         error: err instanceof Error ? err.message : String(err),
       })
       return c.json({ error: 'ACP 服务正在重启，请稍候重试。' }, 503)
@@ -164,7 +396,30 @@ export function createAcpProxyRoutes(deps: AcpProxyDeps): Hono {
       })
     }
 
-    const payloadBytes = new Uint8Array(await upstream.arrayBuffer())
+    let payloadBytes: Uint8Array<ArrayBuffer> = new Uint8Array(await upstream.arrayBuffer())
+
+    const method = c.req.method.toUpperCase()
+    if (method === 'GET' && upstream.ok && upstreamContentType.includes('application/json')) {
+      const draining = listDrainingGenerations(manifest)
+      if (upstreamPath === '/api/chats' && draining.length > 0) {
+        payloadBytes = await mergeDrainingChatStatuses(
+          payloadBytes,
+          upstreamUrl.toString(),
+          headers,
+          draining
+        )
+      } else if (upstreamPath === '/api/acp/status' && manifest) {
+        payloadBytes = await mergeDrainingRuntimeStatus(
+          payloadBytes,
+          upstreamUrl.toString(),
+          headers,
+          route.generationId,
+          manifest,
+          draining
+        )
+      }
+    }
+
     const outHeaders = new Headers()
     if (upstreamContentType) outHeaders.set('Content-Type', upstreamContentType)
     outHeaders.set('Vary', 'Accept-Encoding')
@@ -195,7 +450,7 @@ export function createAcpProxyRoutes(deps: AcpProxyDeps): Hono {
   return app
 }
 
-export function subscribeAcpDaemonNotifications(options: {
+function subscribeSingleSocketNotifications(options: {
   socketPath: string
   onNotify: (payload: AcpNotificationPayload) => void
   onChatStatusChange?: (payload: AcpChatStatusPayload) => void
@@ -249,7 +504,7 @@ export function subscribeAcpDaemonNotifications(options: {
         }
       }
     } catch {
-      // Sidecar may be restarting; reconnect quietly below.
+      // Sidecar may be restarting or drained; reconnect quietly while subscribed.
     } finally {
       if (activeAbort === abort) activeAbort = null
       if (!stopped) {
@@ -267,5 +522,55 @@ export function subscribeAcpDaemonNotifications(options: {
     stopped = true
     if (retryTimer) clearTimeout(retryTimer)
     activeAbort?.abort()
+  }
+}
+
+export function subscribeAcpDaemonNotifications(options: {
+  socketPath: string
+  generationsPath?: string
+  reconcileMs?: number
+  onNotify: (payload: AcpNotificationPayload) => void
+  onChatStatusChange?: (payload: AcpChatStatusPayload) => void
+}): () => void {
+  const manifestPath = options.generationsPath ?? defaultGenerationsPath(options.socketPath)
+  const getManifest = createManifestCache(manifestPath)
+  const active = new Map<string, () => void>()
+  let stopped = false
+
+  const reconcile = () => {
+    if (stopped) return
+    const wanted = new Set(listNotificationSockets(getManifest(), options.socketPath))
+    for (const [sock, unsub] of Array.from(active.entries())) {
+      if (!wanted.has(sock)) {
+        active.delete(sock)
+        unsub()
+      }
+    }
+    for (const sock of wanted) {
+      if (active.has(sock)) continue
+      active.set(
+        sock,
+        subscribeSingleSocketNotifications({
+          socketPath: sock,
+          onNotify: options.onNotify,
+          onChatStatusChange: options.onChatStatusChange,
+        })
+      )
+    }
+  }
+
+  reconcile()
+  const intervalMs =
+    options.reconcileMs !== undefined && options.reconcileMs >= 20 ? options.reconcileMs : 1_500
+  const reconcileTimer = setInterval(reconcile, intervalMs)
+  if (typeof reconcileTimer.unref === 'function') reconcileTimer.unref()
+
+  return () => {
+    stopped = true
+    clearInterval(reconcileTimer)
+    for (const unsub of active.values()) {
+      unsub()
+    }
+    active.clear()
   }
 }

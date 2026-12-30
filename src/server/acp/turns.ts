@@ -363,13 +363,20 @@ export class ActiveTurn {
       params.toolCall && typeof params.toolCall === 'object'
         ? (params.toolCall as Record<string, unknown>)
         : {}
-    const title = String(toolCall.title || params.title || 'Permission requested')
+    const toolCallId =
+      typeof toolCall.toolCallId === 'string' && toolCall.toolCallId ? toolCall.toolCallId : null
+    const existingTool = toolCallId
+      ? this.parts.find(
+          (p): p is Extract<ChatPart, { type: 'tool' }> => p.type === 'tool' && p.id === toolCallId
+        )
+      : undefined
+    const title = String(toolCall.title || params.title || existingTool?.title || 'Permission requested')
     const description =
       typeof toolCall.rawInput === 'string'
         ? toolCall.rawInput
         : toolCall.rawInput
           ? safeStringify(toolCall.rawInput)
-          : undefined
+          : existingTool?.input
 
     const rawOptions = Array.isArray(params.options) ? params.options : []
     const options: ChatPermissionOption[] = rawOptions

@@ -4,12 +4,14 @@
 # Modes:
 #   default        : Builds client + restarts only agentboard.service (ACP chats & tmux keep running!)
 #   --frontend-only: Builds client only (0 restarts, 0 interruption)
+#   --rollout-acp  : Starts a new frozen ACP daemon generation and drains old active chats cleanly
 #   --with-acp     : Waits until all ACP turns are idle, then restarts agentboard-acp.service + agentboard.service
 set -euo pipefail
 
 export PATH="$HOME/.local/bin:/usr/local/bin:/usr/bin:/bin:${PATH:-}"
 
 FRONTEND_ONLY=0
+ROLLOUT_ACP=0
 WITH_ACP=0
 FORCE_ACP=0
 WAIT_TIMEOUT=180
@@ -20,6 +22,10 @@ while [[ $# -gt 0 ]]; do
   case "$1" in
     --frontend-only)
       FRONTEND_ONLY=1
+      shift
+      ;;
+    --rollout-acp)
+      ROLLOUT_ACP=1
       shift
       ;;
     --with-acp)
@@ -36,7 +42,7 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     *)
-      echo "Usage: $0 [--frontend-only] [--with-acp] [--force-acp] [--timeout seconds]" >&2
+      echo "Usage: $0 [--frontend-only] [--rollout-acp] [--with-acp] [--force-acp] [--timeout seconds]" >&2
       exit 1
       ;;
   esac
@@ -51,7 +57,10 @@ if [[ "$FRONTEND_ONLY" -eq 1 ]]; then
   exit 0
 fi
 
-if [[ "$WITH_ACP" -eq 1 ]]; then
+if [[ "$ROLLOUT_ACP" -eq 1 ]]; then
+  echo "[deploy] Rolling out new versioned ACP generation (existing active chats stay on old version)..."
+  bun scripts/rollout-acp.ts
+elif [[ "$WITH_ACP" -eq 1 ]]; then
   start_ts=$(date +%s)
   while [[ -S "$ACP_SOCKET" && "$FORCE_ACP" -eq 0 ]]; do
     read -r active bg <<< "$(

@@ -1135,10 +1135,12 @@ describe('createAcpRoutes', () => {
         unix: socketPath,
       } as RequestInit & { unix: string })
       expect(healthRes.status).toBe(200)
-      expect(await healthRes.json()).toEqual({
+      expect(await healthRes.json()).toMatchObject({
         ok: true,
         activeTurns: 0,
         backgroundTasks: 0,
+        draining: false,
+        ownedChatIds: [],
         chats: [],
       })
     } finally {

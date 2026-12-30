@@ -1774,7 +1774,7 @@ export function tryExactMatchWindowToLog(
     candidates = filtered
   }
 
-  if (context.agentType === 'agy') {
+  if (context.agentType === 'agy' || context.agentType === 'dsh') {
     return null
   }
 
@@ -1983,7 +1983,7 @@ export async function tryExactMatchWindowToLogAsync(
     candidates = filtered
   }
 
-  if (context.agentType === 'agy') {
+  if (context.agentType === 'agy' || context.agentType === 'dsh') {
     return null
   }
 

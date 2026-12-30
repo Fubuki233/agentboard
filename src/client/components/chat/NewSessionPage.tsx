@@ -62,6 +62,7 @@ const DEFAULT_AGENTS: AcpAgentSummary[] = [
   { id: 'agy', name: 'Antigravity', available: true, running: false, busy: false, command: [] },
   { id: 'claude', name: 'Claude Code', available: true, running: false, busy: false, command: [] },
   { id: 'codex', name: 'Codex', available: true, running: false, busy: false, command: [] },
+  { id: 'dsh', name: 'DeepSeek Harness', available: true, running: false, busy: false, command: [] },
 ]
 
 /** `text: null` opens the file chooser instead of filling the composer. */

@@ -13,6 +13,12 @@ import { Database as SQLiteDatabase } from 'bun:sqlite'
 import { Hono } from 'hono'
 import { config } from '../config'
 import { logger } from '../logger'
+import {
+  defaultGenerationsPath,
+  registerGeneration,
+  unregisterGeneration,
+  updateGeneration,
+} from './generations'
 import { createAcpRoutes } from './routes'
 import {
   AcpChatService,
@@ -38,17 +44,56 @@ export interface AcpDaemonOptions {
   sqlite?: SQLiteDatabase
   specs?: AcpAgentSpec[]
   defaultCwd?: (systemUser: string) => string
+  /** Optional versioned generation ID; when set, registers in the generations manifest. */
+  generationId?: string
+  /** Manifest file path for multi-generation routing (defaults next to socketPath). */
+  generationsPath?: string
+  /** Frozen bundle path for this generation, if launched from a release snapshot. */
+  bundlePath?: string
+  /** Human/git version label of this generation. */
+  version?: string
+  /** Whether to immediately mark this generation as primary on startup (default true). */
+  registerAsPrimary?: boolean
+  /** Default idle grace window (ms) once all active turns/tasks finish while draining. */
+  drainGraceMs?: number
+  /** Invoked once draining finishes and no active turns/tasks/processes remain. */
+  onDrained?: () => void
 }
 
 export interface RunningAcpDaemon {
   socketPath: string
+  generationId: string | null
+  generationsPath: string | null
   service: AcpChatService
   stop: () => Promise<void>
 }
 
 export function startAcpDaemon(options: AcpDaemonOptions = {}): RunningAcpDaemon {
   const socketPath =
-    options.socketPath || process.env.AGENTBOARD_ACP_SOCKET?.trim() || DEFAULT_ACP_SOCKET_PATH
+    options.socketPath ||
+    process.env.AGENTBOARD_ACP_GENERATION_SOCKET?.trim() ||
+    process.env.AGENTBOARD_ACP_SOCKET?.trim() ||
+    DEFAULT_ACP_SOCKET_PATH
+  const generationId =
+    options.generationId?.trim() || process.env.AGENTBOARD_ACP_GENERATION_ID?.trim() || null
+  const generationsPath = generationId
+    ? options.generationsPath?.trim() ||
+      process.env.AGENTBOARD_ACP_GENERATIONS_FILE?.trim() ||
+      defaultGenerationsPath(socketPath)
+    : null
+  const bundlePath =
+    options.bundlePath?.trim() || process.env.AGENTBOARD_ACP_BUNDLE_PATH?.trim() || undefined
+  const version =
+    options.version?.trim() || process.env.AGENTBOARD_ACP_VERSION?.trim() || undefined
+  const registerAsPrimary =
+    options.registerAsPrimary ??
+    (process.env.AGENTBOARD_ACP_REGISTER_PRIMARY?.trim().toLowerCase() !== 'false')
+  const rawGrace = process.env.AGENTBOARD_ACP_DRAIN_GRACE_MS?.trim()
+  const defaultDrainGraceMs =
+    options.drainGraceMs ??
+    (rawGrace && Number.isFinite(Number(rawGrace)) && Number(rawGrace) >= 0
+      ? Number(rawGrace)
+      : 15_000)
   fs.mkdirSync(path.dirname(socketPath), { recursive: true })
   if (fs.existsSync(socketPath)) {
     try {
@@ -66,9 +111,9 @@ export function startAcpDaemon(options: AcpDaemonOptions = {}): RunningAcpDaemon
     const dbPath = options.dbPath || process.env.AGENTBOARD_DB_PATH?.trim() || DEFAULT_DB_PATH
     fs.mkdirSync(path.dirname(dbPath), { recursive: true })
     db = new SQLiteDatabase(dbPath)
+    db.exec('PRAGMA busy_timeout = 5000')
     db.exec('PRAGMA journal_mode = WAL')
     db.exec('PRAGMA synchronous = NORMAL')
-    db.exec('PRAGMA busy_timeout = 5000')
   }
 
   const notifyListeners = new Set<(payload: AcpDaemonEvent) => void>()
@@ -92,7 +137,72 @@ export function startAcpDaemon(options: AcpDaemonOptions = {}): RunningAcpDaemon
 
   const app = new Hono()
 
-  app.get('/health', (c) => c.json({ ok: true, ...service.getRuntimeStatus() }))
+  app.get('/health', (c) =>
+    c.json({
+      ok: true,
+      generationId,
+      version: version ?? null,
+      pid: process.pid,
+      ...service.getRuntimeStatus(),
+    })
+  )
+
+  app.get('/internal/owned-chats', (c) =>
+    c.json({
+      generationId,
+      draining: service.isDraining,
+      ownedChatIds: service.getOwnedChatIds(),
+    })
+  )
+
+  app.post('/internal/drain', async (c) => {
+    let body: { graceMs?: unknown; pollMs?: unknown } = {}
+    try {
+      const parsed = (await c.req.json()) as Record<string, unknown>
+      if (parsed && typeof parsed === 'object') body = parsed
+    } catch {
+      // Optional JSON body
+    }
+    const graceMs =
+      typeof body.graceMs === 'number' && Number.isFinite(body.graceMs) && body.graceMs >= 0
+        ? body.graceMs
+        : defaultDrainGraceMs
+    const pollMs =
+      typeof body.pollMs === 'number' && Number.isFinite(body.pollMs) && body.pollMs >= 20
+        ? body.pollMs
+        : undefined
+
+    const drainingSince = new Date().toISOString()
+    if (generationId && generationsPath) {
+      updateGeneration(generationsPath, generationId, {
+        status: 'draining',
+        drainingSince,
+        ownedChatIds: service.getOwnedChatIds(),
+      })
+    }
+
+    const result = await service.startDrain({
+      graceMs,
+      pollMs,
+      onOwnershipChange: (ownedChatIds) => {
+        if (generationId && generationsPath) {
+          updateGeneration(generationsPath, generationId, {
+            status: 'draining',
+            ownedChatIds,
+          })
+        }
+      },
+      onDrained: () => {
+        options.onDrained?.()
+      },
+    })
+
+    return c.json({
+      ok: true,
+      generationId,
+      ...result,
+    })
+  })
 
   app.get('/internal/notifications', (c) => {
     const encoder = new TextEncoder()
@@ -191,13 +301,37 @@ export function startAcpDaemon(options: AcpDaemonOptions = {}): RunningAcpDaemon
     // Ignore chmod failures on unusual filesystems.
   }
 
-  logger.info('acp_daemon_started', { socketPath })
+  if (generationId && generationsPath) {
+    registerGeneration(
+      generationsPath,
+      {
+        id: generationId,
+        socketPath,
+        bundlePath,
+        version,
+        pid: process.pid,
+        startedAt: new Date().toISOString(),
+        status: 'active',
+        ownedChatIds: [],
+      },
+      { setPrimary: registerAsPrimary }
+    )
+  }
+
+  logger.info('acp_daemon_started', { socketPath, generationId, version })
 
   let stopped = false
   const stop = async () => {
     if (stopped) return
     stopped = true
-    logger.info('acp_daemon_stopping', { socketPath })
+    logger.info('acp_daemon_stopping', { socketPath, generationId })
+    if (generationId && generationsPath) {
+      try {
+        unregisterGeneration(generationsPath, generationId)
+      } catch {
+        // Ignore manifest cleanup error on shutdown.
+      }
+    }
     notifyListeners.clear()
     server.stop(true)
     await service.shutdown()
@@ -211,14 +345,25 @@ export function startAcpDaemon(options: AcpDaemonOptions = {}): RunningAcpDaemon
     }
   }
 
-  return { socketPath, service, stop }
+  return { socketPath, generationId, generationsPath, service, stop }
 }
 
 if (import.meta.main) {
-  const daemon = startAcpDaemon()
-  const handleSignal = () => {
-    void daemon.stop().finally(() => process.exit(0))
+  let daemonRef: RunningAcpDaemon | null = null
+  const shutdownAndExit = () => {
+    const active = daemonRef
+    if (!active) {
+      process.exit(0)
+    }
+    void active.stop().finally(() => process.exit(0))
   }
-  process.on('SIGINT', handleSignal)
-  process.on('SIGTERM', handleSignal)
+  daemonRef = startAcpDaemon({
+    onDrained: () => {
+      // Give the /internal/drain HTTP response a short tick to flush before exit.
+      const timer = setTimeout(shutdownAndExit, 100)
+      if (typeof timer.unref === 'function') timer.unref()
+    },
+  })
+  process.on('SIGINT', shutdownAndExit)
+  process.on('SIGTERM', shutdownAndExit)
 }

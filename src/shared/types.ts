@@ -13,7 +13,7 @@ export type SessionStatus = 'working' | 'waiting' | 'permission' | 'unknown'
 export type AgentNotificationKind = 'completion' | 'permission'
 
 export type SessionSource = 'managed' | 'external'
-export type AgentType = 'claude' | 'claude-rp' | 'codex' | 'pi' | 'agy'
+export type AgentType = 'claude' | 'claude-rp' | 'codex' | 'pi' | 'agy' | 'dsh'
 export type ClipboardOfferSource = 'tmux-buffer' | 'osc52'
 export type SessionKillSource =
   | 'keyboard_shortcut'
