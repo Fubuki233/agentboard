@@ -349,27 +349,127 @@ export class AcpChatStore {
     return rows.map(rowToMessage)
   }
 
+  private getMessageCursor(
+    chatId: string,
+    messageId: string
+  ): { created_at: string; rowid: number } | undefined {
+    return this.db
+      .prepare('SELECT created_at, rowid FROM acp_messages WHERE id = $id AND chat_id = $chatId')
+      .get({ $id: messageId, $chatId: chatId }) as
+      | { created_at: string; rowid: number }
+      | undefined
+  }
+
+  hasOlderMessages(chatId: string, messageId: string): boolean {
+    const anchor = this.getMessageCursor(chatId, messageId)
+    if (!anchor) return false
+    const row = this.db
+      .prepare(
+        `SELECT 1 AS ok FROM acp_messages
+         WHERE chat_id = $chatId
+           AND (created_at < $createdAt OR (created_at = $createdAt AND rowid < $rowid))
+         LIMIT 1`
+      )
+      .get({ $chatId: chatId, $createdAt: anchor.created_at, $rowid: anchor.rowid }) as
+      | { ok: number }
+      | undefined
+    return Boolean(row)
+  }
+
+  hasNewerMessages(chatId: string, messageId: string): boolean {
+    const anchor = this.getMessageCursor(chatId, messageId)
+    if (!anchor) return false
+    const row = this.db
+      .prepare(
+        `SELECT 1 AS ok FROM acp_messages
+         WHERE chat_id = $chatId
+           AND (created_at > $createdAt OR (created_at = $createdAt AND rowid > $rowid))
+         LIMIT 1`
+      )
+      .get({ $chatId: chatId, $createdAt: anchor.created_at, $rowid: anchor.rowid }) as
+      | { ok: number }
+      | undefined
+    return Boolean(row)
+  }
+
   listMessagesPage(
     chatId: string,
-    options: { limit?: number; beforeId?: string } = {}
-  ): { messages: ChatMessage[]; hasMore: boolean; total: number } {
+    options: { limit?: number; beforeId?: string; afterId?: string; fromId?: string } = {}
+  ): { messages: ChatMessage[]; hasMore: boolean; hasMoreNewer: boolean; total: number } {
     const total = this.countMessages(chatId)
     const limit = options.limit && options.limit > 0 ? Math.min(options.limit, 200) : 0
-    if (limit === 0 && !options.beforeId) {
-      return { messages: this.listMessages(chatId), hasMore: false, total }
+    if (limit === 0 && !options.beforeId && !options.afterId && !options.fromId) {
+      return { messages: this.listMessages(chatId), hasMore: false, hasMoreNewer: false, total }
     }
 
     const effectiveLimit = limit > 0 ? limit : 30
-    let rows: MessageRow[]
-    if (options.beforeId) {
-      const anchor = this.db
-        .prepare('SELECT created_at, rowid FROM acp_messages WHERE id = $id AND chat_id = $chatId')
-        .get({ $id: options.beforeId, $chatId: chatId }) as
-        | { created_at: string; rowid: number }
-        | undefined
+
+    if (options.afterId) {
+      const anchor = this.getMessageCursor(chatId, options.afterId)
       if (!anchor) {
-        return { messages: [], hasMore: false, total }
+        return { messages: [], hasMore: false, hasMoreNewer: false, total }
       }
+      const rows = this.db
+        .prepare(
+          `SELECT * FROM acp_messages
+           WHERE chat_id = $chatId
+             AND (created_at > $afterCreatedAt OR (created_at = $afterCreatedAt AND rowid > $afterRowid))
+           ORDER BY created_at ASC, rowid ASC
+           LIMIT $limit`
+        )
+        .all({
+          $chatId: chatId,
+          $afterCreatedAt: anchor.created_at,
+          $afterRowid: anchor.rowid,
+          $limit: effectiveLimit + 1,
+        }) as MessageRow[]
+      const hasMoreNewer = rows.length > effectiveLimit
+      const slice = hasMoreNewer ? rows.slice(0, effectiveLimit) : rows
+      return {
+        messages: slice.map(rowToMessage),
+        hasMore: true,
+        hasMoreNewer,
+        total,
+      }
+    }
+
+    if (options.fromId) {
+      const anchor = this.getMessageCursor(chatId, options.fromId)
+      if (!anchor) {
+        return { messages: [], hasMore: false, hasMoreNewer: false, total }
+      }
+      const rows = this.db
+        .prepare(
+          `SELECT * FROM acp_messages
+           WHERE chat_id = $chatId
+             AND (created_at > $fromCreatedAt OR (created_at = $fromCreatedAt AND rowid >= $fromRowid))
+           ORDER BY created_at ASC, rowid ASC
+           LIMIT $limit`
+        )
+        .all({
+          $chatId: chatId,
+          $fromCreatedAt: anchor.created_at,
+          $fromRowid: anchor.rowid,
+          $limit: effectiveLimit + 1,
+        }) as MessageRow[]
+      const hasMoreNewer = rows.length > effectiveLimit
+      const slice = hasMoreNewer ? rows.slice(0, effectiveLimit) : rows
+      return {
+        messages: slice.map(rowToMessage),
+        hasMore: this.hasOlderMessages(chatId, options.fromId),
+        hasMoreNewer,
+        total,
+      }
+    }
+
+    let rows: MessageRow[]
+    let hasMoreNewer = false
+    if (options.beforeId) {
+      const anchor = this.getMessageCursor(chatId, options.beforeId)
+      if (!anchor) {
+        return { messages: [], hasMore: false, hasMoreNewer: false, total }
+      }
+      hasMoreNewer = true
       rows = this.db
         .prepare(
           `SELECT * FROM acp_messages
@@ -404,6 +504,7 @@ export class AcpChatStore {
     return {
       messages: slice.map(rowToMessage),
       hasMore,
+      hasMoreNewer,
       total,
     }
   }

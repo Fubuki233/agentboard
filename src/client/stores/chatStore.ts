@@ -8,6 +8,7 @@ import type {
   AcpChatDetail,
   AcpChatSummary,
   ChatAttachment,
+  ChatLoadOrder,
   ChatPart,
   ChatQuestionAnswers,
   ChatRewindResult,
@@ -15,6 +16,20 @@ import type {
 } from '@shared/acp'
 import type { SessionBackendMode } from '../lib/sessionModeSwitch'
 import { safeStorage } from '../utils/storage'
+import {
+  deleteCachedChatDetail,
+  readCachedChatDetail,
+  readCachedChatList,
+  scheduleCachedChatDetailWrite,
+  writeCachedChatList,
+} from '../lib/chatCache'
+import { deleteChatScrollPosition, getChatScrollPosition } from '../lib/chatScrollStore'
+import {
+  mergeStreamChunkMessages,
+  resolveViewportLoadPlan,
+  streamChatLoadApi,
+  StreamLoadUnsupportedError,
+} from '../lib/chatStreamLoad'
 import { useSettingsStore } from './settingsStore'
 import { playIdleSound, playPermissionSound } from '../utils/sound'
 import { isPageVisible } from '../utils/unreadSessions'
@@ -27,6 +42,7 @@ import {
   fetchChatDetail,
   fetchChats,
   fetchChatTasksApi,
+  fetchNewerChatMessagesApi,
   fetchOlderChatMessagesApi,
   forkChatApi,
   promoteQueuedMessageApi,
@@ -56,6 +72,7 @@ interface ChatStoreState {
   liveTurns: Record<string, LiveChatTurn>
   loadingChatIds: Record<string, boolean>
   loadingOlderByChatId: Record<string, boolean>
+  loadingNewerByChatId: Record<string, boolean>
   errorByChatId: Record<string, string | null>
   selectedChatId: string | null
   unreadChatIds: string[]
@@ -82,9 +99,21 @@ interface ChatStoreState {
   loadChatDetail: (
     chatId: string,
     systemUser?: string,
-    options?: { force?: boolean; silent?: boolean; retryAttempt?: number }
+    options?: {
+      force?: boolean
+      silent?: boolean
+      retryAttempt?: number
+      order?: ChatLoadOrder
+      anchorId?: string
+      afterId?: string
+    }
   ) => Promise<AcpChatDetail | null>
-  loadOlderMessages: (chatId: string, systemUser?: string) => Promise<number>
+  loadOlderMessages: (
+    chatId: string,
+    systemUser?: string,
+    options?: { onBeforeCommit?: () => void }
+  ) => Promise<number>
+  loadNewerMessages: (chatId: string, systemUser?: string) => Promise<number>
   createChat: (input: {
     systemUser?: string
     slot?: string
@@ -204,19 +233,64 @@ function closeActiveStream(chatId: string): void {
   activeStreams.delete(chatId)
 }
 
-function mergeChatMessages(
+export function mergeChatDetailMessages(
   serverMessages: AcpChatDetail['messages'],
   localMessages: AcpChatDetail['messages'],
-  preserveNewerLocal: boolean
-): AcpChatDetail['messages'] {
-  if (!preserveNewerLocal || localMessages.length === 0) return serverMessages
+  options: {
+    preserveNewerLocal: boolean
+    serverHasMore?: boolean
+    existingHasMore?: boolean
+    serverTotalMessages?: number
+  }
+): {
+  messages: AcpChatDetail['messages']
+  hasMoreMessages: boolean | undefined
+} {
+  if (localMessages.length === 0) {
+    return { messages: serverMessages, hasMoreMessages: options.serverHasMore }
+  }
+  if (serverMessages.length === 0) {
+    return options.preserveNewerLocal
+      ? { messages: localMessages, hasMoreMessages: options.existingHasMore ?? options.serverHasMore }
+      : { messages: serverMessages, hasMoreMessages: options.serverHasMore }
+  }
+
   const serverIds = new Set(serverMessages.map((m) => m.id))
-  const newestServerTime = serverMessages[serverMessages.length - 1]?.createdAt ?? ''
-  const extraNewer = localMessages.filter(
-    (m) => !serverIds.has(m.id) && (!newestServerTime || m.createdAt >= newestServerTime)
-  )
-  if (extraNewer.length === 0) return serverMessages
-  return [...serverMessages, ...extraNewer]
+
+  // Preserve contiguous older messages already loaded in this session when the
+  // server only returns the newest tail page (hasMoreMessages === true).
+  let olderPrefix: AcpChatDetail['messages'] = []
+  if (options.serverHasMore) {
+    const firstServerId = serverMessages[0]!.id
+    const overlapIdx = localMessages.findIndex((m) => m.id === firstServerId)
+    if (overlapIdx > 0) {
+      olderPrefix = localMessages.slice(0, overlapIdx).filter((m) => !serverIds.has(m.id))
+    }
+  }
+
+  let extraNewer: AcpChatDetail['messages'] = []
+  if (options.preserveNewerLocal) {
+    const newestServerTime = serverMessages[serverMessages.length - 1]?.createdAt ?? ''
+    extraNewer = localMessages.filter(
+      (m) => !serverIds.has(m.id) && (!newestServerTime || m.createdAt >= newestServerTime)
+    )
+  }
+
+  const merged =
+    olderPrefix.length === 0 && extraNewer.length === 0
+      ? serverMessages
+      : [...olderPrefix, ...serverMessages, ...extraNewer]
+
+  let hasMoreMessages = options.serverHasMore
+  if (olderPrefix.length > 0) {
+    if (options.serverTotalMessages !== undefined) {
+      hasMoreMessages = merged.length < options.serverTotalMessages
+    } else if (options.existingHasMore !== undefined) {
+      hasMoreMessages = options.existingHasMore
+    }
+  }
+
+  return { messages: merged, hasMoreMessages }
 }
 
 function slotMatchesChat(chatSlot: string | null, filterSlot?: string): boolean {
@@ -227,7 +301,18 @@ function slotMatchesChat(chatSlot: string | null, filterSlot?: string): boolean 
   return chatSlot === filterSlot
 }
 
-function applyLivePartEvents(
+function areChatPartsEqual(a: ChatPart, b: ChatPart): boolean {
+  if (a === b) return true
+  if (a.type !== b.type || a.id !== b.id) return false
+  if (a.type === 'text' && b.type === 'text') return a.text === b.text
+  if (a.type === 'thought' && b.type === 'thought') {
+    return a.text === b.text && a.seconds === b.seconds
+  }
+  if (a.type === 'error' && b.type === 'error') return a.message === b.message
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+export function applyLivePartEvents(
   initialLive: LiveChatTurn,
   events: ChatStreamEvent[]
 ): {
@@ -259,15 +344,35 @@ function applyLivePartEvents(
 
   for (const event of events) {
     switch (event.type) {
-      case 'turn_start':
-        startedAt = event.startedAt
-        parts = []
-        partIndexById = new Map()
-        clonedIndices = new Set()
-        waitingPermission = false
-        liveChanged = true
+      case 'turn_start': {
+        // Reconnecting SSE replays `turn_start` for the SAME active turn before streaming
+        // its parts across multiple packets. Keep existing parts in place so the live turn
+        // never collapses to empty height (which would clamp scrollTop upward and re-pin).
+        const currentParts = parts ?? initialLive.parts
+        if (event.startedAt !== startedAt || currentParts.length === 0) {
+          startedAt = event.startedAt
+          parts = []
+          partIndexById = new Map()
+          clonedIndices = new Set()
+          waitingPermission = false
+          if (event.startedAt !== initialLive.startedAt || initialLive.parts.length > 0 || initialLive.waitingPermission) {
+            liveChanged = true
+          }
+        }
         break
+      }
       case 'part': {
+        const currentList = parts ?? initialLive.parts
+        const existingIdx = partIndexById
+          ? partIndexById.get(event.part.id)
+          : currentList.findIndex((p) => p.id === event.part.id)
+        if (
+          existingIdx !== undefined &&
+          existingIdx >= 0 &&
+          areChatPartsEqual(currentList[existingIdx]!, event.part)
+        ) {
+          break
+        }
         const { list, index } = ensureMutableParts()
         const idx = index.get(event.part.id)
         if (idx === undefined) {
@@ -287,6 +392,17 @@ function applyLivePartEvents(
       }
       case 'permission':
       case 'question': {
+        const currentList = parts ?? initialLive.parts
+        const existingIdx = partIndexById
+          ? partIndexById.get(event.part.id)
+          : currentList.findIndex((p) => p.id === event.part.id)
+        if (
+          existingIdx !== undefined &&
+          existingIdx >= 0 &&
+          areChatPartsEqual(currentList[existingIdx]!, event.part)
+        ) {
+          break
+        }
         const { list, index } = ensureMutableParts()
         const idx = index.get(event.part.id)
         if (idx === undefined) {
@@ -412,6 +528,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
   liveTurns: {},
   loadingChatIds: {},
   loadingOlderByChatId: {},
+  loadingNewerByChatId: {},
   errorByChatId: {},
   selectedChatId: null,
   unreadChatIds: [],
@@ -561,9 +678,17 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
   loadChats: async (options) => {
     const startVersion = chatsListVersion
     const startMutationVersions = new Map(chatMutationVersions)
+    // Hydrate locally cached chat summaries immediately on first load after refresh.
+    if (!get().chatsLoaded && get().chats.length === 0) {
+      const cachedList = await readCachedChatList(options.systemUser, options.slot)
+      if (cachedList && cachedList.length > 0 && get().chats.length === 0) {
+        set({ chats: sortChats(cachedList.filter((c) => !deletedChatIds.has(c.id))) })
+      }
+    }
     try {
       const fetched = await fetchChats(options)
       let selectedRunningToSync: string | null = null
+      let sortedMerged: AcpChatSummary[] = []
       const endedUnseen: string[] = []
       set((state) => {
         const fetchedIds = new Set(fetched.map((c) => c.id))
@@ -638,13 +763,15 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
           }
         }
 
+        sortedMerged = sortChats(merged)
         return {
-          chats: sortChats(merged),
+          chats: sortedMerged,
           chatsLoaded: true,
           liveTurns: nextLiveTurns,
           detailsById: nextDetailsById,
         }
       })
+      void writeCachedChatList(options.systemUser, options.slot, sortedMerged)
       if (selectedRunningToSync) {
         void get().loadChatDetail(selectedRunningToSync, options.systemUser, {
           force: true,
@@ -688,9 +815,22 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
     startedDetailSeq.set(chatId, seq)
     const isSuperseded = () => (appliedDetailSeq.get(chatId) ?? 0) > seq
     const retryAttempt = options?.retryAttempt ?? 0
-    const showLoading = !cached && !options?.silent
 
     const request = (async (): Promise<AcpChatDetail | null> => {
+      let hasLocalDetail = Boolean(get().detailsById[chatId])
+      if (!hasLocalDetail) {
+        const diskCached = await readCachedChatDetail(chatId)
+        if (diskCached && !get().detailsById[chatId] && !deletedChatIds.has(chatId)) {
+          hasLocalDetail = true
+          set((s) => ({
+            detailsById: { ...s.detailsById, [chatId]: diskCached },
+          }))
+          // Always check with the server below: a cached copy can miss a reply that finished
+          // while the page was in the background and still carry the same `updatedAt`.
+        }
+      }
+
+      const showLoading = !hasLocalDetail && !options?.silent
       if (showLoading) {
         set((s) => ({
           loadingChatIds: { ...s.loadingChatIds, [chatId]: true },
@@ -698,12 +838,256 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
         }))
       }
       let shouldFollowUpSync = false
-      try {
-        const detail = await fetchChatDetail(chatId, systemUser, {
-          timeoutMs: options?.silent
-            ? SILENT_LOAD_TIMEOUT_MS * 2 ** retryAttempt
-            : DETAIL_LOAD_TIMEOUT_MS,
+      const timeoutMs = options?.silent
+        ? SILENT_LOAD_TIMEOUT_MS * 2 ** retryAttempt
+        : DETAIL_LOAD_TIMEOUT_MS
+
+      const applyStreamedDetailState = (
+        meta: Omit<AcpChatDetail, 'messages'>,
+        chunkMessages: AcpChatDetail['messages'],
+        direction: ChatLoadOrder,
+        chunkIndex: number,
+        flags: { hasMoreMessages: boolean; hasMoreNewerMessages: boolean; totalMessages: number },
+        mutatedDuringFlight: boolean,
+        incrementalAppend: boolean
+      ): { shouldAttachStream: boolean; persistedDetail: AcpChatDetail } => {
+        let shouldAttachStream = false
+        let persistedDetail!: AcpChatDetail
+        set((s) => {
+          const existing = s.detailsById[chatId]
+          let nextMessages: AcpChatDetail['messages']
+          if (chunkIndex === 0) {
+            if (incrementalAppend && existing) {
+              nextMessages = mergeStreamChunkMessages(existing.messages, chunkMessages, direction)
+            } else if (existing && mutatedDuringFlight) {
+              const merged = mergeChatDetailMessages(chunkMessages, existing.messages, {
+                preserveNewerLocal: true,
+                serverHasMore: flags.hasMoreMessages,
+                existingHasMore: existing.hasMoreMessages,
+                serverTotalMessages: flags.totalMessages,
+              })
+              nextMessages = merged.messages
+            } else {
+              nextMessages = [...chunkMessages]
+            }
+          } else {
+            const base = existing?.messages ?? []
+            nextMessages = mergeStreamChunkMessages(base, chunkMessages, direction)
+          }
+
+          const nextLive = { ...s.liveTurns }
+          if (meta.activeTurn) {
+            const currentLive = s.liveTurns[chatId]
+            const hasStream = activeStreams.has(chatId)
+            if (
+              currentLive &&
+              currentLive.startedAt === meta.activeTurn.startedAt &&
+              (hasStream || currentLive.parts.length >= meta.activeTurn.parts.length) &&
+              currentLive.parts.length >= meta.activeTurn.parts.length
+            ) {
+              nextLive[chatId] = currentLive
+            } else {
+              nextLive[chatId] = {
+                startedAt: meta.activeTurn.startedAt,
+                parts: meta.activeTurn.parts,
+                waitingPermission: meta.activeTurn.waitingPermission,
+              }
+            }
+            if (!hasStream) shouldAttachStream = true
+          } else if (!mutatedDuringFlight && chunkIndex === 0) {
+            delete nextLive[chatId]
+          }
+
+          const effectiveQueued =
+            mutatedDuringFlight &&
+            existing?.queuedMessages &&
+            existing.queuedMessages.length > 0 &&
+            (!meta.queuedMessages || meta.queuedMessages.length === 0)
+              ? existing.queuedMessages
+              : meta.queuedMessages
+
+          const activeLive = nextLive[chatId]
+          const effectiveLiveStatus = activeLive
+            ? activeLive.waitingPermission
+              ? ('waiting' as const)
+              : ('running' as const)
+            : meta.liveStatus
+
+          const effectiveHasMoreOlder =
+            incrementalAppend && existing?.hasMoreMessages !== undefined
+              ? existing.hasMoreMessages
+              : flags.hasMoreMessages
+
+          const mergedDetail: AcpChatDetail = {
+            ...meta,
+            liveStatus: effectiveLiveStatus,
+            messages: nextMessages,
+            hasMoreMessages: effectiveHasMoreOlder,
+            hasMoreNewerMessages: flags.hasMoreNewerMessages,
+            totalMessages: flags.totalMessages,
+            activeTurn: activeLive ?? meta.activeTurn,
+            queuedMessages: effectiveQueued,
+            updatedAt:
+              existing && mutatedDuringFlight && existing.updatedAt > meta.updatedAt
+                ? existing.updatedAt
+                : meta.updatedAt,
+          }
+          persistedDetail = mergedDetail
+
+          const summaryItem: AcpChatSummary = {
+            id: mergedDetail.id,
+            systemUser: mergedDetail.systemUser,
+            slot: mergedDetail.slot,
+            agentId: mergedDetail.agentId,
+            acpSessionId: mergedDetail.acpSessionId,
+            cwd: mergedDetail.cwd,
+            title: mergedDetail.title,
+            pinned: mergedDetail.pinned,
+            archived: mergedDetail.archived,
+            modeId: mergedDetail.modeId,
+            configOptions: mergedDetail.configOptions,
+            modes: mergedDetail.modes,
+            commands: mergedDetail.commands,
+            liveStatus: mergedDetail.liveStatus,
+            activeBackgroundTaskCount: mergedDetail.activeBackgroundTaskCount,
+            lastMessagePreview: mergedDetail.lastMessagePreview,
+            createdAt: mergedDetail.createdAt,
+            updatedAt: mergedDetail.updatedAt,
+          }
+          const exists = s.chats.some((c) => c.id === chatId)
+          const nextChats = exists
+            ? s.chats.map((c) => (c.id === chatId ? summaryItem : c))
+            : [summaryItem, ...s.chats]
+
+          return {
+            detailsById: { ...s.detailsById, [chatId]: mergedDetail },
+            liveTurns: nextLive,
+            chats: sortChats(nextChats),
+            loadingChatIds: s.loadingChatIds[chatId]
+              ? { ...s.loadingChatIds, [chatId]: false }
+              : s.loadingChatIds,
+          }
         })
+        return { shouldAttachStream, persistedDetail }
+      }
+
+      try {
+        const plan = options?.order
+          ? {
+              order: options.order,
+              anchorId: options.anchorId,
+              afterId: options.afterId,
+            }
+          : resolveViewportLoadPlan(getChatScrollPosition(chatId), get().detailsById[chatId])
+
+        let streamMeta: Omit<AcpChatDetail, 'messages'> | null = null
+        let sawAnyChunk = false
+        let lastPersisted: AcpChatDetail | null = null
+        let attachedStream = false
+        const incrementalAppend = Boolean(plan.order === 'forward' && plan.afterId)
+
+        let streamSucceeded = false
+        try {
+          await streamChatLoadApi(
+            chatId,
+            {
+              systemUser,
+              order: plan.order,
+              anchorId: plan.anchorId,
+              afterId: plan.afterId,
+              timeoutMs,
+            },
+            {
+              onMeta: (frame) => {
+                if (isSuperseded()) return
+                appliedDetailSeq.set(chatId, seq)
+                streamMeta = frame.chat
+              },
+              onChunk: (frame, chunkIndex) => {
+                if (isSuperseded() || !streamMeta) return
+                sawAnyChunk = true
+                const mutatedDuringFlight = getChatMutationVersion(chatId) !== startVersion
+                if (mutatedDuringFlight) shouldFollowUpSync = true
+                const res = applyStreamedDetailState(
+                  streamMeta,
+                  frame.messages,
+                  frame.direction,
+                  chunkIndex,
+                  {
+                    hasMoreMessages: frame.hasMoreMessages,
+                    hasMoreNewerMessages: frame.hasMoreNewerMessages,
+                    totalMessages: frame.totalMessages,
+                  },
+                  mutatedDuringFlight,
+                  incrementalAppend
+                )
+                lastPersisted = res.persistedDetail
+                if (res.shouldAttachStream && !attachedStream) {
+                  attachedStream = true
+                  get().attachStream(chatId, systemUser)
+                }
+              },
+              onDone: (frame) => {
+                if (isSuperseded() || !streamMeta) return
+                const mutatedDuringFlight = getChatMutationVersion(chatId) !== startVersion
+                if (mutatedDuringFlight) shouldFollowUpSync = true
+                else lastDetailSyncAt.set(chatId, Date.now())
+                if (!sawAnyChunk) {
+                  const res = applyStreamedDetailState(
+                    streamMeta,
+                    [],
+                    plan.order,
+                    0,
+                    {
+                      hasMoreMessages: frame.hasMoreMessages,
+                      hasMoreNewerMessages: frame.hasMoreNewerMessages,
+                      totalMessages: frame.totalMessages,
+                    },
+                    mutatedDuringFlight,
+                    incrementalAppend
+                  )
+                  lastPersisted = res.persistedDetail
+                  if (res.shouldAttachStream && !attachedStream) {
+                    attachedStream = true
+                    get().attachStream(chatId, systemUser)
+                  }
+                } else {
+                  set((s) => {
+                    const cur = s.detailsById[chatId]
+                    if (!cur) return s
+                    const updated: AcpChatDetail = {
+                      ...cur,
+                      hasMoreMessages:
+                        incrementalAppend && cur.hasMoreMessages !== undefined
+                          ? cur.hasMoreMessages
+                          : frame.hasMoreMessages,
+                      hasMoreNewerMessages: frame.hasMoreNewerMessages,
+                      totalMessages: frame.totalMessages,
+                    }
+                    lastPersisted = updated
+                    return {
+                      detailsById: { ...s.detailsById, [chatId]: updated },
+                    }
+                  })
+                }
+              },
+            }
+          )
+          streamSucceeded = Boolean(streamMeta)
+        } catch (streamErr) {
+          if (!(streamErr instanceof StreamLoadUnsupportedError)) {
+            throw streamErr
+          }
+        }
+
+        if (streamSucceeded) {
+          if (lastPersisted) {
+            scheduleCachedChatDetailWrite(lastPersisted)
+          }
+          return get().detailsById[chatId] ?? null
+        }
+
+        const detail = await fetchChatDetail(chatId, systemUser, { timeoutMs })
         if (isSuperseded()) return get().detailsById[chatId] ?? detail
         appliedDetailSeq.set(chatId, seq)
         const mutatedDuringFlight = getChatMutationVersion(chatId) !== startVersion
@@ -714,11 +1098,18 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
         }
 
         let shouldAttachStream = false
+        let persistedDetail: AcpChatDetail | null = null
         set((s) => {
           const existing = s.detailsById[chatId]
-          const mergedMessages = existing
-            ? mergeChatMessages(detail.messages, existing.messages, mutatedDuringFlight)
-            : detail.messages
+          const mergedResult = existing
+            ? mergeChatDetailMessages(detail.messages, existing.messages, {
+                preserveNewerLocal: mutatedDuringFlight,
+                serverHasMore: detail.hasMoreMessages,
+                existingHasMore: existing.hasMoreMessages,
+                serverTotalMessages: detail.totalMessages,
+              })
+            : { messages: detail.messages, hasMoreMessages: detail.hasMoreMessages }
+          const mergedMessages = mergedResult.messages
 
           const nextLive = { ...s.liveTurns }
           if (detail.activeTurn) {
@@ -726,9 +1117,9 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
             const hasStream = activeStreams.has(chatId)
             // Keep fresher local streaming parts if stream is already attached for this turn
             if (
-              hasStream &&
               currentLive &&
               currentLive.startedAt === detail.activeTurn.startedAt &&
+              (hasStream || currentLive.parts.length >= detail.activeTurn.parts.length) &&
               currentLive.parts.length >= detail.activeTurn.parts.length
             ) {
               nextLive[chatId] = currentLive
@@ -765,6 +1156,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
             ...detail,
             liveStatus: effectiveLiveStatus,
             messages: mergedMessages,
+            hasMoreMessages: mergedResult.hasMoreMessages,
             activeTurn: activeLive ?? detail.activeTurn,
             queuedMessages: effectiveQueued,
             updatedAt:
@@ -772,6 +1164,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
                 ? existing.updatedAt
                 : detail.updatedAt,
           }
+          persistedDetail = mergedDetail
 
           const summaryItem: AcpChatSummary = {
             id: mergedDetail.id,
@@ -808,6 +1201,9 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
           }
         })
 
+        if (persistedDetail) {
+          scheduleCachedChatDetailWrite(persistedDetail)
+        }
         if (shouldAttachStream) {
           get().attachStream(chatId, systemUser)
         }
@@ -849,7 +1245,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
     return request
   },
 
-  loadOlderMessages: async (chatId, systemUser) => {
+  loadOlderMessages: async (chatId, systemUser, options) => {
     const state = get()
     const detail = state.detailsById[chatId]
     if (!detail || !detail.hasMoreMessages || state.loadingOlderByChatId[chatId]) return 0
@@ -865,28 +1261,92 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
         beforeId: oldest.id,
         limit: 30,
       })
+      const currentBeforeSet = get().detailsById[chatId]
+      let freshCount = 0
+      if (currentBeforeSet) {
+        const existingIds = new Set(currentBeforeSet.messages.map((m) => m.id))
+        freshCount = page.messages.filter((m) => !existingIds.has(m.id)).length
+      }
+      if (freshCount > 0) {
+        options?.onBeforeCommit?.()
+      }
+      let updatedDetail: AcpChatDetail | null = null
       set((s) => {
         const cur = s.detailsById[chatId]
         if (!cur) return { loadingOlderByChatId: { ...s.loadingOlderByChatId, [chatId]: false } }
         const existingIds = new Set(cur.messages.map((m) => m.id))
         const fresh = page.messages.filter((m) => !existingIds.has(m.id))
+        updatedDetail = {
+          ...cur,
+          messages: [...fresh, ...cur.messages],
+          hasMoreMessages: page.hasMore,
+          totalMessages: page.total,
+        }
         return {
           detailsById: {
             ...s.detailsById,
-            [chatId]: {
-              ...cur,
-              messages: [...fresh, ...cur.messages],
-              hasMoreMessages: page.hasMore,
-              totalMessages: page.total,
-            },
+            [chatId]: updatedDetail,
           },
           loadingOlderByChatId: { ...s.loadingOlderByChatId, [chatId]: false },
         }
       })
-      return page.messages.length
+      if (updatedDetail) {
+        scheduleCachedChatDetailWrite(updatedDetail)
+      }
+      return freshCount
     } catch {
       set((s) => ({
         loadingOlderByChatId: { ...s.loadingOlderByChatId, [chatId]: false },
+      }))
+      return 0
+    }
+  },
+
+  loadNewerMessages: async (chatId, systemUser) => {
+    const state = get()
+    const detail = state.detailsById[chatId]
+    if (!detail || !detail.hasMoreNewerMessages || state.loadingNewerByChatId[chatId]) return 0
+    const newest = detail.messages[detail.messages.length - 1]
+    if (!newest) return 0
+
+    set((s) => ({
+      loadingNewerByChatId: { ...s.loadingNewerByChatId, [chatId]: true },
+    }))
+    try {
+      const page = await fetchNewerChatMessagesApi(chatId, {
+        systemUser,
+        afterId: newest.id,
+        limit: 30,
+      })
+      let freshCount = 0
+      let updatedDetail: AcpChatDetail | null = null
+      set((s) => {
+        const cur = s.detailsById[chatId]
+        if (!cur) return { loadingNewerByChatId: { ...s.loadingNewerByChatId, [chatId]: false } }
+        const existingIds = new Set(cur.messages.map((m) => m.id))
+        freshCount = page.messages.filter((m) => !existingIds.has(m.id)).length
+        const merged = mergeStreamChunkMessages(cur.messages, page.messages, 'forward')
+        updatedDetail = {
+          ...cur,
+          messages: merged,
+          hasMoreNewerMessages: page.hasMoreNewer,
+          totalMessages: page.total,
+        }
+        return {
+          detailsById: {
+            ...s.detailsById,
+            [chatId]: updatedDetail,
+          },
+          loadingNewerByChatId: { ...s.loadingNewerByChatId, [chatId]: false },
+        }
+      })
+      if (updatedDetail) {
+        scheduleCachedChatDetailWrite(updatedDetail)
+      }
+      return freshCount
+    } catch {
+      set((s) => ({
+        loadingNewerByChatId: { ...s.loadingNewerByChatId, [chatId]: false },
       }))
       return 0
     }
@@ -932,6 +1392,8 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
             : state.detailsById,
         }
       })
+      const updatedDetail = get().detailsById[chatId]
+      if (updatedDetail) scheduleCachedChatDetailWrite(updatedDetail)
       return updated
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
@@ -948,6 +1410,8 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
     chatsListVersion += 1
     bumpChatMutationVersion(chatId)
     lastDetailSyncAt.delete(chatId)
+    void deleteCachedChatDetail(chatId)
+    deleteChatScrollPosition(chatId)
     await deleteChatApi(chatId, systemUser)
     set((state) => {
       const nextDetails = { ...state.detailsById }
@@ -1002,6 +1466,8 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
         liveTurns: nextLive,
       }
     })
+    const detailAfterReset = get().detailsById[chatId]
+    if (detailAfterReset) scheduleCachedChatDetailWrite(detailAfterReset)
     return chat
   },
 
@@ -1032,6 +1498,8 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
           : state.detailsById,
       }
     })
+    const detailAfterRewind = get().detailsById[chatId]
+    if (detailAfterRewind) scheduleCachedChatDetailWrite(detailAfterRewind)
     return result
   },
 
@@ -1056,6 +1524,7 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
         selectedChatId: chat.id,
       }
     })
+    scheduleCachedChatDetailWrite(detail)
     return result
   },
 
@@ -1143,6 +1612,10 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
           },
         }
       })
+      const latestAfterSend = get().detailsById[chatId]
+      if (latestAfterSend) {
+        scheduleCachedChatDetailWrite(latestAfterSend)
+      }
       if (!alreadyAppliedByStream || !activeStreams.has(chatId)) {
         get().attachStream(chatId, input.systemUser)
       }
@@ -1651,6 +2124,10 @@ export const useChatStore = create<ChatStoreState>((set, get) => ({
           queueMicrotask(() => {
             get().attachStream(chatId, systemUser)
           })
+        }
+        const detailAfterStream = get().detailsById[chatId]
+        if (detailAfterStream && !get().liveTurns[chatId]) {
+          scheduleCachedChatDetailWrite(detailAfterStream)
         }
         if (shouldReconcileDetail) {
           queueMicrotask(() => {

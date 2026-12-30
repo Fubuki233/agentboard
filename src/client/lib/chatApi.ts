@@ -94,7 +94,7 @@ export async function fetchChatDetail(
 export async function fetchOlderChatMessagesApi(
   chatId: string,
   options: { systemUser?: string; beforeId: string; limit?: number }
-): Promise<{ messages: ChatMessage[]; hasMore: boolean; total: number }> {
+): Promise<{ messages: ChatMessage[]; hasMore: boolean; hasMoreNewer?: boolean; total: number }> {
   const res = await fetch(
     appPath(
       `/api/chats/${encodeURIComponent(chatId)}/messages${buildQuery({
@@ -104,10 +104,33 @@ export async function fetchOlderChatMessagesApi(
       })}`
     )
   )
-  return await parseJsonResponse<{ messages: ChatMessage[]; hasMore: boolean; total: number }>(
-    res,
-    '加载历史消息失败'
+  return await parseJsonResponse<{
+    messages: ChatMessage[]
+    hasMore: boolean
+    hasMoreNewer?: boolean
+    total: number
+  }>(res, '加载历史消息失败')
+}
+
+export async function fetchNewerChatMessagesApi(
+  chatId: string,
+  options: { systemUser?: string; afterId: string; limit?: number }
+): Promise<{ messages: ChatMessage[]; hasMore: boolean; hasMoreNewer: boolean; total: number }> {
+  const res = await fetch(
+    appPath(
+      `/api/chats/${encodeURIComponent(chatId)}/messages${buildQuery({
+        systemUser: options.systemUser,
+        after: options.afterId,
+        limit: options.limit ? String(options.limit) : undefined,
+      })}`
+    )
   )
+  return await parseJsonResponse<{
+    messages: ChatMessage[]
+    hasMore: boolean
+    hasMoreNewer: boolean
+    total: number
+  }>(res, '加载新消息失败')
 }
 
 export async function createChatApi(input: {

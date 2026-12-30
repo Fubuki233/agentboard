@@ -395,6 +395,16 @@ export function createAcpProxyRoutes(deps: AcpProxyDeps): Hono {
         },
       })
     }
+    if (upstreamContentType.includes('application/x-ndjson')) {
+      return new Response(relayEventStream(upstream.body, abortUpstream), {
+        status: upstream.status,
+        headers: {
+          'Content-Type': 'application/x-ndjson; charset=utf-8',
+          'Cache-Control': 'no-cache, no-transform',
+          'X-Accel-Buffering': 'no',
+        },
+      })
+    }
 
     let payloadBytes: Uint8Array<ArrayBuffer> = new Uint8Array(await upstream.arrayBuffer())
 

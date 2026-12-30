@@ -43,6 +43,13 @@ import { useFileViewer } from '../../hooks/useFileViewer'
 import { chatPanelId } from '../../lib/filePanels'
 import { fetchResumableSessionsApi } from '../../lib/chatApi'
 import { previewUrl } from '../../lib/fileManagerApi'
+import {
+  captureScrollBookmark,
+  getChatScrollPosition,
+  resolveBookmarkScrollTop,
+  saveChatScrollPosition,
+  type ChatScrollBookmark,
+} from '../../lib/chatScrollStore'
 import { formatFullTimestamp, formatMessageTime, formatRelativeTime } from '../../utils/time'
 import { uploadNodesFromFiles, uploadToUserUploads } from '../../lib/uploadEntries'
 import { LOCAL_CLI_COMMANDS } from '../../lib/localChatCommands'
@@ -77,6 +84,13 @@ export interface ChatPaneProps {
 }
 
 const LOAD_OLDER_TOP_THRESHOLD_PX = 200
+const NEAR_BOTTOM_THRESHOLD_PX = 80
+const REPIN_BOTTOM_THRESHOLD_PX = 24
+const UPWARD_UNPIN_DISTANCE_PX = 12
+
+function getMaxScrollTop(el: Pick<HTMLElement, 'scrollHeight' | 'clientHeight'>): number {
+  return Math.max(0, el.scrollHeight - el.clientHeight)
+}
 
 /** Text for the local /status command: agent, selected options, mode, directory, session. */
 function describeChatStatus(chat: AcpChatSummary, agentName: string): string {
@@ -352,11 +366,13 @@ export default function ChatPane({
   const liveTurn = useChatStore((state) => state.liveTurns[chatId])
   const loading = useChatStore((state) => state.loadingChatIds[chatId] ?? false)
   const loadingOlder = useChatStore((state) => state.loadingOlderByChatId[chatId] ?? false)
+  const loadingNewer = useChatStore((state) => state.loadingNewerByChatId[chatId] ?? false)
   const error = useChatStore((state) => state.errorByChatId[chatId] ?? null)
   const agents = useChatStore((state) => state.agents)
 
   const loadChatDetail = useChatStore((state) => state.loadChatDetail)
   const loadOlderMessages = useChatStore((state) => state.loadOlderMessages)
+  const loadNewerMessages = useChatStore((state) => state.loadNewerMessages)
   const createChat = useChatStore((state) => state.createChat)
   const sendOutgoing = useOutgoingStore((state) => state.send)
   const retryOutgoing = useOutgoingStore((state) => state.retry)
@@ -395,12 +411,37 @@ export default function ChatPane({
   const [activeSubagentId, setActiveSubagentId] = useState<string | null>(null)
 
   const scrollRef = useRef<HTMLDivElement>(null)
-  const pinnedToBottomRef = useRef(true)
+  const initialBookmark = getChatScrollPosition(chatId)
+  const pinnedToBottomRef = useRef(initialBookmark ? initialBookmark.pinned : true)
+  const autoScrollingToBottomRef = useRef(false)
+  const userTouchingRef = useRef(false)
+  const programmaticScrollTopRef = useRef<number | null>(null)
   const savedSubagentScrollTopRef = useRef<number | null>(null)
   const prevSubagentIdRef = useRef<string | null>(null)
   const loadingOlderInFlightRef = useRef(false)
   const lastScrollTopRef = useRef<number | null>(null)
-  const pendingOlderScrollRef = useRef<{ prevHeight: number; prevTop: number } | null>(null)
+  const pendingOlderScrollRef = useRef<{
+    chatId: string
+    prevFirstMessageId: string | null
+    prevHeight: number
+    prevTop: number
+  } | null>(null)
+  const pendingRestoreScrollRef = useRef<{
+    chatId: string
+    bookmark: ChatScrollBookmark
+  } | null>(
+    initialBookmark && !initialBookmark.pinned
+      ? { chatId, bookmark: initialBookmark }
+      : null
+  )
+  const activeChatIdRef = useRef(chatId)
+  activeChatIdRef.current = chatId
+  const prevChatIdRef = useRef(chatId)
+  const firstMessageIdRef = useRef<string | null>(null)
+  const prevFirstMessageIdRef = useRef<string | null>(null)
+  const prevLastMessageIdRef = useRef<string | null>(null)
+  const lastObservedHeightRef = useRef<number | null>(null)
+  const lastObservedClientHeightRef = useRef<number | null>(null)
 
   useEffect(() => {
     if (!lightboxImage && !resumeModalOpen) return
@@ -419,10 +460,6 @@ export default function ChatPane({
     setCliNotice(null)
     setResumeModalOpen(false)
     setActiveSubagentId(null)
-    pinnedToBottomRef.current = true
-    loadingOlderInFlightRef.current = false
-    lastScrollTopRef.current = null
-    pendingOlderScrollRef.current = null
     void loadChatDetail(chatId, systemUser)
   }, [chatId, systemUser, loadChatDetail])
 
@@ -457,7 +494,12 @@ export default function ChatPane({
     extend: extendMounted,
     showNewest,
     trim: trimMounted,
-  } = useMessageWindow({ chatId, messages, scrollRef })
+  } = useMessageWindow({
+    chatId,
+    messages,
+    scrollRef,
+    openAtId: initialBookmark?.pinned === false ? initialBookmark.anchorMessageId : null,
+  })
   const queuedMessages = detail?.queuedMessages ?? []
   const backgroundTasks = detail?.backgroundTasks ?? []
   const hasActiveBackgroundTasks =
@@ -507,14 +549,78 @@ export default function ChatPane({
     setNotice: setCliNotice,
   })
 
-  const scrollToBottom = (behavior: ScrollBehavior = 'auto') => {
+  const firstMessageId = messages[0]?.id ?? null
+  const lastMessageId = messages[messages.length - 1]?.id ?? null
+  firstMessageIdRef.current = firstMessageId
+
+  const scrollToBottom = useCallback((behavior: ScrollBehavior = 'auto') => {
     const el = scrollRef.current
     if (!el) return
-    el.scrollTo({ top: el.scrollHeight, behavior })
+    const maxTop = getMaxScrollTop(el)
+    // Heading to the bottom cancels any in-flight older-message anchor adjustment or pending
+    // bookmark restore so neither can pull the viewport back to older messages.
+    pendingOlderScrollRef.current = null
+    pendingRestoreScrollRef.current = null
     pinnedToBottomRef.current = true
-    lastScrollTopRef.current = el.scrollHeight
     setShowScrollBottom(false)
-  }
+    if (behavior === 'smooth') {
+      autoScrollingToBottomRef.current = true
+      el.scrollTo({ top: maxTop, behavior: 'smooth' })
+      lastScrollTopRef.current = el.scrollTop
+    } else {
+      autoScrollingToBottomRef.current = false
+      el.scrollTo({ top: maxTop, behavior: 'auto' })
+      const settledTop = Math.abs(el.scrollTop - maxTop) <= 2 ? el.scrollTop : maxTop
+      programmaticScrollTopRef.current = settledTop
+      lastScrollTopRef.current = settledTop
+      lastObservedHeightRef.current = el.scrollHeight
+      lastObservedClientHeightRef.current = el.clientHeight
+    }
+    saveChatScrollPosition(activeChatIdRef.current, captureScrollBookmark(el, true))
+  }, [])
+
+  // Reset or arm saved-position restore synchronously when switching chats on a
+  // reused ChatPane (e.g. mobile full-screen view) before layout scroll effects run.
+  useLayoutEffect(() => {
+    if (prevChatIdRef.current !== chatId) {
+      prevChatIdRef.current = chatId
+      const saved = getChatScrollPosition(chatId)
+      const restoreNonPinned = Boolean(saved && !saved.pinned)
+      pinnedToBottomRef.current = !restoreNonPinned
+      pendingRestoreScrollRef.current = restoreNonPinned && saved ? { chatId, bookmark: saved } : null
+      autoScrollingToBottomRef.current = false
+      userTouchingRef.current = false
+      loadingOlderInFlightRef.current = false
+      programmaticScrollTopRef.current = null
+      lastScrollTopRef.current = null
+      pendingOlderScrollRef.current = null
+      savedSubagentScrollTopRef.current = null
+      lastObservedHeightRef.current = null
+      lastObservedClientHeightRef.current = null
+      if (restoreNonPinned) {
+        setShowScrollBottom(true)
+      }
+    }
+  }, [chatId])
+
+  // Restore a saved non-pinned reading position once the chat's messages are mounted.
+  useLayoutEffect(() => {
+    const pending = pendingRestoreScrollRef.current
+    if (!pending || pending.chatId !== chatId || messages.length === 0) return
+    const el = scrollRef.current
+    if (!el) return
+    pendingRestoreScrollRef.current = null
+    const targetTop = resolveBookmarkScrollTop(el, pending.bookmark)
+    el.scrollTop = targetTop
+    programmaticScrollTopRef.current = targetTop
+    lastScrollTopRef.current = targetTop
+    lastObservedHeightRef.current = el.scrollHeight
+    lastObservedClientHeightRef.current = el.clientHeight
+    const nearBottom =
+      newestMounted && el.scrollHeight - targetTop - el.clientHeight < REPIN_BOTTOM_THRESHOLD_PX
+    pinnedToBottomRef.current = nearBottom
+    setShowScrollBottom(!nearBottom)
+  }, [chatId, messages.length, firstMessageId])
 
   useEffect(() => {
     const prevId = prevSubagentIdRef.current
@@ -526,37 +632,57 @@ export default function ChatPane({
         scrollToBottom('auto')
       } else if (savedSubagentScrollTopRef.current !== null) {
         el.scrollTop = savedSubagentScrollTopRef.current
+        programmaticScrollTopRef.current = savedSubagentScrollTopRef.current
         lastScrollTopRef.current = savedSubagentScrollTopRef.current
       }
       savedSubagentScrollTopRef.current = null
     }
-  }, [activeSubagentId])
+  }, [activeSubagentId, scrollToBottom])
 
+  // Preserve reading position ONLY when older messages were actually prepended
+  // (the oldest message ID changed), never when new messages append at the bottom.
   useLayoutEffect(() => {
+    const prevFirst = prevFirstMessageIdRef.current
+    prevFirstMessageIdRef.current = firstMessageId
     const pending = pendingOlderScrollRef.current
     if (!pending) return
+    if (pending.chatId !== chatId) {
+      pendingOlderScrollRef.current = null
+      return
+    }
+    if (!firstMessageId || firstMessageId === pending.prevFirstMessageId || firstMessageId === prevFirst) {
+      return
+    }
     pendingOlderScrollRef.current = null
+    if (pinnedToBottomRef.current || autoScrollingToBottomRef.current) return
     const el = scrollRef.current
     if (!el) return
     const delta = el.scrollHeight - pending.prevHeight
     if (delta > 0) {
       const nextTop = pending.prevTop + delta
       el.scrollTop = nextTop
+      programmaticScrollTopRef.current = nextTop
       lastScrollTopRef.current = nextTop
+      lastObservedHeightRef.current = el.scrollHeight
+      lastObservedClientHeightRef.current = el.clientHeight
+      saveChatScrollPosition(chatId, captureScrollBookmark(el, false))
     }
-  }, [messages.length])
+  }, [chatId, firstMessageId])
 
-  useEffect(() => {
-    if (!activeSubagentId && pinnedToBottomRef.current) {
-      scrollToBottom('auto')
-    }
-  }, [activeSubagentId, messages.length, liveTurn?.parts])
+  useLayoutEffect(() => {
+    const lastChanged = prevLastMessageIdRef.current !== lastMessageId
+    prevLastMessageIdRef.current = lastMessageId
+    if (activeSubagentId || !pinnedToBottomRef.current || pendingRestoreScrollRef.current) return
+    // Do not fight the user's finger while actively touch-scrolling during streaming.
+    if (userTouchingRef.current && !lastChanged && lastScrollTopRef.current !== null) return
+    scrollToBottom('auto')
+  }, [chatId, activeSubagentId, lastMessageId, messages.length, liveTurn?.parts, scrollToBottom])
 
   // Following the newest messages: stay there when the mounted ones change, and drop old ones.
   const firstMountedId = mountedMessages[0]?.id
-  const lastMessageId = messages[messages.length - 1]?.id
   useLayoutEffect(() => {
     if (activeSubagentId || !pinnedToBottomRef.current) return
+    if (pendingRestoreScrollRef.current || userTouchingRef.current) return
     trimMounted()
     scrollToBottom('auto')
   }, [chatId, firstMountedId, newestMounted, lastMessageId])
@@ -583,17 +709,49 @@ export default function ChatPane({
     if (!detail?.hasMoreMessages || loadingOlder || loadingOlderInFlightRef.current) return
     loadingOlderInFlightRef.current = true
     pinnedToBottomRef.current = false
+    autoScrollingToBottomRef.current = false
+    pendingRestoreScrollRef.current = null
+    const requestChatId = chatId
     const el = scrollRef.current
     pendingOlderScrollRef.current = el
-      ? { prevHeight: el.scrollHeight, prevTop: el.scrollTop }
+      ? {
+          chatId: requestChatId,
+          prevFirstMessageId: firstMessageIdRef.current,
+          prevHeight: el.scrollHeight,
+          prevTop: el.scrollTop,
+        }
       : null
     try {
-      const added = await loadOlderMessages(chatId, chatSystemUser)
-      if (added <= 0) {
+      const added = await loadOlderMessages(requestChatId, chatSystemUser, {
+        onBeforeCommit: () => {
+          if (
+            activeChatIdRef.current !== requestChatId ||
+            pinnedToBottomRef.current ||
+            autoScrollingToBottomRef.current
+          ) {
+            pendingOlderScrollRef.current = null
+            return
+          }
+          const curEl = scrollRef.current
+          if (!curEl) {
+            pendingOlderScrollRef.current = null
+            return
+          }
+          pendingOlderScrollRef.current = {
+            chatId: requestChatId,
+            prevFirstMessageId: firstMessageIdRef.current,
+            prevHeight: curEl.scrollHeight,
+            prevTop: curEl.scrollTop,
+          }
+        },
+      })
+      if (added <= 0 && pendingOlderScrollRef.current?.chatId === requestChatId) {
         pendingOlderScrollRef.current = null
       }
     } catch {
-      pendingOlderScrollRef.current = null
+      if (pendingOlderScrollRef.current?.chatId === requestChatId) {
+        pendingOlderScrollRef.current = null
+      }
     } finally {
       loadingOlderInFlightRef.current = false
     }
@@ -604,32 +762,117 @@ export default function ChatPane({
     if (!el) return
     extendMounted()
     const currentTop = el.scrollTop
-    // With newer messages still to mount, the end of the list is not the end of the chat.
-    const distanceFromBottom = newestMounted
-      ? el.scrollHeight - currentTop - el.clientHeight
-      : Number.POSITIVE_INFINITY
-    const nearBottom = distanceFromBottom < 80
-    pinnedToBottomRef.current = nearBottom
-    setShowScrollBottom(!nearBottom)
-    if (nearBottom) trimMounted()
+    const currentHeight = el.scrollHeight
+    const currentClientHeight = el.clientHeight
+    const prevHeight = lastObservedHeightRef.current
+    const prevClientHeight = lastObservedClientHeightRef.current
+    lastObservedHeightRef.current = currentHeight
+    lastObservedClientHeightRef.current = currentClientHeight
 
+    // With newer messages still to mount or unloaded on the server, the end of the list is not the end of the chat.
+    const reachedRealBottom = newestMounted && !detail?.hasMoreNewerMessages
+    const distanceFromBottom = reachedRealBottom
+      ? currentHeight - currentTop - currentClientHeight
+      : Number.POSITIVE_INFINITY
+    const rawDistanceToLoadedBottom = currentHeight - currentTop - currentClientHeight
+    const nearBottom = distanceFromBottom < NEAR_BOTTOM_THRESHOLD_PX
+    const atBottomToRepin = distanceFromBottom <= REPIN_BOTTOM_THRESHOLD_PX
     const prevTop = lastScrollTopRef.current
+    const prevPinned = pinnedToBottomRef.current
     lastScrollTopRef.current = currentTop
-    const scrollingUp = prevTop === null ? !nearBottom : currentTop < prevTop
+
+    // Ignore the synthetic scroll event triggered by our own synchronous scrollTo/scrollTop.
+    if (
+      programmaticScrollTopRef.current !== null &&
+      Math.abs(currentTop - programmaticScrollTopRef.current) <= 2
+    ) {
+      programmaticScrollTopRef.current = null
+      return
+    }
+    programmaticScrollTopRef.current = null
+
+    // Keep smooth scroll-to-bottom intact until it lands or the user reverses direction.
+    if (autoScrollingToBottomRef.current) {
+      if (nearBottom) {
+        autoScrollingToBottomRef.current = false
+        pinnedToBottomRef.current = true
+        setShowScrollBottom(false)
+        saveChatScrollPosition(chatId, captureScrollBookmark(el, true))
+        return
+      }
+      if (prevTop !== null && currentTop < prevTop - 2) {
+        autoScrollingToBottomRef.current = false
+      } else {
+        return
+      }
+    }
+
+    // Detect browser-forced scroll clamping caused by content shrinking or viewport growing
+    // (e.g. keyboard closing, tool collapsing). Such clamping must NEVER re-pin an unpinned user.
+    const layoutClamped =
+      (prevHeight !== null && currentHeight < prevHeight - 1) ||
+      (prevClientHeight !== null && currentClientHeight > prevClientHeight + 1)
+
+    const scrollingUp = prevTop !== null && currentTop < prevTop - 1
+    const scrollingDown = prevTop !== null && currentTop > prevTop + 1
+
+    if (scrollingUp && distanceFromBottom > UPWARD_UNPIN_DISTANCE_PX) {
+      pinnedToBottomRef.current = false
+      setShowScrollBottom(true)
+    } else if (prevPinned && nearBottom) {
+      pinnedToBottomRef.current = true
+      setShowScrollBottom(false)
+      pendingOlderScrollRef.current = null
+    } else if (!prevPinned && atBottomToRepin && !layoutClamped && scrollingDown) {
+      pinnedToBottomRef.current = true
+      setShowScrollBottom(false)
+      pendingOlderScrollRef.current = null
+    } else if (layoutClamped && !prevPinned) {
+      pinnedToBottomRef.current = false
+      setShowScrollBottom(!atBottomToRepin)
+    } else {
+      pinnedToBottomRef.current = false
+      setShowScrollBottom(true)
+    }
+
+    if (messages.length > 0 && !pendingRestoreScrollRef.current) {
+      saveChatScrollPosition(chatId, captureScrollBookmark(el, pinnedToBottomRef.current))
+    }
+    if (pinnedToBottomRef.current) trimMounted()
+
+    if (pendingOlderScrollRef.current && pendingOlderScrollRef.current.chatId === chatId) {
+      pendingOlderScrollRef.current.prevTop = currentTop
+      pendingOlderScrollRef.current.prevHeight = currentHeight
+    }
+
     if (
       detail?.hasMoreMessages &&
       mountedStart === 0 &&
       !loadingOlder &&
       !loadingOlderInFlightRef.current &&
+      !nearBottom &&
+      !layoutClamped &&
       currentTop <= LOAD_OLDER_TOP_THRESHOLD_PX &&
       scrollingUp
     ) {
       void handleLoadOlderMessages()
     }
+
+    if (
+      detail?.hasMoreNewerMessages &&
+      newestMounted &&
+      !loadingNewer &&
+      !layoutClamped &&
+      rawDistanceToLoadedBottom <= LOAD_OLDER_TOP_THRESHOLD_PX &&
+      scrollingDown
+    ) {
+      void loadNewerMessages(chatId, chatSystemUser)
+    }
   }
 
   const handleWheel = (event: React.WheelEvent<HTMLDivElement>) => {
     if (event.deltaY >= 0) return
+    autoScrollingToBottomRef.current = false
     const el = scrollRef.current
     if (!el || el.scrollTop > 0) return
     if (
@@ -640,6 +883,15 @@ export default function ChatPane({
     ) {
       void handleLoadOlderMessages()
     }
+  }
+
+  const handleTouchStart = () => {
+    userTouchingRef.current = true
+    autoScrollingToBottomRef.current = false
+  }
+
+  const handleTouchEnd = () => {
+    userTouchingRef.current = false
   }
 
   const chatSession = useMemo<Session | null>(() => {
@@ -786,6 +1038,8 @@ export default function ChatPane({
     onMarkPermanent?.()
     pinnedToBottomRef.current = true
     if (!newestMounted) showNewest()
+    pendingOlderScrollRef.current = null
+    autoScrollingToBottomRef.current = false
     setCliNotice(null)
 
     const trimmed = text.trim()
@@ -1033,6 +1287,7 @@ export default function ChatPane({
       }
     }
 
+    scrollToBottom('auto')
     void sendOutgoing(chatId, { systemUser, text, attachments })
   }
 
@@ -1333,6 +1588,9 @@ export default function ChatPane({
         ref={scrollRef}
         onScroll={handleScroll}
         onWheel={handleWheel}
+        onTouchStart={handleTouchStart}
+        onTouchEnd={handleTouchEnd}
+        onTouchCancel={handleTouchEnd}
         className={`relative min-h-0 overflow-y-auto overscroll-y-contain [overflow-anchor:none] px-4 py-5 md:px-10 ${
           isEmpty ? 'flex-1 md:flex-none md:overflow-visible md:py-0 md:pb-3' : 'flex-1 md:py-6'
         }`}
@@ -1498,8 +1756,11 @@ export default function ChatPane({
         <button
           type="button"
           onClick={() => {
+            if (detail?.hasMoreNewerMessages) {
+              void loadChatDetail(chatId, chatSystemUser, { force: true, order: 'reverse' })
+            }
             if (!newestMounted) showNewest()
-            scrollToBottom(newestMounted ? 'smooth' : 'auto')
+            scrollToBottom(newestMounted && !detail?.hasMoreNewerMessages ? 'smooth' : 'auto')
           }}
           aria-label="滚动到底部"
           className="absolute bottom-28 right-5 z-10 flex size-[44px] items-center justify-center rounded-full border border-border bg-elevated text-secondary shadow-md hover:bg-hover hover:text-primary md:bottom-32 md:right-6 md:size-9"

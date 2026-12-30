@@ -19,11 +19,13 @@ import {
   type ChatAttachment,
   type ChatBackgroundTask,
   type ChatLiveStatus,
+  type ChatLoadOrder,
   type ChatMessage,
   type ChatPart,
   type ChatQuestionAnswers,
   type ChatSessionProjection,
   type ChatSessionSnapshot,
+  type ChatStreamLoadFrame,
   type ChatTurnDiffPayload,
   type QueuedChatMessage,
 } from '../../shared/acp'
@@ -327,8 +329,8 @@ export class AcpChatService {
   listChatMessagesPage(
     chatId: string,
     systemUser: string,
-    options: { beforeId?: string; limit?: number }
-  ): { messages: ChatMessage[]; hasMore: boolean; total: number } | null {
+    options: { beforeId?: string; afterId?: string; limit?: number }
+  ): { messages: ChatMessage[]; hasMore: boolean; hasMoreNewer: boolean; total: number } | null {
     const chat = this.store.getChat(chatId)
     if (!chat || chat.systemUser !== systemUser) return null
     const page = this.store.listMessagesPage(chatId, options)
@@ -338,8 +340,267 @@ export class AcpChatService {
         parts: compactChatParts(msg.parts),
       })),
       hasMore: page.hasMore,
+      hasMoreNewer: page.hasMoreNewer,
       total: page.total,
     }
+  }
+
+  /**
+   * Yields progressive NDJSON frames for viewport-aware chat loading so the user
+   * receives the first visible messages in <100ms:
+   * - `order: 'reverse'` (at bottom): meta -> newest `firstChunkSize` messages -> older chunks.
+   * - `order: 'forward'` (browsing history via `anchorId` or `afterId`): meta -> head of new
+   *   messages (`firstChunkSize`) first -> remaining newer chunks ascending -> optional small
+   *   older context chunk above `anchorId`.
+   */
+  streamChatLoadFrames(
+    chatId: string,
+    systemUser: string,
+    options: {
+      order?: ChatLoadOrder
+      anchorId?: string
+      afterId?: string
+      limit?: number
+      firstChunkSize?: number
+      chunkSize?: number
+    } = {}
+  ): Generator<ChatStreamLoadFrame> | null {
+    const chat = this.store.getChat(chatId)
+    if (!chat || chat.systemUser !== systemUser) return null
+
+    const store = this.store
+    const summary = this.toSummary(chat)
+    const turn = this.activeTurns.get(chatId)
+    const queued = this.queuedMessages.get(chatId) ?? []
+    const backgroundTasks = this.getVisibleBackgroundTasks(chat)
+    const totalMessages = store.countMessages(chatId)
+
+    const limit = Math.max(1, Math.min(options.limit ?? 30, 200))
+    const firstChunkSize = Math.max(1, Math.min(options.firstChunkSize ?? 3, limit))
+    const chunkSize = Math.max(1, Math.min(options.chunkSize ?? 6, 50))
+    const requestedOrder: ChatLoadOrder = options.order === 'forward' ? 'forward' : 'reverse'
+    const anchorId = options.anchorId?.trim() || undefined
+    const afterId = options.afterId?.trim() || undefined
+
+    const compact = (msgs: ChatMessage[]): ChatMessage[] =>
+      msgs.map((msg) => ({ ...msg, parts: compactChatParts(msg.parts) }))
+
+    const metaBase: Omit<AcpChatDetail, 'messages'> = {
+      ...summary,
+      hasMoreMessages: false,
+      hasMoreNewerMessages: false,
+      totalMessages,
+      activeTurn:
+        turn && !turn.done
+          ? {
+              startedAt: turn.startedAt,
+              parts: [...turn.parts],
+              waitingPermission: turn.waitingPermission,
+            }
+          : null,
+      queuedMessages: queued.map((item) => ({ ...item })),
+      backgroundTasks,
+    }
+
+    return (function* generate(): Generator<ChatStreamLoadFrame> {
+      // Forward mode with explicit `afterId` (loading head of new messages after historical cursor).
+      if (requestedOrder === 'forward' && afterId) {
+        const firstPage = store.listMessagesPage(chatId, { afterId, limit: firstChunkSize })
+        if (firstPage.messages.length > 0 || store.hasOlderMessages(chatId, afterId) || store.hasNewerMessages(chatId, afterId)) {
+          let hasMoreOlder = true
+          let hasMoreNewer = firstPage.hasMoreNewer
+          yield {
+            type: 'meta',
+            chat: { ...metaBase, hasMoreMessages: hasMoreOlder, hasMoreNewerMessages: hasMoreNewer },
+            order: 'forward',
+            anchorMessageId: anchorId ?? afterId,
+          }
+          let sent = 0
+          let cursor = afterId
+          if (firstPage.messages.length > 0) {
+            const firstMsgs = compact(firstPage.messages)
+            sent += firstMsgs.length
+            cursor = firstMsgs[firstMsgs.length - 1]!.id
+            yield {
+              type: 'chunk',
+              direction: 'forward',
+              messages: firstMsgs,
+              hasMoreMessages: hasMoreOlder,
+              hasMoreNewerMessages: hasMoreNewer,
+              totalMessages: firstPage.total,
+            }
+          }
+          while (hasMoreNewer && sent < limit) {
+            const nextSize = Math.min(chunkSize, limit - sent)
+            const nextPage = store.listMessagesPage(chatId, { afterId: cursor, limit: nextSize })
+            if (nextPage.messages.length === 0) {
+              hasMoreNewer = false
+              break
+            }
+            const msgs = compact(nextPage.messages)
+            sent += msgs.length
+            cursor = msgs[msgs.length - 1]!.id
+            hasMoreNewer = nextPage.hasMoreNewer
+            yield {
+              type: 'chunk',
+              direction: 'forward',
+              messages: msgs,
+              hasMoreMessages: hasMoreOlder,
+              hasMoreNewerMessages: hasMoreNewer,
+              totalMessages: nextPage.total,
+            }
+          }
+          yield {
+            type: 'done',
+            totalMessages,
+            hasMoreMessages: hasMoreOlder,
+            hasMoreNewerMessages: hasMoreNewer,
+          }
+          return
+        }
+      }
+
+      // Forward mode with `anchorId` (re-opening / syncing while reading history at `anchorId`).
+      if (requestedOrder === 'forward' && anchorId) {
+        const firstPage = store.listMessagesPage(chatId, {
+          fromId: anchorId,
+          limit: firstChunkSize + 1, // anchor + firstChunkSize head of newer messages
+        })
+        if (firstPage.messages.length > 0) {
+          let hasMoreOlder = firstPage.hasMore
+          let hasMoreNewer = firstPage.hasMoreNewer
+          yield {
+            type: 'meta',
+            chat: { ...metaBase, hasMoreMessages: hasMoreOlder, hasMoreNewerMessages: hasMoreNewer },
+            order: 'forward',
+            anchorMessageId: anchorId,
+          }
+
+          const firstMsgs = compact(firstPage.messages)
+          let sent = firstMsgs.length
+          let newestCursor = firstMsgs[firstMsgs.length - 1]!.id
+          const oldestCursor = firstMsgs[0]!.id
+          yield {
+            type: 'chunk',
+            direction: 'forward',
+            messages: firstMsgs,
+            hasMoreMessages: hasMoreOlder,
+            hasMoreNewerMessages: hasMoreNewer,
+            totalMessages: firstPage.total,
+          }
+
+          // Stream remaining head of newer messages in forward chronological order.
+          while (hasMoreNewer && sent < limit) {
+            const nextSize = Math.min(chunkSize, limit - sent)
+            const nextPage = store.listMessagesPage(chatId, {
+              afterId: newestCursor,
+              limit: nextSize,
+            })
+            if (nextPage.messages.length === 0) {
+              hasMoreNewer = false
+              break
+            }
+            const msgs = compact(nextPage.messages)
+            sent += msgs.length
+            newestCursor = msgs[msgs.length - 1]!.id
+            hasMoreNewer = nextPage.hasMoreNewer
+            yield {
+              type: 'chunk',
+              direction: 'forward',
+              messages: msgs,
+              hasMoreMessages: hasMoreOlder,
+              hasMoreNewerMessages: hasMoreNewer,
+              totalMessages: nextPage.total,
+            }
+          }
+
+          // Follow up with a small context cushion above anchorId so slight upward scroll is instant.
+          if (hasMoreOlder) {
+            const contextPage = store.listMessagesPage(chatId, {
+              beforeId: oldestCursor,
+              limit: 4,
+            })
+            hasMoreOlder = contextPage.hasMore
+            if (contextPage.messages.length > 0) {
+              yield {
+                type: 'chunk',
+                direction: 'reverse',
+                messages: compact(contextPage.messages),
+                hasMoreMessages: hasMoreOlder,
+                hasMoreNewerMessages: hasMoreNewer,
+                totalMessages: contextPage.total,
+              }
+            }
+          }
+
+          yield {
+            type: 'done',
+            totalMessages,
+            hasMoreMessages: hasMoreOlder,
+            hasMoreNewerMessages: hasMoreNewer,
+          }
+          return
+        }
+      }
+
+      // Default / bottom mode (`reverse`): newest messages first, then stream older chunks upward.
+      const firstPage = store.listMessagesPage(chatId, { limit: firstChunkSize })
+      let hasMoreOlder = firstPage.hasMore
+      const hasMoreNewer = false
+      yield {
+        type: 'meta',
+        chat: { ...metaBase, hasMoreMessages: hasMoreOlder, hasMoreNewerMessages: hasMoreNewer },
+        order: 'reverse',
+        anchorMessageId: null,
+      }
+
+      let sent = 0
+      let oldestCursor: string | null = null
+      if (firstPage.messages.length > 0) {
+        const firstMsgs = compact(firstPage.messages)
+        sent += firstMsgs.length
+        oldestCursor = firstMsgs[0]!.id
+        yield {
+          type: 'chunk',
+          direction: 'reverse',
+          messages: firstMsgs,
+          hasMoreMessages: hasMoreOlder,
+          hasMoreNewerMessages: hasMoreNewer,
+          totalMessages: firstPage.total,
+        }
+      }
+
+      while (hasMoreOlder && oldestCursor && sent < limit) {
+        const nextSize = Math.min(chunkSize, limit - sent)
+        const nextPage = store.listMessagesPage(chatId, {
+          beforeId: oldestCursor,
+          limit: nextSize,
+        })
+        if (nextPage.messages.length === 0) {
+          hasMoreOlder = false
+          break
+        }
+        const msgs = compact(nextPage.messages)
+        sent += msgs.length
+        oldestCursor = msgs[0]!.id
+        hasMoreOlder = nextPage.hasMore
+        yield {
+          type: 'chunk',
+          direction: 'reverse',
+          messages: msgs,
+          hasMoreMessages: hasMoreOlder,
+          hasMoreNewerMessages: hasMoreNewer,
+          totalMessages: nextPage.total,
+        }
+      }
+
+      yield {
+        type: 'done',
+        totalMessages,
+        hasMoreMessages: hasMoreOlder,
+        hasMoreNewerMessages: hasMoreNewer,
+      }
+    })()
   }
 
   getChatProjection(chatId: string, systemUser: string): ChatSessionProjection | null {

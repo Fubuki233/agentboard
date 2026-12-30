@@ -252,6 +252,7 @@ export interface AcpChatSummary {
 export interface AcpChatDetail extends AcpChatSummary {
   messages: ChatMessage[]
   hasMoreMessages?: boolean
+  hasMoreNewerMessages?: boolean
   totalMessages?: number
   activeTurn: {
     startedAt: number
@@ -261,6 +262,30 @@ export interface AcpChatDetail extends AcpChatSummary {
   queuedMessages?: QueuedChatMessage[]
   backgroundTasks?: ChatBackgroundTask[]
 }
+
+export type ChatLoadOrder = 'reverse' | 'forward'
+
+export type ChatStreamLoadFrame =
+  | {
+      type: 'meta'
+      chat: Omit<AcpChatDetail, 'messages'>
+      order: ChatLoadOrder
+      anchorMessageId?: string | null
+    }
+  | {
+      type: 'chunk'
+      direction: ChatLoadOrder
+      messages: ChatMessage[]
+      hasMoreMessages: boolean
+      hasMoreNewerMessages: boolean
+      totalMessages: number
+    }
+  | {
+      type: 'done'
+      totalMessages: number
+      hasMoreMessages: boolean
+      hasMoreNewerMessages: boolean
+    }
 
 export type ChatStreamEvent =
   | { type: 'turn_start'; chatId: string; startedAt: number }

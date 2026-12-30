@@ -144,15 +144,84 @@ export function createAcpRoutes(deps: AcpRoutesDeps): Hono {
     const systemUser = getUser(c.req.query('systemUser'))
     if (!systemUser) return c.json({ error: 'System user is not allowed.' }, 403)
     const beforeId = c.req.query('before')?.trim() || undefined
+    const afterId = c.req.query('after')?.trim() || undefined
     const rawLimit = c.req.query('limit')
     const limit =
       rawLimit && /^\d+$/.test(rawLimit) ? Number(rawLimit) : DEFAULT_DETAIL_MESSAGE_LIMIT
     const page = deps.chatService.listChatMessagesPage(c.req.param('id'), systemUser, {
       beforeId,
+      afterId,
       limit,
     })
     if (!page) return c.json({ error: 'Chat not found.' }, 404)
     return jsonMaybeGzip(c, page)
+  })
+
+  app.get('/chats/:id/stream-load', (c) => {
+    const systemUser = getUser(c.req.query('systemUser'))
+    if (!systemUser) return c.json({ error: 'System user is not allowed.' }, 403)
+    const order = c.req.query('order') === 'forward' ? 'forward' : 'reverse'
+    const anchorId = c.req.query('anchor')?.trim() || undefined
+    const afterId = c.req.query('after')?.trim() || undefined
+    const rawLimit = c.req.query('limit')
+    const rawFirstChunk = c.req.query('firstChunk')
+    const rawChunkSize = c.req.query('chunkSize')
+    const limit =
+      rawLimit && /^\d+$/.test(rawLimit) ? Number(rawLimit) : DEFAULT_DETAIL_MESSAGE_LIMIT
+    const firstChunkSize =
+      rawFirstChunk && /^\d+$/.test(rawFirstChunk) ? Number(rawFirstChunk) : 3
+    const chunkSize =
+      rawChunkSize && /^\d+$/.test(rawChunkSize) ? Number(rawChunkSize) : 6
+
+    const generator = deps.chatService.streamChatLoadFrames(c.req.param('id'), systemUser, {
+      order,
+      anchorId,
+      afterId,
+      limit,
+      firstChunkSize,
+      chunkSize,
+    })
+    if (!generator) return c.json({ error: 'Chat not found.' }, 404)
+
+    const encoder = new TextEncoder()
+    let cancelled = false
+    const stream = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        try {
+          let emitted = 0
+          for (const frame of generator) {
+            if (cancelled) break
+            controller.enqueue(encoder.encode(`${JSON.stringify(frame)}\n`))
+            emitted += 1
+            // Flush meta + first chunk back-to-back immediately, then yield between
+            // subsequent chunks so the runtime flushes the first visible messages right away.
+            if (emitted >= 2) {
+              await new Promise<void>((resolve) => setTimeout(resolve, 0))
+            }
+          }
+          if (!cancelled) controller.close()
+        } catch (err) {
+          if (!cancelled) controller.error(err)
+        }
+      },
+      cancel() {
+        cancelled = true
+        try {
+          generator.return(undefined)
+        } catch {
+          // ignore
+        }
+      },
+    })
+
+    return new Response(stream, {
+      status: 200,
+      headers: {
+        'Content-Type': 'application/x-ndjson; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        'X-Accel-Buffering': 'no',
+      },
+    })
   })
 
   app.get('/chats/:id/projection', (c) => {
