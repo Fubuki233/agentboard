@@ -601,15 +601,18 @@ app.use('*', async (c, next) => {
   const framedPdf = pathname === '/api/files/preview' &&
     c.res.headers.get('content-type')?.startsWith('application/pdf')
   const framedHtmlRender = pathname.startsWith('/api/files/render/')
+  const framedOfficeViewer = pathname.startsWith('/office-viewer/')
   setResponseHeaders(c, {
     'Content-Security-Policy': framedHtmlRender
       ? "frame-ancestors 'self'"
-      : framedPdf
-        ? "frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
-        : `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self' http: https: ws: wss:; frame-src ${previewFrameSrcTargets}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' http: https:`,
+      : framedOfficeViewer
+        ? "default-src 'self' data: blob:; script-src 'self' 'unsafe-inline' 'unsafe-eval' 'wasm-unsafe-eval' blob:; style-src 'self' 'unsafe-inline' blob:; font-src 'self' data: blob:; img-src 'self' data: blob:; media-src 'self' data: blob:; connect-src 'self' data: blob:; worker-src 'self' blob:; frame-ancestors 'self'; base-uri 'self'"
+        : framedPdf
+          ? "frame-ancestors 'self'; base-uri 'none'; form-action 'none'"
+          : `default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' http: https: ws: wss:; frame-src ${previewFrameSrcTargets}; object-src 'none'; base-uri 'self'; frame-ancestors 'none'; form-action 'self' http: https:`,
     'Referrer-Policy': 'strict-origin-when-cross-origin',
     'X-Content-Type-Options': 'nosniff',
-    'X-Frame-Options': framedPdf || framedHtmlRender ? 'SAMEORIGIN' : 'DENY',
+    'X-Frame-Options': framedPdf || framedHtmlRender || framedOfficeViewer ? 'SAMEORIGIN' : 'DENY',
     ...(config.tlsCert && config.tlsKey ? { 'Strict-Transport-Security': 'max-age=31536000' } : {}),
   })
 })

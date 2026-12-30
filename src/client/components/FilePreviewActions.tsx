@@ -17,9 +17,9 @@ import { useAppTranslation } from '../i18n/useAppTranslation'
 import { DownloadIcon, FileIcon, FolderIcon, XCloseIcon } from './LocalIcons'
 import FilePathInput from './FilePathInput'
 
-/** A file that can be read as a page and as its source. */
+/** A file that can be read as a rendered view and as its source. */
 export interface FileViewSwitch {
-  kind: 'markdown' | 'html'
+  kind: 'markdown' | 'html' | 'table' | 'svg'
   isSource: boolean
   onChange: (isSource: boolean) => void
   /** The page's own address, for pages that can run outside the preview. */
@@ -86,7 +86,13 @@ export function FileTabActions({ name, downloadUrl, onDownload, onShowInFileMana
       {view &&
         (view.isSource
           ? button(
-              t(view.kind === 'markdown' ? 'files.reader' : 'files.preview'),
+              t(
+                view.kind === 'markdown'
+                  ? 'files.reader'
+                  : view.kind === 'table'
+                    ? 'files.table'
+                    : 'files.preview'
+              ),
               view.kind === 'markdown' ? BookOpen01Icon : EyeIcon,
               () => view.onChange(false),
               'file-view-switch'
@@ -187,12 +193,25 @@ export function FileDialogHeader({
 
 function FileViewBar({ view }: { view: FileViewSwitch }) {
   const { t } = useAppTranslation()
-  const isMarkdown = view.kind === 'markdown'
+  const viewAriaLabel =
+    view.kind === 'markdown'
+      ? t('files.markdownView')
+      : view.kind === 'table'
+        ? t('files.tableView')
+        : view.kind === 'svg'
+          ? t('files.svgView')
+          : t('files.htmlView')
+  const renderedLabel =
+    view.kind === 'markdown'
+      ? t('files.reader')
+      : view.kind === 'table'
+        ? t('files.table')
+        : t('files.preview')
   return (
     <div
       className="flex shrink-0 items-center justify-end gap-2 border-b border-border bg-surface/40 px-3 py-2 md:px-4"
       role="toolbar"
-      aria-label={t(isMarkdown ? 'files.markdownView' : 'files.htmlView')}
+      aria-label={viewAriaLabel}
     >
       {view.onReload && (
         <button type="button" className="btn h-7 px-2.5 text-xs" onClick={view.onReload}>
@@ -219,7 +238,7 @@ function FileViewBar({ view }: { view: FileViewSwitch }) {
             onClick={() => view.onChange(isSource)}
             aria-pressed={view.isSource === isSource}
           >
-            {t(isSource ? 'files.source' : isMarkdown ? 'files.reader' : 'files.preview')}
+            {isSource ? t('files.source') : renderedLabel}
           </button>
         ))}
       </div>

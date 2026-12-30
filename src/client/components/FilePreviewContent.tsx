@@ -3,7 +3,14 @@
 // previews for floating dialogs, Markdown, images, and PDF.
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState, type HTMLAttributes, type MouseEvent } from 'react'
 import { createPortal } from 'react-dom'
-import { describeFilePreview, isHtmlFileName, isMarkdownFileName } from '@shared/filePreview'
+import {
+  describeFilePreview,
+  isHtmlFileName,
+  isMarkdownFileName,
+  isSpreadsheetTextFileName,
+  isSvgFileName,
+  type OfficeViewerRoute,
+} from '@shared/filePreview'
 import { useAppTranslation } from '../i18n/useAppTranslation'
 import {
   dispatchChatPromptInsert,
@@ -14,6 +21,8 @@ import {
 import { FileIcon } from './LocalIcons'
 import ImageLightbox, { ZoomableImageCanvas } from './ImageLightbox'
 import MarkdownDocumentContent from './MarkdownDocumentContent'
+import MediaFilePreview from './MediaFilePreview'
+import OfficeFilePreview from './OfficeFilePreview'
 import { FileDialogHeader, FileTabActions, type FileViewSwitch } from './FilePreviewActions'
 import type { EditorSelectionPayload } from './MonacoFilePreview'
 import { appPath } from '../lib/basePath'
@@ -33,6 +42,11 @@ export interface FileSaveConflict {
   diskMtimeMs: number
   diskContent: string
   comparing: boolean
+}
+
+export interface BinarySaveConflict {
+  diskMtimeMs: number
+  pendingBytes: Uint8Array
 }
 
 export interface FilePreviewContentProps {
@@ -70,7 +84,7 @@ export interface ResolvedFileReference {
 }
 
 export function fileUrl(
-  action: 'resolve' | 'preview' | 'download',
+  action: 'resolve' | 'preview' | 'download' | 'binary',
   sessionId: string,
   systemUser: string,
   path: string
@@ -163,6 +177,8 @@ export default function FilePreviewContent({
   const descriptor = useMemo(() => describeFilePreview(resolvedName), [resolvedName])
   const markdown = useMemo(() => isMarkdownFileName(resolvedName), [resolvedName])
   const html = useMemo(() => isHtmlFileName(resolvedName), [resolvedName])
+  const svg = useMemo(() => isSvgFileName(resolvedName), [resolvedName])
+  const spreadsheetText = useMemo(() => isSpreadsheetTextFileName(resolvedName), [resolvedName])
   const resolveUrl = useMemo(
     () => fileUrl('resolve', sessionId, systemUser, path),
     [path, sessionId, systemUser]
@@ -195,23 +211,49 @@ export default function FilePreviewContent({
   const [saving, setSaving] = useState(false)
   const [saveError, setSaveError] = useState<string | null>(null)
   const [conflict, setConflict] = useState<FileSaveConflict | null>(null)
+  const [binaryConflict, setBinaryConflict] = useState<BinarySaveConflict | null>(null)
+  const [officeDirty, setOfficeDirty] = useState(false)
+  const [officeReloadKey, setOfficeReloadKey] = useState(0)
+  const [mediaError, setMediaError] = useState(false)
   const [markdownView, setMarkdownView] = useState<'reader' | 'source'>('reader')
   const [htmlView, setHtmlView] = useState<'preview' | 'source'>(line ? 'source' : 'preview')
+  const [richTextView, setRichTextView] = useState<'preview' | 'source'>(line ? 'source' : 'preview')
   const [htmlReloadKey, setHtmlReloadKey] = useState(0)
   const [enlargedImage, setEnlargedImage] = useState<{ src: string; alt: string } | null>(null)
   const htmlPreviewVisible = descriptor.kind === 'text' && html && htmlView === 'preview'
+  const svgOfficeVisible = descriptor.kind === 'text' && svg && richTextView === 'preview'
+  const spreadsheetOfficeVisible = descriptor.kind === 'text' && spreadsheetText && richTextView === 'preview'
+  const officeRoute: OfficeViewerRoute | null =
+    descriptor.kind === 'office'
+      ? (descriptor.officeRoute ?? null)
+      : svgOfficeVisible
+        ? 'svg'
+        : spreadsheetOfficeVisible
+          ? 'excel'
+          : null
+  const officeVisible = officeRoute !== null
+  const mediaVisible = descriptor.kind === 'video' || descriptor.kind === 'audio'
   const sourceEditorVisible =
     descriptor.kind === 'text' &&
     (!markdown || markdownView === 'source') &&
-    (!html || htmlView === 'source')
+    (!html || htmlView === 'source') &&
+    (!svg || richTextView === 'source') &&
+    (!spreadsheetText || richTextView === 'source')
 
-  const canEdit = variant === 'tab' && descriptor.kind === 'text' && !truncated
-  const dirty = canEdit && draftContent !== textContent
+  const canEditText = variant === 'tab' && descriptor.kind === 'text' && !truncated && !officeVisible
+  const canEditOffice =
+    variant === 'tab' &&
+    ((descriptor.kind === 'office' && descriptor.officeEditable === true) ||
+      svgOfficeVisible ||
+      spreadsheetOfficeVisible)
+  const textDirty = canEditText && draftContent !== textContent
+  const dirty = textDirty || (officeVisible && canEditOffice && officeDirty)
 
   const draftContentRef = useRef(draftContent)
   draftContentRef.current = draftContent
   const fileMtimeRef = useRef(fileMtimeMs)
   fileMtimeRef.current = fileMtimeMs
+  const officeTriggerSaveRef = useRef<(() => Promise<boolean>) | null>(null)
 
   useEffect(() => {
     onDirtyChange?.(dirty)
@@ -220,9 +262,14 @@ export default function FilePreviewContent({
   useEffect(() => {
     setMarkdownView('reader')
     setHtmlView(line ? 'source' : 'preview')
+    setRichTextView(line ? 'source' : 'preview')
     setHtmlReloadKey(0)
+    setOfficeReloadKey(0)
+    setOfficeDirty(false)
+    setMediaError(false)
     setEnlargedImage(null)
     setConflict(null)
+    setBinaryConflict(null)
     setSaveError(null)
   }, [path, line])
 
@@ -262,7 +309,14 @@ export default function FilePreviewContent({
           }
           throw new Error(message)
         }
-        const payload = await response.json() as { path?: unknown; name?: unknown; type?: unknown }
+        const rawResolveMtime = response.headers.get('x-agentboard-file-mtime-ms')
+        const parsedResolveMtime =
+          rawResolveMtime !== null && rawResolveMtime !== '' ? Number(rawResolveMtime) : undefined
+        const payload = await response.json() as {
+          path?: unknown
+          name?: unknown
+          type?: unknown
+        }
         if (typeof payload.path !== 'string' || !payload.path) {
           throw new Error(t('files.resolveFailed'))
         }
@@ -273,6 +327,9 @@ export default function FilePreviewContent({
         }
         setResolvedPath(payload.path)
         if (typeof payload.name === 'string' && payload.name) setResolvedName(payload.name)
+        if (parsedResolveMtime !== undefined && Number.isFinite(parsedResolveMtime)) {
+          setFileMtimeMs(parsedResolveMtime)
+        }
       })
       .catch((resolveError: unknown) => {
         if (controller.signal.aborted) return
@@ -284,12 +341,12 @@ export default function FilePreviewContent({
 
   useEffect(() => {
     if (!resolvedPath) return
-    if (descriptor.kind !== 'text' || htmlPreviewVisible) {
+    if (descriptor.kind !== 'text' || htmlPreviewVisible || officeVisible) {
       setLoading(descriptor.kind !== 'unsupported')
       setError(null)
+      setMediaError(false)
       setTextContent('')
       setDraftContent('')
-      setFileMtimeMs(undefined)
       setTruncated(false)
       return
     }
@@ -332,11 +389,11 @@ export default function FilePreviewContent({
         if (!controller.signal.aborted) setLoading(false)
       })
     return () => controller.abort()
-  }, [descriptor.kind, htmlPreviewVisible, previewUrl, resolvedPath, t])
+  }, [descriptor.kind, htmlPreviewVisible, officeVisible, previewUrl, resolvedPath, t])
 
   const saveFile = useCallback(
     async (options?: { force?: boolean }): Promise<boolean> => {
-      if (!canEdit || !resolvedPath) return false
+      if (!canEditText || !resolvedPath) return false
       setSaving(true)
       setSaveError(null)
       const contentToSave = draftContentRef.current
@@ -390,14 +447,97 @@ export default function FilePreviewContent({
         setSaving(false)
       }
     },
-    [canEdit, resolvedPath, sessionId, systemUser]
+    [canEditText, resolvedPath, sessionId, systemUser]
   )
+
+  const saveBinaryFile = useCallback(
+    async (bytes: Uint8Array, options?: { force?: boolean }): Promise<boolean> => {
+      if (!canEditOffice || !resolvedPath) return false
+      setSaving(true)
+      setSaveError(null)
+      try {
+        const params = new URLSearchParams({
+          sessionId,
+          systemUser,
+          path: resolvedPath,
+        })
+        if (!options?.force && fileMtimeRef.current !== undefined) {
+          params.set('expectedMtimeMs', String(fileMtimeRef.current))
+        }
+        if (options?.force) {
+          params.set('force', '1')
+        }
+        const copy = new Uint8Array(bytes.byteLength)
+        copy.set(bytes)
+        const response = await fetch(appPath(`/api/files/binary?${params.toString()}`), {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/octet-stream' },
+          body: copy,
+        })
+        if (response.status === 409) {
+          const payload = (await response.json().catch(() => null)) as {
+            diskMtimeMs?: unknown
+            message?: unknown
+          } | null
+          if (typeof payload?.diskMtimeMs === 'number') {
+            setBinaryConflict({
+              diskMtimeMs: payload.diskMtimeMs,
+              pendingBytes: copy,
+            })
+            return false
+          }
+          setSaveError(typeof payload?.message === 'string' ? payload.message : '文件已在磁盘被修改，保存冲突')
+          return false
+        }
+        if (!response.ok) {
+          const payload = (await response.json().catch(() => null)) as { message?: string } | null
+          setSaveError(payload?.message || '保存失败')
+          return false
+        }
+        const payload = (await response.json()) as { mtimeMs?: number }
+        if (typeof payload.mtimeMs === 'number' && Number.isFinite(payload.mtimeMs)) {
+          setFileMtimeMs(payload.mtimeMs)
+        }
+        setOfficeDirty(false)
+        setBinaryConflict(null)
+        setSaveError(null)
+        return true
+      } catch (err) {
+        setSaveError(err instanceof Error ? err.message : '保存失败')
+        return false
+      } finally {
+        setSaving(false)
+      }
+    },
+    [canEditOffice, resolvedPath, sessionId, systemUser]
+  )
+
+  const handleRegisterOfficeSave = useCallback((trigger: (() => Promise<boolean>) | null) => {
+    officeTriggerSaveRef.current = trigger
+  }, [])
 
   useEffect(() => {
     if (!onRegisterSave) return
-    onRegisterSave(canEdit ? () => saveFile() : null)
+    if (canEditText) {
+      onRegisterSave(() => saveFile())
+    } else if (officeVisible && canEditOffice) {
+      onRegisterSave(() => (officeTriggerSaveRef.current ? officeTriggerSaveRef.current() : Promise.resolve(false)))
+    } else {
+      onRegisterSave(null)
+    }
     return () => onRegisterSave(null)
-  }, [canEdit, onRegisterSave, saveFile])
+  }, [canEditOffice, canEditText, officeVisible, onRegisterSave, saveFile])
+
+  const handleReloadOfficeFromDisk = useCallback(() => {
+    if (binaryConflict) {
+      setFileMtimeMs(binaryConflict.diskMtimeMs)
+    }
+    setBinaryConflict(null)
+    setSaveError(null)
+    setOfficeDirty(false)
+    setLoading(true)
+    setOfficeReloadKey((key) => key + 1)
+  }, [binaryConflict])
 
   const handleRevertToDisk = useCallback(() => {
     if (!conflict) return
@@ -450,6 +590,13 @@ export default function FilePreviewContent({
     setError(null)
     setHtmlReloadKey((key) => key + 1)
   }
+  const reloadOffice = () => {
+    setLoading(true)
+    setError(null)
+    setOfficeDirty(false)
+    setBinaryConflict(null)
+    setOfficeReloadKey((key) => key + 1)
+  }
   let view: FileViewSwitch | null = null
   if (markdown) {
     view = {
@@ -465,19 +612,47 @@ export default function FilePreviewContent({
       pageUrl: renderUrl || undefined,
       onReload: htmlView === 'preview' && resolvedPath ? reloadPage : undefined,
     }
+  } else if (spreadsheetText) {
+    view = {
+      kind: 'table',
+      isSource: richTextView === 'source',
+      onChange: (isSource) => {
+        setOfficeDirty(false)
+        setBinaryConflict(null)
+        setRichTextView(isSource ? 'source' : 'preview')
+      },
+      onReload: richTextView === 'preview' && resolvedPath ? reloadOffice : undefined,
+    }
+  } else if (svg) {
+    view = {
+      kind: 'svg',
+      isSource: richTextView === 'source',
+      onChange: (isSource) => {
+        setOfficeDirty(false)
+        setBinaryConflict(null)
+        setRichTextView(isSource ? 'source' : 'preview')
+      },
+      onReload: richTextView === 'preview' && resolvedPath ? reloadOffice : undefined,
+    }
   }
   const actions = {
     name: resolvedName,
     downloadUrl,
     onDownload: handleDownloadClick,
     onShowInFileManager: onShowInFileManager && (() => onShowInFileManager(resolvedPath ?? path)),
-    save: canEdit
+    save: canEditText
       ? {
-          dirty,
+          dirty: textDirty,
           saving,
           onSave: () => void saveFile(),
         }
-      : undefined,
+      : officeVisible && canEditOffice
+        ? {
+            dirty: officeDirty,
+            saving,
+            onSave: () => void officeTriggerSaveRef.current?.(),
+          }
+        : undefined,
     view,
   }
 
@@ -538,7 +713,38 @@ export default function FilePreviewContent({
           </div>
         )}
 
-        {saveError && !conflict && (
+        {binaryConflict && (
+          <div
+            role="alert"
+            data-testid="binary-conflict-banner"
+            className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-approval/40 bg-approval/10 px-3 py-2 text-xs text-primary"
+          >
+            <span className="font-medium">
+              文件已在磁盘被修改，保存已中止以避免覆盖。
+            </span>
+            <div className="flex flex-wrap items-center gap-1.5">
+              <button
+                type="button"
+                data-testid="binary-conflict-overwrite"
+                disabled={saving}
+                onClick={() => void saveBinaryFile(binaryConflict.pendingBytes, { force: true })}
+                className="rounded-md bg-accent px-2.5 py-1 text-xs font-medium text-accent-foreground hover:bg-accent/90 disabled:opacity-50"
+              >
+                覆盖保存
+              </button>
+              <button
+                type="button"
+                data-testid="binary-conflict-reload"
+                onClick={handleReloadOfficeFromDisk}
+                className="rounded-md border border-border bg-surface px-2.5 py-1 text-xs text-secondary hover:bg-hover hover:text-primary"
+              >
+                重新加载磁盘版本
+              </button>
+            </div>
+          </div>
+        )}
+
+        {saveError && !conflict && !binaryConflict && (
           <div
             role="alert"
             data-testid="file-save-error"
@@ -555,7 +761,7 @@ export default function FilePreviewContent({
           </div>
         )}
 
-        <div className={`relative min-h-0 min-w-0 flex-1 bg-base/70 ${sourceEditorVisible || htmlPreviewVisible ? 'overflow-hidden' : 'mobile-scroll-y overflow-auto'}`}>
+        <div className={`relative min-h-0 min-w-0 flex-1 bg-base/70 ${sourceEditorVisible || htmlPreviewVisible || officeVisible || descriptor.kind === 'video' ? 'overflow-hidden' : 'mobile-scroll-y overflow-auto'}`}>
           {htmlPreviewVisible && resolvedPath && !error && (
             <iframe
               key={`${renderUrl}#${htmlReloadKey}`}
@@ -570,6 +776,49 @@ export default function FilePreviewContent({
               onError={failMediaLoad}
             />
           )}
+          {officeVisible && officeRoute && resolvedPath && !error && (
+            <OfficeFilePreview
+              route={officeRoute}
+              fileName={resolvedName}
+              filePath={resolvedPath}
+              fetchUrl={spreadsheetOfficeVisible ? renderUrl : previewUrl}
+              mimeType={descriptor.contentType}
+              readOnly={!canEditOffice}
+              reloadKey={officeReloadKey}
+              onReady={finishMediaLoad}
+              onError={(msg) => {
+                setLoading(false)
+                setError(msg)
+              }}
+              onDirtyChange={setOfficeDirty}
+              onSaveBytes={canEditOffice ? saveBinaryFile : undefined}
+              onSwitchToSource={
+                spreadsheetText || svg
+                  ? () => {
+                      setOfficeDirty(false)
+                      setBinaryConflict(null)
+                      setRichTextView('source')
+                    }
+                  : undefined
+              }
+              onRegisterTriggerSave={canEditOffice ? handleRegisterOfficeSave : undefined}
+            />
+          )}
+          {mediaVisible && resolvedPath && !error && (
+            <MediaFilePreview
+              kind={descriptor.kind === 'video' ? 'video' : 'audio'}
+              src={renderUrl}
+              name={resolvedName}
+              downloadUrl={downloadUrl}
+              onDownload={handleDownloadClick}
+              onLoad={finishMediaLoad}
+              onError={() => {
+                setLoading(false)
+                setMediaError(true)
+              }}
+              mediaError={mediaError}
+            />
+          )}
           {sourceEditorVisible && !loading && !error && resolvedPath && (
             <Suspense
               fallback={(
@@ -579,14 +828,14 @@ export default function FilePreviewContent({
               )}
             >
               <MonacoFilePreview
-                value={canEdit ? draftContent : textContent}
+                value={canEditText ? draftContent : textContent}
                 filePath={resolvedPath}
                 line={line}
                 column={column}
                 ariaLabel={t('files.codePreview', { name: resolvedName })}
-                readOnly={!canEdit}
-                onChange={canEdit ? setDraftContent : undefined}
-                onSave={canEdit ? () => void saveFile() : undefined}
+                readOnly={!canEditText}
+                onChange={canEditText ? setDraftContent : undefined}
+                onSave={canEditText ? () => void saveFile() : undefined}
                 diffOriginalValue={conflict?.comparing ? conflict.diskContent : null}
                 onEditorChatAction={handleEditorChatAction}
               />
@@ -595,7 +844,7 @@ export default function FilePreviewContent({
           {descriptor.kind === 'text' && markdown && markdownView === 'reader' && !loading && !error && (
             <article className="min-h-full p-4 md:p-8" data-testid="markdown-reader">
               <MarkdownDocumentContent
-                content={canEdit ? draftContent : textContent}
+                content={canEditText ? draftContent : textContent}
                 className="min-w-0"
                 resolveImageUrl={resolveMarkdownImageUrl}
                 onImageOpen={(src, alt) => setEnlargedImage({ src, alt })}

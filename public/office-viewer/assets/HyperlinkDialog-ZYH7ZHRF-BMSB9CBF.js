@@ -1,0 +1,1 @@
+export{p as HyperlinkDialog,l as createBookmarkLinkData,h as createHyperlinkData,a as default,c as emailToMailto,r as extractBookmarksForDialog,s as getDisplayText,d as getUrlType,f as isBookmarkHyperlinkData,u as isExternalHyperlinkData,i as isValidUrl,o as normalizeUrl,m as phoneToTel,n as useHyperlinkDialog}from"./Word-BIiQq6nj.js";

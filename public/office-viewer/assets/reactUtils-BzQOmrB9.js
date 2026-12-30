@@ -1,0 +1,1 @@
+import{s as e}from"./rolldown-runtime-DJdMvP4l.js";import{Kn as t}from"./index-BvxhAdlT.js";var n=e(t());function r(){let[e,t]=n.useState([0,0]);return n.useLayoutEffect(()=>{function e(){t([window.innerWidth,window.innerHeight])}return window.addEventListener(`resize`,e),e(),()=>window.removeEventListener(`resize`,e)},[]),e}export{r as t};

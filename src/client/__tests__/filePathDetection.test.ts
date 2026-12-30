@@ -67,7 +67,7 @@ describe('file path detection', () => {
     expect(describeFilePreview('photo.webp')).toEqual({ kind: 'image', contentType: 'image/webp' })
     expect(describeFilePreview('report.pdf').kind).toBe('pdf')
     expect(describeFilePreview('page.html')).toEqual({ kind: 'text', contentType: 'text/plain; charset=utf-8' })
-    expect(describeFilePreview('image.svg').kind).toBe('unsupported')
+    expect(describeFilePreview('image.svg')).toEqual({ kind: 'text', contentType: 'text/plain; charset=utf-8' })
   })
 
   test('recognizes Markdown document extensions for reader mode', () => {

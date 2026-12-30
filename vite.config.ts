@@ -90,10 +90,12 @@ export default defineConfig(({ mode }) => {
           // operation. Keep installation/update small so a stale PWA does not
           // wait for multi-megabyte JS chunks before adopting the latest UI.
           globPatterns: ['**/*.{html,ico,png,svg,woff2}'],
+          globIgnores: ['office-viewer/**'],
           navigateFallback: basePath ? `${base}index.html` : 'index.html',
           navigateFallbackDenylist: [
             /\/api(?:\/|$)/,
             /\/ws(?:\/|$)/,
+            /\/office-viewer(?:\/|$)/,
           ],
         },
       }),
