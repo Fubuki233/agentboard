@@ -542,3 +542,46 @@ describe('FilePreviewContent dual-mode .csv and .svg', () => {
     }
   })
 })
+
+describe('FilePreviewContent PDF.js viewer', () => {
+  test('renders PDF files via /office-viewer/pdf/viewer.html and sends render URL on init', async () => {
+    setupBasicFileFetch()
+    let renderer!: TestRenderer.ReactTestRenderer
+    await act(async () => {
+      renderer = TestRenderer.create(
+        <FilePreviewContent sessionId="s1" systemUser="zyh" path="/work/manual.pdf" variant="tab" />,
+        { createNodeMock: createIframeNodeMock }
+      )
+      await flushPromises()
+    })
+    mounted.push(renderer)
+
+    const iframe = renderer.root.findByProps({ 'data-testid': 'office-preview-frame' })
+    expect(iframe.props['data-office-route']).toBe('pdf')
+    const iframeUrl = new URL(iframe.props.src, 'http://localhost')
+    expect(iframeUrl.pathname).toBe('/office-viewer/pdf/viewer.html')
+    const channel = iframeUrl.searchParams.get('channel')!
+    expect(channel).toBeTruthy()
+
+    await act(async () => {
+      dispatchWindowMessage({
+        __agentboardOfficeViewer: true,
+        channel,
+        message: { type: 'init' },
+      })
+      await flushPromises()
+    })
+
+    const openCall = iframePostMessageCalls.find((call) => {
+      const msg = call.message as { channel?: string; type?: string }
+      return msg.channel === channel && msg.type === 'open'
+    })
+    expect(openCall).toBeDefined()
+    expect((openCall!.message as { content?: unknown }).content).toMatchObject({
+      ext: '.pdf',
+      fileName: 'manual.pdf',
+      path: '/api/files/render/session=s1/user=zyh/work/manual.pdf',
+      readOnly: true,
+    })
+  })
+})

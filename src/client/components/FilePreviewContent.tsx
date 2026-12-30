@@ -761,7 +761,7 @@ export default function FilePreviewContent({
           </div>
         )}
 
-        <div className={`relative min-h-0 min-w-0 flex-1 bg-base/70 ${sourceEditorVisible || htmlPreviewVisible || officeVisible || descriptor.kind === 'video' ? 'overflow-hidden' : 'mobile-scroll-y overflow-auto'}`}>
+        <div className={`relative min-h-0 min-w-0 flex-1 bg-base/70 ${sourceEditorVisible || htmlPreviewVisible || officeVisible || descriptor.kind === 'video' || descriptor.kind === 'pdf' ? 'overflow-hidden' : 'mobile-scroll-y overflow-auto'}`}>
           {htmlPreviewVisible && resolvedPath && !error && (
             <iframe
               key={`${renderUrl}#${htmlReloadKey}`}
@@ -864,11 +864,18 @@ export default function FilePreviewContent({
             </div>
           )}
           {descriptor.kind === 'pdf' && resolvedPath && !error && (
-            <iframe
-              src={previewUrl}
-              title={resolvedName}
-              className="h-full min-h-[60dvh] w-full border-0 bg-white"
-              onLoad={finishMediaLoad}
+            <OfficeFilePreview
+              route="pdf"
+              fileName={resolvedName}
+              filePath={resolvedPath}
+              fetchUrl={renderUrl}
+              mimeType={descriptor.contentType}
+              readOnly
+              onReady={finishMediaLoad}
+              onError={(msg) => {
+                setLoading(false)
+                setError(msg)
+              }}
             />
           )}
           {descriptor.kind === 'unsupported' && resolvedPath && !loading && !error && (

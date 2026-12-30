@@ -32,6 +32,15 @@ export function patchViewerIndexHtml(html: string): string {
   )
 }
 
+export function patchPdfViewerHtml(html: string): string {
+  const withoutBase = html.replace(/<base\s+href="\{\{baseUrl\}\}\/"\s*\/?>\s*/i, '')
+  if (withoutBase.includes('../bridge.js')) return withoutBase
+  return withoutBase.replace(
+    /<script\s+src="\.\.\/lib\/vscode\.js"><\/script>/i,
+    '<script src="../bridge.js"></script>\n  <script src="../lib/vscode.js"></script>'
+  )
+}
+
 async function main() {
   const sourceArg = process.argv[2]
   const tempRoot = sourceArg ? null : await fs.mkdtemp(path.join(os.tmpdir(), 'agentboard-vscode-office-'))
@@ -53,6 +62,12 @@ async function main() {
     await fs.rm(outputDir, { recursive: true, force: true })
     await fs.mkdir(outputDir, { recursive: true })
     await fs.cp(builtDir, outputDir, { recursive: true })
+    await fs.cp(path.join(sourceDir, 'resource', 'pdf'), path.join(outputDir, 'pdf'), { recursive: true })
+    await fs.mkdir(path.join(outputDir, 'lib'), { recursive: true })
+    await fs.copyFile(
+      path.join(sourceDir, 'resource', 'lib', 'vscode.js'),
+      path.join(outputDir, 'lib', 'vscode.js')
+    )
     await fs.writeFile(bridgePath, bridgeCode, 'utf8')
 
     const licensePath = path.join(sourceDir, 'LICENSE')
@@ -63,6 +78,10 @@ async function main() {
     const indexPath = path.join(outputDir, 'index.html')
     const rawHtml = await fs.readFile(indexPath, 'utf8')
     await fs.writeFile(indexPath, patchViewerIndexHtml(rawHtml), 'utf8')
+
+    const pdfHtmlPath = path.join(outputDir, 'pdf', 'viewer.html')
+    const rawPdfHtml = await fs.readFile(pdfHtmlPath, 'utf8')
+    await fs.writeFile(pdfHtmlPath, patchPdfViewerHtml(rawPdfHtml), 'utf8')
 
     console.log(`Built public/office-viewer from ${PINNED_COMMIT}`)
   } finally {

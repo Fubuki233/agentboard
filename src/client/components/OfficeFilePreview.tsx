@@ -67,7 +67,8 @@ export function officeViewerIframeUrl(
     theme,
     channel,
   })
-  return appPath(`/office-viewer/index.html?${params.toString()}`)
+  const entry = route === 'pdf' ? '/office-viewer/pdf/viewer.html' : '/office-viewer/index.html'
+  return appPath(`${entry}?${params.toString()}`)
 }
 
 export default function OfficeFilePreview({

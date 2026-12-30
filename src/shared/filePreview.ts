@@ -1,6 +1,7 @@
 export type FilePreviewKind = 'text' | 'image' | 'pdf' | 'video' | 'audio' | 'office' | 'unsupported'
 
 export type OfficeViewerRoute =
+  | 'pdf'
   | 'word'
   | 'excel'
   | 'ppt'
