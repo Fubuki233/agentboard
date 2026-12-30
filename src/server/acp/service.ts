@@ -6,23 +6,26 @@ import crypto from 'node:crypto'
 import fs from 'node:fs/promises'
 import path from 'node:path'
 import type { Database as SQLiteDatabase } from 'bun:sqlite'
-import type {
-  AcpAgentSummary,
-  AcpChatDetail,
-  AcpChatSummary,
-  AcpConfigOption,
-  AcpModesState,
-  AcpRemoteSession,
-  AcpSlashCommand,
-  ChatAttachment,
-  ChatBackgroundTask,
-  ChatLiveStatus,
-  ChatMessage,
-  ChatPart,
-  ChatQuestionAnswers,
-  ChatSessionProjection,
-  ChatTurnDiffPayload,
-  QueuedChatMessage,
+import {
+  isSessionReferenceAttachment,
+  parseSessionReferenceId,
+  type AcpAgentSummary,
+  type AcpChatDetail,
+  type AcpChatSummary,
+  type AcpConfigOption,
+  type AcpModesState,
+  type AcpRemoteSession,
+  type AcpSlashCommand,
+  type ChatAttachment,
+  type ChatBackgroundTask,
+  type ChatLiveStatus,
+  type ChatMessage,
+  type ChatPart,
+  type ChatQuestionAnswers,
+  type ChatSessionProjection,
+  type ChatSessionSnapshot,
+  type ChatTurnDiffPayload,
+  type QueuedChatMessage,
 } from '../../shared/acp'
 import type { AgentNotificationKind } from '../../shared/types'
 import { logger } from '../logger'
@@ -34,6 +37,7 @@ import {
 import { AcpCliCommands } from './cliCommands'
 import { AcpAgentError, AcpProcess, type ActiveTurnRef, type LiveAcpSession } from './process'
 import { ChatProjectionRegistry } from './projections'
+import { buildSessionSnapshot } from './sessionSnapshot'
 import { flattenOptionChoices } from './options'
 import {
   buildDshModesState,
@@ -69,17 +73,34 @@ function resolveImageMime(att: ChatAttachment): string | null {
 export async function buildPromptBlocks(
   text: string,
   attachments: ChatAttachment[],
-  options?: { supportsImage?: boolean; isLocal?: boolean }
+  options?: {
+    supportsImage?: boolean
+    isLocal?: boolean
+    resolveSessionSnapshot?: (chatId: string) => ChatSessionSnapshot | null
+  }
 ): Promise<Array<Record<string, unknown>>> {
   const blocks: Array<Record<string, unknown>> = []
+  const fileAttachments = attachments.filter((att) => !isSessionReferenceAttachment(att))
+  const sessionAttachments = attachments.filter((att) => isSessionReferenceAttachment(att))
+
   if (text) {
     blocks.push({ type: 'text', text })
-  } else if (attachments.length > 0) {
-    const lines = attachments.map((att) => `- ${att.path}`)
+  } else if (fileAttachments.length > 0) {
+    const lines = fileAttachments.map((att) => `- ${att.path}`)
     blocks.push({ type: 'text', text: `请查看以下上传的附件：\n${lines.join('\n')}` })
+  } else if (sessionAttachments.length > 0) {
+    blocks.push({ type: 'text', text: '请参考以下引用的只读会话上下文：' })
   }
 
-  for (const att of attachments) {
+  for (const att of sessionAttachments) {
+    const targetChatId = parseSessionReferenceId(att)
+    if (!targetChatId || !options?.resolveSessionSnapshot) continue
+    const snapshot = options.resolveSessionSnapshot(targetChatId)
+    if (!snapshot) continue
+    blocks.push({ type: 'text', text: snapshot.markdown })
+  }
+
+  for (const att of fileAttachments) {
     const imageMime = resolveImageMime(att)
     if (imageMime && options?.supportsImage && options?.isLocal) {
       const localPath = att.path.startsWith('file://') ? att.path.slice('file://'.length) : att.path
@@ -335,6 +356,12 @@ export class AcpChatService {
     const chat = this.store.getChat(chatId)
     if (!chat || chat.systemUser !== systemUser) return null
     return this.projections.getTurnDiffs(chatId, messageId, this.activeTurns.get(chatId) ?? null)
+  }
+
+  getChatSnapshot(chatId: string, systemUser: string): ChatSessionSnapshot | null {
+    const chat = this.store.getChat(chatId)
+    if (!chat || chat.systemUser !== systemUser) return null
+    return buildSessionSnapshot(this.store, this.projections, chat)
   }
 
   createChat(input: {
@@ -1080,6 +1107,8 @@ export class AcpChatService {
     const blocks = await buildPromptBlocks(text, attachments, {
       supportsImage: proc.supportsImagePrompt,
       isLocal: proc.isLocalProcess,
+      resolveSessionSnapshot: (targetChatId) =>
+        this.getChatSnapshot(targetChatId, chat.systemUser),
     })
 
     // Re-check turn state after building prompt blocks.
@@ -1883,6 +1912,8 @@ export class AcpChatService {
         (await buildPromptBlocks(text, attachments, {
           supportsImage: proc.supportsImagePrompt,
           isLocal: proc.isLocalProcess,
+          resolveSessionSnapshot: (targetChatId) =>
+            this.getChatSnapshot(targetChatId, chat.systemUser),
         }))
 
       if (turnRef.current.cancelled || turnRef.current.handedOff) {

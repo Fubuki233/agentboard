@@ -175,6 +175,14 @@ export function createAcpRoutes(deps: AcpRoutesDeps): Hono {
     return jsonMaybeGzip(c, { diff })
   })
 
+  app.get('/chats/:id/snapshot', (c) => {
+    const systemUser = getUser(c.req.query('systemUser'))
+    if (!systemUser) return c.json({ error: 'System user is not allowed.' }, 403)
+    const snapshot = deps.chatService.getChatSnapshot(c.req.param('id'), systemUser)
+    if (!snapshot) return c.json({ error: 'Chat not found.' }, 404)
+    return jsonMaybeGzip(c, { snapshot })
+  })
+
   app.patch('/chats/:id', async (c) => {
     let body: {
       systemUser?: unknown

@@ -12,25 +12,40 @@ import {
   File02Icon,
   FolderIcon,
   Image01Icon,
+  MessageTextSquare02Icon,
   Microphone01Icon,
   PlusIcon,
   StopCircleIcon,
   XCloseIcon,
   ZapIcon,
 } from '@untitledui-icons/react/line'
-import type {
-  AcpConfigOption,
-  AcpModesState,
-  AcpSlashCommand,
-  ChatAttachment,
-  QueuedChatMessage,
+import {
+  createSessionReferenceAttachment,
+  isSessionReferenceAttachment,
+  type AcpConfigOption,
+  type AcpModesState,
+  type AcpSlashCommand,
+  type ChatAttachment,
+  type QueuedChatMessage,
 } from '@shared/acp'
+import type { ManagedFileEntry } from '@shared/types'
 import { useSpeechEnabled, useVoiceInput } from '../../hooks/useVoiceInput'
 import {
   INSERT_CHAT_PROMPT_EVENT,
   type ChatPromptInsertPayload,
 } from '../../lib/chatPromptInsert'
+import { listDirectory } from '../../lib/fileManagerApi'
+import { chatPanelId } from '../../lib/filePanels'
+import {
+  applyMentionReplacement,
+  detectMentionTrigger,
+  filterSessionMentions,
+  parentDirPrefix,
+  resolveMentionTargetDir,
+} from '../../lib/mentionTrigger'
+import { useChatStore } from '../../stores/chatStore'
 import ComposerOptionPicker, { normalizeOptionGroups, resolveOptionKind } from './ComposerOptionPicker'
+import MentionMenu, { type MentionMenuItem, type MentionTab } from './MentionMenu'
 
 export { normalizeOptionGroups, resolveOptionKind }
 
@@ -72,6 +87,12 @@ export interface ChatComposerProps {
   onStop: () => void
   onSelectMode: (modeId: string) => void
   onSelectConfigOption: (configId: string, value: string | boolean) => void
+  /** Optional chat context for unified `@file` / `@session` mention menu; falls back to active chat store. */
+  chatId?: string
+  systemUser?: string
+  cwd?: string
+  /** Optional directory loader override for `@file` folder drill-down. */
+  loadMentionDirectory?: (dirPath: string) => Promise<ManagedFileEntry[]>
 }
 
 export function isImageAttachment(att: Pick<ChatAttachment, 'name' | 'path' | 'mime'>): boolean {
@@ -139,8 +160,13 @@ export default function ChatComposer({
   onStop,
   onSelectMode,
   onSelectConfigOption,
+  chatId,
+  systemUser,
+  cwd,
+  loadMentionDirectory,
 }: ChatComposerProps) {
   const [text, setText] = useState(initialText)
+  const [cursorPos, setCursorPos] = useState(initialText.length)
   const [attachments, setAttachments] = useState<ChatAttachment[]>([])
   const [localPreviewUrls, setLocalPreviewUrls] = useState<Record<string, string>>({})
   const [failedPreviewIds, setFailedPreviewIds] = useState<Record<string, true>>({})
@@ -148,6 +174,13 @@ export default function ChatComposer({
   const [uploading, setUploading] = useState(false)
   const [uploadError, setUploadError] = useState<string | null>(null)
   const [slashIndex, setSlashIndex] = useState(0)
+  const [mentionTab, setMentionTab] = useState<MentionTab>('all')
+  const [mentionIndex, setMentionIndex] = useState(0)
+  const [dismissedMentionKey, setDismissedMentionKey] = useState<string | null>(null)
+  const [mentionEntries, setMentionEntries] = useState<ManagedFileEntry[]>([])
+  const [loadingMentionFiles, setLoadingMentionFiles] = useState(false)
+  const [mentionFileError, setMentionFileError] = useState<string | null>(null)
+  const mentionCacheRef = useRef<Map<string, ManagedFileEntry[]>>(new Map())
   const [sending, setSending] = useState(false)
   const [openPickerId, setOpenPickerId] = useState<string | null>(null)
   const [mobileSheetOpen, setMobileSheetOpen] = useState(false)
@@ -156,6 +189,16 @@ export default function ChatComposer({
   const galleryInputRef = useRef<HTMLInputElement>(null)
   const cameraInputRef = useRef<HTMLInputElement>(null)
   const ownedBlobUrlsRef = useRef<Set<string>>(new Set())
+
+  const storeSelectedChatId = useChatStore((state) => state.selectedChatId)
+  const storeChats = useChatStore((state) => state.chats)
+  const effectiveChatId = chatId ?? storeSelectedChatId ?? null
+  const activeStoreChat = useMemo(
+    () => (effectiveChatId ? storeChats.find((c) => c.id === effectiveChatId) : undefined),
+    [effectiveChatId, storeChats]
+  )
+  const effectiveSystemUser = systemUser ?? activeStoreChat?.systemUser ?? ''
+  const effectiveCwd = cwd ?? activeStoreChat?.cwd ?? ''
 
   useEffect(() => {
     const owned = ownedBlobUrlsRef.current
@@ -192,6 +235,7 @@ export default function ChatComposer({
       return
     }
     setText(prefill.text)
+    setCursorPos(prefill.text.length)
     textareaRef.current?.focus()
   }, [prefill])
 
@@ -260,6 +304,203 @@ export default function ChatComposer({
   useEffect(() => {
     setSlashIndex(0)
   }, [text])
+
+  const mentionTrigger = useMemo(() => {
+    if (disabled || slashMatches.length > 0) return null
+    return detectMentionTrigger(text, cursorPos)
+  }, [cursorPos, disabled, slashMatches.length, text])
+
+  const mentionKey = mentionTrigger
+    ? `${mentionTrigger.start}:${mentionTrigger.rawQuery}`
+    : null
+  const mentionOpen = Boolean(mentionTrigger && mentionKey !== dismissedMentionKey)
+
+  useEffect(() => {
+    if (!mentionTrigger) {
+      setDismissedMentionKey(null)
+      setMentionTab('all')
+      mentionCacheRef.current.clear()
+    }
+    setMentionIndex(0)
+  }, [mentionKey, mentionTrigger])
+
+  const hasFileContext = Boolean(effectiveCwd && (loadMentionDirectory || effectiveChatId))
+  const mentionTargetDir = useMemo(
+    () => (mentionTrigger && effectiveCwd ? resolveMentionTargetDir(effectiveCwd, mentionTrigger.dirPrefix) : ''),
+    [effectiveCwd, mentionTrigger]
+  )
+
+  useEffect(() => {
+    if (!mentionOpen || !hasFileContext || !mentionTargetDir || mentionTab === 'sessions') return
+    const cached = mentionCacheRef.current.get(mentionTargetDir)
+    if (cached) {
+      setMentionEntries(cached)
+      setMentionFileError(null)
+      setLoadingMentionFiles(false)
+      return
+    }
+    let cancelled = false
+    setLoadingMentionFiles(true)
+    setMentionFileError(null)
+    const fetchEntries = loadMentionDirectory
+      ? loadMentionDirectory(mentionTargetDir)
+      : listDirectory(
+          { sessionId: chatPanelId(effectiveChatId!), systemUser: effectiveSystemUser },
+          mentionTargetDir
+        ).then((listing) => listing.entries)
+    void fetchEntries
+      .then((entries) => {
+        if (cancelled) return
+        const visible = entries.filter((entry) => !entry.hidden)
+        mentionCacheRef.current.set(mentionTargetDir, visible)
+        setMentionEntries(visible)
+        setLoadingMentionFiles(false)
+      })
+      .catch((err) => {
+        if (cancelled) return
+        setMentionEntries([])
+        setMentionFileError(err instanceof Error ? err.message : '读取目录失败')
+        setLoadingMentionFiles(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [
+    effectiveChatId,
+    effectiveSystemUser,
+    hasFileContext,
+    loadMentionDirectory,
+    mentionOpen,
+    mentionTab,
+    mentionTargetDir,
+  ])
+
+  const mentionItems = useMemo<MentionMenuItem[]>(() => {
+    if (!mentionOpen || !mentionTrigger) return []
+    const items: MentionMenuItem[] = []
+    const dirPrefix = mentionTrigger.dirPrefix
+    const leafNeedle = mentionTrigger.leafQuery.trim().toLowerCase()
+
+    const includeFiles = mentionTab === 'all' || mentionTab === 'files'
+    const includeSessions =
+      mentionTab === 'sessions' || (mentionTab === 'all' && !dirPrefix)
+
+    if (includeFiles && hasFileContext) {
+      if (dirPrefix && !leafNeedle) {
+        items.push({
+          kind: 'parent',
+          key: '__parent__',
+          dirPrefix: parentDirPrefix(dirPrefix),
+        })
+      }
+      const matched = mentionEntries.filter(
+        (entry) => !leafNeedle || entry.name.toLowerCase().includes(leafNeedle)
+      )
+      const sorted = [...matched].sort(
+        (a, b) =>
+          Number(a.kind !== 'directory') - Number(b.kind !== 'directory') ||
+          a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+      )
+      const cap = mentionTab === 'all' ? 12 : 30
+      for (const entry of sorted.slice(0, cap)) {
+        const relPath = dirPrefix ? `${dirPrefix}/${entry.name}` : entry.name
+        if (entry.kind === 'directory') {
+          items.push({ kind: 'folder', key: `dir:${entry.path}`, entry, relPath })
+        } else {
+          items.push({ kind: 'file', key: `file:${entry.path}`, entry, relPath })
+        }
+      }
+    }
+
+    if (includeSessions) {
+      const sessions = filterSessionMentions(
+        storeChats,
+        effectiveChatId,
+        mentionTrigger.rawQuery
+      )
+      const cap = mentionTab === 'all' ? 6 : 12
+      for (const chat of sessions.slice(0, cap)) {
+        items.push({ kind: 'session', key: `session:${chat.id}`, chat })
+      }
+    }
+
+    return items
+  }, [
+    effectiveChatId,
+    hasFileContext,
+    mentionEntries,
+    mentionOpen,
+    mentionTab,
+    mentionTrigger,
+    storeChats,
+  ])
+
+  useEffect(() => {
+    setMentionIndex((idx) => (mentionItems.length === 0 ? 0 : Math.min(idx, mentionItems.length - 1)))
+  }, [mentionItems.length])
+
+  const setTextAndCursor = (nextText: string, nextCursor: number) => {
+    setText(nextText)
+    setCursorPos(nextCursor)
+    const el = textareaRef.current
+    if (el) {
+      el.focus()
+      if (typeof el.setSelectionRange === 'function') {
+        window.setTimeout(() => {
+          try {
+            el.setSelectionRange(nextCursor, nextCursor)
+          } catch {
+            // ignore in synthetic test DOM
+          }
+        }, 0)
+      }
+    }
+  }
+
+  const handleSelectMention = (item: MentionMenuItem) => {
+    if (!mentionTrigger) return
+    if (item.kind === 'parent') {
+      const replacement = item.dirPrefix ? `@${item.dirPrefix}/` : '@'
+      const { nextText, nextCursor } = applyMentionReplacement(text, mentionTrigger, replacement)
+      setTextAndCursor(nextText, nextCursor)
+      setMentionIndex(0)
+      return
+    }
+    if (item.kind === 'folder') {
+      const replacement = `@${item.relPath}/`
+      const { nextText, nextCursor } = applyMentionReplacement(text, mentionTrigger, replacement)
+      setTextAndCursor(nextText, nextCursor)
+      setMentionIndex(0)
+      return
+    }
+    if (item.kind === 'file') {
+      const replacement = `@${item.relPath} `
+      const { nextText, nextCursor } = applyMentionReplacement(text, mentionTrigger, replacement)
+      setTextAndCursor(nextText, nextCursor)
+      setAttachments((prev) =>
+        prev.some((existing) => existing.path === item.entry.path)
+          ? prev
+          : [
+              ...prev,
+              {
+                id: item.entry.path,
+                name: item.entry.name,
+                path: item.entry.path,
+              },
+            ]
+      )
+      return
+    }
+    const replacement = `@${item.chat.title} `
+    const { nextText, nextCursor } = applyMentionReplacement(text, mentionTrigger, replacement)
+    setTextAndCursor(nextText, nextCursor)
+    const sessionAtt = createSessionReferenceAttachment(item.chat)
+    setAttachments((prev) =>
+      prev.some((existing) => existing.id === sessionAtt.id || existing.path === sessionAtt.path)
+        ? prev
+        : [...prev, sessionAtt]
+    )
+  }
 
   const handleUploadSelection = async (files: File[]) => {
     if (!onUploadFiles || files.length === 0 || uploading) return
@@ -370,6 +611,7 @@ export default function ChatComposer({
     const sentAtts = attachments
     const sentPreviews = localPreviewUrls
     setText('')
+    setCursorPos(0)
     setAttachments([])
     setLocalPreviewUrls({})
     setFailedPreviewIds({})
@@ -428,6 +670,53 @@ export default function ChatComposer({
         event.preventDefault()
         setText('')
         return
+      }
+    }
+
+    if (mentionOpen && mentionTrigger) {
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setDismissedMentionKey(mentionKey)
+        return
+      }
+      if (event.key === 'ArrowDown' && mentionItems.length > 0) {
+        event.preventDefault()
+        setMentionIndex((i) => (i + 1) % mentionItems.length)
+        return
+      }
+      if (event.key === 'ArrowUp' && mentionItems.length > 0) {
+        event.preventDefault()
+        setMentionIndex((i) => (i - 1 + mentionItems.length) % mentionItems.length)
+        return
+      }
+      if (event.key === 'ArrowRight' && mentionItems.length > 0) {
+        const picked = mentionItems[mentionIndex]
+        if (picked?.kind === 'folder') {
+          event.preventDefault()
+          handleSelectMention(picked)
+          return
+        }
+      }
+      if (event.key === 'ArrowLeft' && mentionTrigger.dirPrefix && !mentionTrigger.leafQuery) {
+        event.preventDefault()
+        handleSelectMention({
+          kind: 'parent',
+          key: '__parent__',
+          dirPrefix: parentDirPrefix(mentionTrigger.dirPrefix),
+        })
+        return
+      }
+      if (
+        (event.key === 'Tab' ||
+          (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing)) &&
+        mentionItems.length > 0
+      ) {
+        const picked = mentionItems[mentionIndex]
+        if (picked) {
+          event.preventDefault()
+          handleSelectMention(picked)
+          return
+        }
       }
     }
 
@@ -584,6 +873,24 @@ export default function ChatComposer({
           </div>
         )}
 
+        {mentionOpen && mentionTrigger && (
+          <MentionMenu
+            tab={mentionTab}
+            onSelectTab={(nextTab) => {
+              setMentionTab(nextTab)
+              setMentionIndex(0)
+            }}
+            dirPrefix={mentionTrigger.dirPrefix}
+            items={mentionItems}
+            activeIndex={mentionIndex}
+            loadingFiles={loadingMentionFiles}
+            fileError={mentionFileError}
+            hasFileContext={hasFileContext}
+            onSelectItem={handleSelectMention}
+            onKeepFocus={keepInputFocus}
+          />
+        )}
+
         <div
           className={`border bg-elevated transition-colors ${
             hero
@@ -613,6 +920,31 @@ export default function ChatComposer({
               data-testid="composer-attachments"
             >
               {attachments.map((att) => {
+                if (isSessionReferenceAttachment(att)) {
+                  return (
+                    <span
+                      key={att.id}
+                      data-testid="composer-session-ref"
+                      className="inline-flex min-h-[32px] items-center gap-1.5 rounded-lg border border-accent/40 bg-accent/10 px-2.5 py-1 text-xs text-primary md:min-h-0 md:rounded-md md:px-2 md:py-0.5"
+                      title={att.name}
+                    >
+                      <MessageTextSquare02Icon className="h-3.5 w-3.5 shrink-0 text-accent" />
+                      <span className="max-w-[180px] truncate text-[11px] font-medium">{att.name}</span>
+                      <span className="shrink-0 rounded bg-base/80 px-1 py-0.5 text-[10px] text-muted">
+                        只读引用
+                      </span>
+                      <button
+                        type="button"
+                        aria-label={`移除 ${att.name}`}
+                        onMouseDown={keepInputFocus}
+                        onClick={() => handleRemoveAttachment(att)}
+                        className="flex h-6 w-6 items-center justify-center rounded text-muted hover:text-primary md:h-4 md:w-4"
+                      >
+                        <XCloseIcon className="h-3.5 w-3.5 md:h-3 md:w-3" />
+                      </button>
+                    </span>
+                  )
+                }
                 const image = isImageAttachment(att)
                 const previewSrc = image
                   ? localPreviewUrls[att.path] ?? getAttachmentPreviewUrl?.(att)
@@ -779,7 +1111,16 @@ export default function ChatComposer({
               autoFocus={autoFocus}
               value={text}
               disabled={disabled}
-              onChange={(e) => setText(e.target.value)}
+              onChange={(e) => {
+                const nextVal = e.target.value
+                const pos = typeof e.target.selectionStart === 'number' ? e.target.selectionStart : nextVal.length
+                setText(nextVal)
+                setCursorPos(pos)
+              }}
+              onSelect={(e) => {
+                const pos = e.currentTarget.selectionStart
+                if (typeof pos === 'number') setCursorPos(pos)
+              }}
               onKeyDown={handleKeyDown}
               onPaste={handlePaste}
               placeholder={placeholder ?? (running ? '继续输入，直接插入当前会话...' : `问问 ${agentName}`)}

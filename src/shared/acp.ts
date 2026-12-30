@@ -423,3 +423,54 @@ export interface ChatTurnDiffPayload {
   files: ChatTurnDiffFile[]
   outputPaths: string[]
 }
+
+export const SESSION_REFERENCE_MIME = 'application/x-agentboard-session'
+export const SESSION_REFERENCE_SCHEME = 'agentboard-session://'
+
+export function isSessionReferenceAttachment(
+  att: Pick<ChatAttachment, 'path' | 'mime'>
+): boolean {
+  return (
+    att.mime === SESSION_REFERENCE_MIME ||
+    att.path.startsWith(SESSION_REFERENCE_SCHEME)
+  )
+}
+
+export function parseSessionReferenceId(
+  att: Pick<ChatAttachment, 'path' | 'mime'>
+): string | null {
+  if (!isSessionReferenceAttachment(att)) return null
+  if (!att.path.startsWith(SESSION_REFERENCE_SCHEME)) return null
+  const id = att.path.slice(SESSION_REFERENCE_SCHEME.length).trim()
+  return id.length > 0 ? id : null
+}
+
+export function createSessionReferenceAttachment(
+  chat: Pick<AcpChatSummary, 'id' | 'title'>
+): ChatAttachment {
+  return {
+    id: `session:${chat.id}`,
+    name: chat.title?.trim() || '引用会话',
+    path: `${SESSION_REFERENCE_SCHEME}${chat.id}`,
+    mime: SESSION_REFERENCE_MIME,
+  }
+}
+
+export interface ChatSessionSnapshotExcerpt {
+  role: 'user' | 'assistant'
+  content: string
+  createdAt: string
+  modifiedPaths?: string[]
+}
+
+export interface ChatSessionSnapshot {
+  chatId: string
+  title: string
+  agentId: string
+  cwd: string
+  turnCount: number
+  deliverables: ChatTurnDiffSummary[]
+  excerpts: ChatSessionSnapshotExcerpt[]
+  markdown: string
+  truncated: boolean
+}
